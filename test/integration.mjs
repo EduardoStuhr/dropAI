@@ -1,0 +1,471 @@
+// All data, tokens, webhook signatures and API responses are synthetic.
+// A fresh local workerd + D1 directory is destroyed in finally, including on failures.
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { build } from "esbuild";
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { exercise } from "./http.mjs";
+import {
+  study,
+  scopes,
+  page,
+  product,
+  variant,
+  location,
+  level,
+  grants,
+  shop,
+} from "./fixtures.ts";
+import { batchShop, shopStatus, shopRows } from "../src/shop-store.ts";
+import test from "node:test";
+import assert from "node:assert/strict";
+const hash = (x) => createHash("sha256").update(x).digest("hex");
+const folder = mkdtempSync(join(tmpdir(), "dropai-ci-"));
+mkdirSync(join(folder, "private"), { mode: 0o700 });
+const [pass, reader, hook] = [randomUUID(), randomUUID(), randomUUID()];
+const migrations = JSON.parse(
+  execFileSync(
+    "python3",
+    [
+      "-c",
+      `
+import sqlite3,pathlib,json
+out=[]
+for f in sorted(pathlib.Path('migrations').glob('*.sql')):
+ buf=''
+ for c in f.read_text():
+  buf+=c
+  if c==';' and sqlite3.complete_statement(buf):
+   out.append(buf);buf=''
+ assert not buf.strip()
+print(json.dumps(out))
+`,
+    ],
+    { encoding: "utf8" },
+  ),
+);
+let outbound = 0;
+const temporary = crypto.randomUUID(),
+  clientId = crypto.randomUUID();
+// Intercept in the test bundle as well as denying egress at the runtime boundary.
+const prelude = `
+let requests=0
+const syntheticFetch=async (url,opts)=>{
+ if(new URL(url).hostname!=="example.myshopify.com") throw Error("Network disabled")
+ requests++
+ if(url.endsWith('/admin/oauth/access_token'))return Response.json({access_token:${JSON.stringify(temporary)},expires_in:86399})
+ const {query}=JSON.parse(opts.body)
+ if(query.includes('currentAppInstallation'))return Response.json(${JSON.stringify(scopes(grants.slice(0, 2)))})
+ if(query.includes('query Catalog'))return Response.json(${JSON.stringify(page([product(1)]))})
+ if(query.includes('query Variants'))return Response.json(${JSON.stringify(page([variant(1, true)], null, "productVariants"))})
+ throw Error("Unexpected query")
+}`;
+const script = (
+  await build({
+    stdin: {
+      contents: `
+ import worker from "./src/worker.ts"
+ export default {...worker,async fetch(req,env,ctx){
+ const res=await worker.fetch(req,env,ctx)
+ const out=new Response(res.body,res)
+ out.headers.set('x-test-requests',String(requests))
+ return out
+ }}`,
+      resolveDir: process.cwd(),
+    },
+    define: { fetch: "syntheticFetch" },
+    banner: { js: prelude },
+    bundle: true,
+    format: "esm",
+    write: false,
+  })
+).outputFiles[0].text;
+const mf = new Miniflare({
+  ...convertV4MiniflareOptions({
+    modules: true,
+    script,
+    host: "127.0.0.1",
+    port: 0,
+    compatibilityDate: "2026-07-01",
+    d1Databases: { DB: "synthetic" },
+    bindings: {
+      ADMIN_HASH: hash(pass),
+      VIEWER_HASH: hash(reader),
+      SHOP_DOMAIN: "example.myshopify.com",
+      SHOP_SECRET: hook,
+      SHOP_CLIENT_ID: clientId,
+      SHOP_READ_ENABLED: "true",
+    },
+    outboundService: async () => {
+      outbound++;
+      throw Error("No external network");
+    },
+  }),
+  cf: false,
+  resourcePersistencePath: join(folder, ".wrangler/state/v3"),
+});
+try {
+  const DB = await mf.getD1Database("DB");
+  for (const sql of migrations) await DB.prepare(sql).run();
+  for (const [key, list] of Object.entries(study))
+    await DB.prepare("INSERT INTO records VALUES(?,?)")
+      .bind("study/" + key + "/0000", JSON.stringify(list))
+      .run();
+  const worker = await mf.getWorker();
+  async function local(url, options) {
+    const u = new URL(url);
+    if (u.pathname === "/__scheduled") {
+      const r = await worker.scheduled({
+        cron: u.searchParams.get("cron"),
+        scheduledTime: Date.now(),
+      });
+      assert.equal(r.outcome, "ok");
+      return new Response();
+    }
+    return worker.fetch(url, options);
+  }
+  await test("HTTP, perfis, webhooks, emergência, sete tarefas e dois gatilhos sintéticos", async () => {
+    await exercise(local, pass, reader, hook);
+    assert.equal(outbound, 0);
+  });
+  const env = (name) => ({
+    ...shop(),
+    SHOP_DOMAIN: name + ".myshopify.com",
+    DB,
+  });
+  function fake(replies, check = () => {}) {
+    const history = [];
+    async function send(url, opts) {
+      const { query, variables } = JSON.parse(opts.body);
+      assert.ok(!/mutation|orders|customer|address/i.test(query));
+      if (query.includes("currentAppInstallation"))
+        return Response.json(scopes());
+      history.push([query.split("(")[0], variables]);
+      await check(history.length);
+      const entry = replies.shift();
+      if (!entry) throw Error("Fixture esgotada");
+      return entry instanceof Response ? entry : Response.json(entry);
+    }
+    return { send, history };
+  }
+  const sequence = () => [
+    page([product(1)]),
+    page([variant(1, true)], null, "productVariants"),
+    page([location], null, "locations"),
+    page([level], null, "levels"),
+  ];
+  async function complete(e, run, send, start = 0) {
+    for (let i = start; i < 40; i++) {
+      const r = await batchShop(e, run, i, send);
+      if (r.complete) return;
+    }
+    assert.fail("Não concluiu");
+  }
+  await test("D1 • catálogo, variante, estoque, local e publicação atômica", async () => {
+    const e = env("a"),
+      run = randomUUID(),
+      f = fake(sequence());
+    await complete(e, run, f.send);
+    const s = await shopStatus(e);
+    assert.ok(s.at);
+    assert.equal(s.run, run);
+    const get = async (kind) => (await shopRows(e, kind, run)).items[0];
+    assert.equal((await get("variants")).sku, "TEST-1");
+    assert.equal((await get("products")).vendor, "Varejista de teste");
+    assert.deepEqual(await get("locations"), location);
+    const item = await get("levels");
+    assert.equal(item.available, 4);
+    assert.equal(item.committed, 1);
+    assert.equal(item.variant, "V1");
+    assert.equal(item.location, "L1");
+    assert.equal(await shopStatus(env("empty")), null);
+    assert.equal(
+      (await shopRows(env("empty"), "products", run)).items.length,
+      0,
+    );
+    assert.equal((await batchShop(e, run, 0, f.send)).replayed, true);
+    assert.equal(f.history.length, 4);
+  });
+  await test("D1 • 301 produtos e 301 variantes com cursores independentes e sem locais", async () => {
+    const e = env("bulk"),
+      run = randomUUID(),
+      batches = [];
+    for (const [k, make] of [
+      ["products", product],
+      ["productVariants", variant],
+    ])
+      for (let i = 0; i < 7; i++)
+        batches.push(
+          page(
+            Array.from({ length: i === 6 ? 1 : 50 }, (_, j) =>
+              make(i * 50 + j, false),
+            ),
+            i === 6 ? null : "c" + i,
+            k,
+          ),
+        );
+    const f = fake(batches);
+    await complete(e, run, (url, o) =>
+      JSON.parse(o.body).query.includes("currentAppInstallation")
+        ? Response.json(scopes(grants.slice(0, 2)))
+        : f.send(url, o),
+    );
+    assert.equal(f.history.length, 14);
+    assert.equal(f.history[7][1].after, null);
+    assert.equal(f.history[6][1].after, "c5");
+    assert.equal((await shopStatus(e)).policy.locations, false);
+    for (const k of ["products", "variants"]) {
+      const rows = [];
+      for (let i = 0; i <= 300; i += 50)
+        rows.push(...(await shopRows(e, k, run, i)).items);
+      assert.equal(new Set(rows.map((x) => x.id)).size, 301);
+    }
+  });
+  await test("D1 • 301 vínculos com estoque rastreado e dois locais", async () => {
+    const e = env("large"),
+      run = randomUUID(),
+      batches = [];
+    for (const [k, make] of [
+      ["products", product],
+      ["productVariants", variant],
+      [
+        "levels",
+        (i) => ({
+          ...level,
+          id: "Q" + i,
+          item: { id: "I" + i, tracked: true },
+        }),
+      ],
+    ]) {
+      if (k === "levels")
+        batches.push(
+          page([location, { ...location, id: "L2" }], null, "locations"),
+        );
+      for (let i = 0; i < 7; i++)
+        batches.push(
+          page(
+            Array.from({ length: i === 6 ? 1 : 50 }, (_, j) =>
+              make(i * 50 + j, true),
+            ),
+            i === 6 ? null : "c" + i,
+            k,
+          ),
+        );
+    }
+    batches.push(page([], null, "levels", "L2"));
+    const f = fake(batches);
+    await complete(e, run, f.send);
+    assert.equal(f.history.length, 23);
+    assert.equal(f.history.at(-1)[1].place, "L2");
+    assert.equal(f.history.at(-1)[1].after, null);
+    const final = (await shopRows(e, "levels", run, 300)).items;
+    assert.equal(final.length, 1);
+    assert.equal(final[0].variant, "V300");
+    assert.equal(final[0].location, "L1");
+  });
+  await test("D1 • falha 429, checkpoint, retomada e troca de ponteiro", async () => {
+    const e = env("a"),
+      old = (await shopStatus(e)).run,
+      run = randomUUID();
+    const f = fake([
+      page([product(2)], "next"),
+      new Response(null, { status: 429, headers: { "Retry-After": "60" } }),
+      page([product(1)]),
+      page([variant(1, true), variant(2)], null, "productVariants"),
+      ...sequence().slice(2),
+    ]);
+    await batchShop(e, run, 0, f.send);
+    await assert.rejects(batchShop(e, run, 1, f.send), /limite/);
+    assert.equal((await shopStatus(e)).run, old);
+    assert.equal((await shopRows(e, "products", run)).items.length, 0);
+    await assert.rejects(batchShop(e, run, 1, f.send), /Aguarde/);
+    assert.equal(f.history.length, 2);
+    // Advance only the disposable test checkpoint.
+    await DB.prepare("UPDATE shop_runs SET resume=0 WHERE run=?")
+      .bind(run)
+      .run();
+    await complete(e, run, f.send, 1);
+    assert.equal(f.history[2][1].after, "next");
+    assert.equal((await shopStatus(e)).run, run);
+    assert.equal((await shopRows(e, "products", old)).items.length, 0);
+  });
+  await test("D1 • mudança de escopos, relações incompletas e duplicidade não promovem dados", async () => {
+    const e = env("a"),
+      old = (await shopStatus(e)).run;
+    for (const replies of [
+      [page([product(1)], "A"), page([product(1)])],
+      [
+        page([product(1)], "A"),
+        page([product(2)], "B"),
+        page([product(3)], "A"),
+      ],
+      [page([product(2)]), ...sequence().slice(1)],
+      [
+        ...sequence().slice(0, 3),
+        page([{ ...level, item: { id: "I2", tracked: true } }], null, "levels"),
+      ],
+    ]) {
+      const run = randomUUID();
+      await assert.rejects(
+        complete(e, run, fake(replies).send),
+        /paginação|incompleto/,
+      );
+      assert.equal((await shopStatus(e)).run, old);
+      assert.equal((await shopStatus(e)).last.state, "failed");
+    }
+    const run = randomUUID();
+    await batchShop(e, run, 0, fake(sequence()).send);
+    await assert.rejects(
+      batchShop(e, run, 1, async () =>
+        Response.json(scopes(grants.slice(0, 2))),
+      ),
+      /escopos/,
+    );
+    assert.equal((await shopStatus(e)).run, old);
+  });
+  await test("D1 • concorrência, replay, pausa durante a resposta e expiração do lease", async () => {
+    const e = env("concurrency"),
+      run = randomUUID(),
+      f = fake(sequence());
+    const results = await Promise.allSettled([
+      batchShop(e, run, 0, f.send),
+      batchShop(e, run, 0, f.send),
+    ]);
+    assert.ok(results.some((r) => r.status === "fulfilled"));
+    assert.equal(f.history.length, 1);
+    assert.ok((await batchShop(e, run, 0, f.send)).replayed);
+    await assert.rejects(batchShop(e, randomUUID(), 0, f.send), /Aguarde/);
+    const pause = async (n) =>
+      DB.prepare(
+        "UPDATE records SET value=json_set(value,'$.paused',?) WHERE name='control'",
+      )
+        .bind(n)
+        .run();
+    const mid = fake(sequence().slice(1), () => pause(1));
+    await assert.rejects(batchShop(e, run, 1, mid.send), /interrompida/);
+    assert.equal((await shopStatus(e)).last.pages, 1);
+    await assert.rejects(batchShop(e, run, 1, f.send), /Aguarde/);
+    await pause(0);
+    await DB.prepare("UPDATE shop_runs SET owner='fixture',lease=1 WHERE run=?")
+      .bind(run)
+      .run();
+    await complete(e, run, f.send, 1);
+    assert.equal((await shopStatus(e)).run, run);
+  });
+  await test("D1 • sem escopos mínimos não há leitura comercial ou exposição de token", async () => {
+    const e = env("blocked");
+    await assert.rejects(
+      batchShop(e, randomUUID(), 0, async () =>
+        Response.json(scopes(["read_products"])),
+      ),
+      /escopos/,
+    );
+    const status = await shopStatus(e);
+    assert.ok(!JSON.stringify(status).includes(e.SHOP_TOKEN));
+    assert.equal(status.last.policy.allowed, false);
+    assert.equal(status.run, undefined);
+    assert.equal(outbound, 0);
+  });
+  await test("Worker • nenhum dado legado de pedidos, segredo ou página parcial na API", async () => {
+    const host = "http://127.0.0.1:8788";
+    const post = (path, data, cookie = "") =>
+      local(host + "/api/" + path, {
+        method: "POST",
+        headers: { cookie, Origin: host, "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+    const login = async (password) =>
+      (await post("login", { password })).headers
+        .get("set-cookie")
+        .split(";")[0];
+    const admin = await login(pass),
+      viewer = await login(reader),
+      run = randomUUID();
+    const get = async (path) => {
+      const res = await local(host + "/api/" + path, {
+        headers: { cookie: viewer },
+      });
+      const body = await res.text();
+      for (const sentinel of [
+        hook,
+        temporary,
+        clientId,
+        pass,
+        reader,
+        "TEST-LEGACY",
+      ])
+        assert.ok(!body.includes(sentinel));
+      return [res.status, JSON.parse(body)];
+    };
+    await DB.prepare("INSERT INTO records VALUES('shop',?)")
+      .bind(JSON.stringify({ orders: [{ id: "TEST-LEGACY" }] }))
+      .run();
+    assert.equal((await get("state"))[1].shop, null);
+    const batch = (page, cookie) =>
+      post("run", { actor: "Shopify", run, page }, cookie);
+    assert.equal((await get("state"))[1].events, 1);
+    const denied = await batch(0, viewer);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("x-test-requests"), "0");
+    const pause = (paused) =>
+      post("control", { key: "paused", value: paused }, admin);
+    assert.equal((await pause(true)).status, 200);
+    const stopped = await batch(0, admin);
+    assert.equal(stopped.status, 409);
+    assert.equal(stopped.headers.get("x-test-requests"), "0");
+    assert.equal((await pause(false)).status, 200);
+    for (let i = 0; i < 3; i++) {
+      const response = await batch(i, admin);
+      assert.equal(response.status, 200);
+      assert.equal(
+        Number(response.headers.get("x-test-requests")),
+        [3, 6, 8][i],
+      );
+      if (i === 0)
+        await DB.prepare(
+          "INSERT INTO events(id,topic) VALUES('example.myshopify.com|late','products/update')",
+        ).run();
+      if (i < 2)
+        assert.equal(
+          (await get("shop?kind=products&run=" + run))[1].items.length,
+          0,
+        );
+    }
+    assert.equal(
+      (await get("shop?kind=products&run=" + run))[1].items[0].id,
+      "P1",
+    );
+    assert.equal((await get("shop?kind=orders&run=" + run))[0], 400);
+    const state = (await get("state"))[1];
+    assert.equal(state.shop.policy.locations, false);
+    assert.equal(state.shop.run, run);
+    assert.equal(state.events, 1);
+    assert.equal(
+      (
+        await DB.prepare(
+          "SELECT synced FROM events WHERE id='example.myshopify.com|late'",
+        ).first()
+      ).synced,
+      0,
+    );
+    assert.equal(outbound, 0);
+  });
+} finally {
+  await mf.dispose();
+}
+try {
+  await test("D1 • restauração de 13 tabelas em destino temporário", () => {
+    const output = execFileSync(
+      "python3",
+      [resolve("tools/restore_check.py")],
+      { cwd: folder, encoding: "utf8" },
+    );
+    assert.match(output, /Restauração local verificada/);
+    console.log(output.trim());
+  });
+} finally {
+  rmSync(folder, { recursive: true, force: true });
+}

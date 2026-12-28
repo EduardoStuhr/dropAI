@@ -45,6 +45,27 @@ const show = (s: string) => {
     <div className="delivery">
       <small>{r.origin} • validar antes de decidir</small>
       <div>{r.answer}</div>
+      {r.provenance && (
+        <details>
+          <summary>Procedência e limites</summary>
+          <p>
+            {r.provenance.purpose} • {r.provenance.analysis.origin}
+          </p>
+          <small>
+            Base • {r.provenance.base.origin} ·{" "}
+            {r.provenance.base.observedAt || "sem data confirmada"}
+          </small>
+          <small>Retrato Shopify • {r.provenance.shop.origin}</small>
+          <p>
+            {r.provenance.shop.limitation} {r.provenance.restriction}
+          </p>
+          {r.provenance.connectors.map((c: Row) => (
+            <small key={c.source}>
+              {c.source} · {c.origin} · {c.limitation}
+            </small>
+          ))}
+        </details>
+      )}
       {r.referência && <p>{r.referência}</p>}
       {r.sources?.map(
         (x: Row, i: number) =>

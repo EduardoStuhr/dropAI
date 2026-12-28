@@ -1,3 +1,6 @@
+import { agentContract } from "./evidence.ts";
+import { shopStatus } from "./shop-store.ts";
+import type { Shop } from "./shopify.ts";
 import { repo } from "./db.ts";
 import type { Row } from "./core.ts";
 import {
@@ -19,7 +22,7 @@ import {
   type Policy,
 } from "./provider.ts";
 
-type Runtime = Policy & { DB: D1Database };
+type Runtime = Policy & Shop & { DB: D1Database };
 const day = 86400000;
 const ok = (body: unknown = { ok: true }, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -482,7 +485,13 @@ export async function tick(e: Runtime, cron: boolean) {
       today.slice(0, 7),
     ).first<number>("n");
     const tables = profiles[t.actor][2],
-      data = await load(tables);
+      data = await load([...tables, "Origem"]);
+    const provenance = agentContract(
+      t.actor,
+      data.Origem?.[0],
+      (await shopStatus(e))?.at,
+      context,
+    );
     const computed = local(t, data, context, {
       usd: (total || 0) / 1e6,
       level: c.level,
@@ -491,11 +500,14 @@ export async function tick(e: Runtime, cron: boolean) {
     });
     let result: Row = {
       ...computed,
+      provenance,
       sources: tables.map((table) => ({
         table,
         confidence: "Base histórica • revisar validade",
       })),
-      origin: "Local • Fase 02",
+      origin: data.Origem?.[0]?.synthetic
+        ? "Local • teste sintético"
+        : "Local • base importada",
     };
     const writes: D1PreparedStatement[] = [];
     if (t.mode !== "Local") {
@@ -520,7 +532,18 @@ export async function tick(e: Runtime, cron: boolean) {
           now,
         ).all<Row>()
       ).results;
-      const req = requestFor(t, model, l.output, computed, context, mem);
+      const req = requestFor(
+        t,
+        model,
+        l.output,
+        {
+          origem: provenance?.analysis.origin,
+          limite: provenance?.restriction,
+          ...computed,
+        },
+        context,
+        mem,
+      );
       if ((req.web && !l.search) || req.reserved > l.task)
         return block("Ferramenta ou teto por tarefa indisponível");
       const res = await stmt(
@@ -575,6 +598,7 @@ export async function tick(e: Runtime, cron: boolean) {
       }
       result = {
         ...computed,
+        provenance,
         answer: response.answer,
         sources: response.sources,
         origin: "OpenAI • " + model,
