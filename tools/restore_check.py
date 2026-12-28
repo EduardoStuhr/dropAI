@@ -12,7 +12,8 @@ def check(db):
     if db.execute("PRAGMA foreign_key_check").fetchone():
         raise RuntimeError("Referência inválida")
     tables = ("records", "operators", "tasks", "transitions", "memory",
-              "engine_config", "ledger", "approvals", "activity", "shop_runs", "shop_pages", "shop_rows", "shop_active", "product_decisions", "design_reviews", "marketing_reviews")
+              "engine_config", "ledger", "approvals", "activity", "shop_runs", "shop_pages", "shop_rows", "shop_active", "product_decisions", "design_reviews", "marketing_reviews",
+              "demo_runs", "demo_events", "demo_lines", "demo_rejections")
     counts = {name: db.execute("SELECT count(*) FROM " + name).fetchone()[0]
               for name in tables}
     counts["study"] = db.execute(

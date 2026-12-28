@@ -431,15 +431,20 @@ function ShopPage({ page, shop, open, fail }: Row) {
     </>
   );
 }
+const Simulation = React.lazy(() => import("./sim/Simulation"));
 const Marketing = React.lazy(() => import("./marketing/Marketing"));
 const Studio = React.lazy(() => import("./studio/Studio"));
 function App() {
+  const [simulation, showSimulation] = use(
+    () => location.hash === "#simulacao",
+  );
   const [marketing, showMarketing] = use(() => location.hash === "#marketing");
   const [studio, openStudio] = use(() => location.hash.startsWith("#estudio/"));
   useEffect(() => {
     const update = () => {
       openStudio(location.hash.startsWith("#estudio/"));
       showMarketing(location.hash === "#marketing");
+      showSimulation(location.hash === "#simulacao");
     };
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
@@ -571,6 +576,16 @@ function App() {
         </section>
       </main>
     );
+  if (state && simulation)
+    return (
+      <React.Suspense fallback={<p role="status">Carregando simulação…</p>}>
+        <Simulation
+          api={api}
+          paused={state.control.paused}
+          onUnauthorized={() => set(null)}
+        />
+      </React.Suspense>
+    );
   if (state && marketing)
     return (
       <React.Suspense fallback={<p role="status">Carregando marketing…</p>}>
@@ -597,6 +612,13 @@ function App() {
         <div className="line">
           <Brand />
           {studioLink}
+          <a
+            className="studio-entry"
+            href="#simulacao"
+            onClick={() => M(false)}
+          >
+            Central de simulação
+          </a>
           <a
             className="studio-entry"
             href="#marketing"
@@ -848,6 +870,13 @@ function App() {
         <Brand />
         <nav>
           {studioLink}
+          <a
+            className="studio-entry"
+            href="#simulacao"
+            onClick={() => M(false)}
+          >
+            Central de simulação
+          </a>
           <a
             className="studio-entry"
             href="#marketing"

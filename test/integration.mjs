@@ -1,3 +1,4 @@
+import { simulateHTTP } from "./sim-http.mjs";
 // All data, tokens, webhook signatures and API responses are synthetic.
 // A fresh local workerd + D1 directory is destroyed in finally, including on failures.
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -86,7 +87,7 @@ const script = (
     write: false,
   })
 ).outputFiles[0].text;
-const mf = new Miniflare({
+const config = {
   ...convertV4MiniflareOptions({
     modules: true,
     script,
@@ -110,15 +111,16 @@ const mf = new Miniflare({
   }),
   cf: false,
   resourcePersistencePath: join(folder, ".wrangler/state/v3"),
-});
+};
+let mf = new Miniflare(config);
 try {
-  const DB = await mf.getD1Database("DB");
+  let DB = await mf.getD1Database("DB");
   for (const sql of migrations) await DB.prepare(sql).run();
   for (const [key, list] of Object.entries(study))
     await DB.prepare("INSERT INTO records VALUES(?,?)")
       .bind("study/" + key + "/0000", JSON.stringify(list))
       .run();
-  const worker = await mf.getWorker();
+  let worker = await mf.getWorker();
   async function local(url, options) {
     const u = new URL(url);
     if (u.pathname === "/__scheduled") {
@@ -867,6 +869,21 @@ try {
         assert.deepEqual(start, await totals());
       },
     );
+    await simulateHTTP({
+      t,
+      db: () => DB,
+      local,
+      post,
+      host,
+      a,
+      v,
+      restart: async () => {
+        await mf.dispose();
+        mf = new Miniflare(config);
+        DB = await mf.getD1Database("DB");
+        worker = await mf.getWorker();
+      },
+    });
     assert.deepEqual(before, await untouched());
     assert.equal(outbound, 0);
   });
@@ -874,7 +891,7 @@ try {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 16 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 20 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],

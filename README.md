@@ -59,3 +59,7 @@ Consulte [Operação, integrações e segurança](OPERATIONS.md).
 ## Estúdio de marketing · 008A
 
 [Prévia local, calendário, roteiros, simulações, revisão e testes](MARKETING.md). Rascunhos sem veiculação ou gasto.
+
+### 009A · Central de simulação
+
+Abra `#simulacao` no painel local ou gere a prévia independente com `node tools/preview.mjs /tmp/dropAI-009A.html --sim` após instalar as dependências. A prévia só usa memória. Em [SIMULATION.md](SIMULATION.md) estão os 35 roteiros, as hipóteses do razão, os limites, a reprodução dos testes e a reversão. Todos os dados são fictícios.
