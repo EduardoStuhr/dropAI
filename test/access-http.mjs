@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -37,6 +37,25 @@ export async function accessHTTP(migrations) {
   ).outputFiles[0].text;
   let jwks = 0,
     outbound = 0;
+  const apiKey = randomUUID(),
+    vault = randomBytes(32).toString("base64"),
+    accessToken = randomUUID(),
+    refreshToken = randomUUID(),
+    extra = randomUUID();
+  let issued = 0,
+    reads = 0;
+  const clean = (text) => {
+    for (const s of [
+      apiKey,
+      vault,
+      accessToken,
+      refreshToken,
+      extra,
+      env.ACCESS_OWNER_EMAIL,
+    ])
+      assert.ok(!text.includes(s));
+  };
+  const cjRoot = "https://developers.cjdropshipping.com/api2.0/v1/";
   const mf = new Miniflare({
     ...convertV4MiniflareOptions({
       modules: true,
@@ -54,6 +73,13 @@ export async function accessHTTP(migrations) {
       bindings: {
         ...env,
         ...qa.vars,
+        CJ_AUTH_ENABLED: "true",
+        CJ_READ_ENABLED: "true",
+        CJ_ROTATED: "true",
+        CJ_DAILY_POINTS: "10",
+        CJ_REQUEST_POINTS: "10",
+        CJ_VAULT_KEY: vault,
+        CJ_API_KEY: apiKey,
         ADMIN_HASH: hash(password),
         VIEWER_HASH: hash(viewer),
         MAX_LEVEL: 2,
@@ -68,6 +94,45 @@ export async function accessHTTP(migrations) {
         ) {
           jwks++;
           return Response.json({ keys: [signer.jwk] });
+        }
+        if (
+          req.url === cjRoot + "authentication/getAccessToken" &&
+          req.method === "POST" &&
+          (await req.text()) === JSON.stringify({ apiKey })
+        ) {
+          issued++;
+          const deadline = new Date(Date.now() + 86400000).toISOString();
+          return Response.json({
+            code: 200,
+            result: true,
+            data: {
+              accessToken,
+              refreshToken,
+              accessTokenExpiryDate: deadline,
+              refreshTokenExpiryDate: deadline,
+              email: extra,
+            },
+          });
+        }
+        if (
+          req.url ===
+            cjRoot + "product/variant/query?variantSku=CJGJ1734054-Gray" &&
+          req.method === "GET" &&
+          req.headers.get("CJ-Access-Token") === accessToken
+        ) {
+          reads++;
+          return Response.json({
+            code: 200,
+            result: true,
+            data: [
+              {
+                variantSku: "CJGJ1734054-Gray",
+                vid: extra,
+                variantWeight: 30,
+                variantSellPrice: "3.14",
+              },
+            ],
+          });
         }
         outbound++;
         throw Error("Unexpected egress");
@@ -198,6 +263,8 @@ export async function accessHTTP(migrations) {
           ["sim", {}],
           ["webhook", {}],
           ["engine", { op: "probeCJ" }],
+          ["engine", { op: "prepareCJ", mode: "issue", id: randomUUID() }],
+          ["engine", { op: "confirmCJ", mode: "issue", id: randomUUID() }],
         ]) {
           const res = await request("/api/" + path, token, session, body);
           assert.equal(res.status, 403);
@@ -259,6 +326,81 @@ export async function accessHTTP(migrations) {
           0,
         );
       }
+    });
+    await test("05B.5 • Worker Access + Admin, CSRF, pausa, D1 e somente C4 com egress negada", async () => {
+      const path = "/api/engine",
+        cmd = { op: "prepareCJ", mode: "issue", id: randomUUID() },
+        confirm = { ...cmd, op: "confirmCJ" };
+      const read = { op: "probeCJ", kind: "variant", id: randomUUID() };
+      const post = (b) => request(path, jwt, session, b);
+      const state = async () => {
+        const raw = await (await request(path, jwt, session)).text();
+        clean(raw);
+        return JSON.parse(raw).connectivity.cj;
+      };
+      assert.equal((await request(path, jwt, "", cmd)).status, 401);
+      assert.equal(
+        (await request(path, jwt, session, cmd, "https://example.invalid"))
+          .status,
+        403,
+      );
+      await request("/api/control", jwt, session, {
+        key: "paused",
+        value: true,
+      });
+      assert.equal((await post(cmd)).status, 409);
+      await request("/api/control", jwt, session, {
+        key: "paused",
+        value: false,
+      });
+      for (const b of [
+        confirm,
+        read,
+        { ...cmd, url: "https://example.invalid" },
+        { ...cmd, mode: "logout" },
+      ])
+        assert.equal((await post(b)).status, 409);
+      assert.equal((await state()).next, "issue");
+      assert.equal((await post(cmd)).status, 200);
+      assert.equal((await state()).prepared.id, cmd.id);
+      assert.equal(issued, 0);
+      const results = await Promise.all([post(confirm), post(confirm)]);
+      for (const r of results) clean(await r.text());
+      assert.ok(results.some((r) => r.status === 200));
+      assert.equal((await post(confirm)).status, 200);
+      assert.equal(issued, 1);
+      assert.equal((await state()).last.state, "complete");
+      for (const kind of ["list", "stock", "detail", "freight"])
+        assert.equal((await post({ ...read, kind })).status, 409);
+      assert.equal(reads, 0);
+      await new Promise((r) => setTimeout(r, 1200));
+      for (let n = 0; n < 2; n++) {
+        const r = await post(read);
+        const raw = await r.text();
+        clean(raw);
+        assert.equal(r.status, 200);
+        assert.equal(JSON.parse(raw).value.cached, !!n);
+      }
+      const cj = await state();
+      assert.equal(cj.used, 10);
+      assert.equal(cj.latest.price, 314);
+      assert.equal(reads, 1);
+      for (const table of [
+        "cj_auth",
+        "activity",
+        "supplier_reads",
+        "provider_checks",
+        "memory",
+        "tasks",
+        "ledger",
+      ])
+        clean(
+          JSON.stringify(
+            (await db.prepare("SELECT * FROM " + table).all()).results,
+          ),
+        );
+      clean(await (await request("/api/state", jwt, session)).text());
+      assert.equal(outbound, 0);
     });
     await test("05B.2 • JWT válido não eleva papel nem reabre sessão vencida, zero provedores", async () => {
       await db.prepare("UPDATE sessions SET role='Leitura'").run();

@@ -1,3 +1,4 @@
+import type { ownerCJ } from "../cj-auth.ts";
 import { repo } from "../db.ts";
 import { limits, models, type Policy } from "../provider.ts";
 import { clock, people, webActors } from "../team.ts";
@@ -30,6 +31,7 @@ import {
 export type Runtime = Policy &
   Shop &
   CJ & {
+    cjVault?: ReturnType<typeof ownerCJ>;
     DB: D1Database;
     AI_ASSISTED_ENABLED?: string;
     AI_ROTATED?: string;
@@ -96,7 +98,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
     ).first<number>("n"),
     stmt("SELECT 1 WHERE " + oneShot).first(),
     stmt(
-      "SELECT summary FROM supplier_reads WHERE state='complete' ORDER BY started DESC LIMIT 1",
+      "SELECT summary FROM supplier_reads WHERE state='complete' AND scope='C4:CN-BR:1:variant' ORDER BY started DESC LIMIT 1",
     ).first<string>("summary"),
     stmt(
       "SELECT task,charge,reserved,inputs,outputs,status,model FROM ledger WHERE task LIKE '%:2' ORDER BY created DESC LIMIT 80",
@@ -104,6 +106,8 @@ export async function readiness(e: Runtime, authorized: boolean) {
   ]);
   const l = limits(e);
   const cj = cjPolicy(e);
+  const secure =
+    authorized && e.cjVault ? await e.cjVault.status().catch(() => null) : null;
   const rates = Object.fromEntries(
     models.map((m) => [
       m,
@@ -151,8 +155,9 @@ export async function readiness(e: Runtime, authorized: boolean) {
     },
     cj: {
       ...cj,
-      ready: cj.ready && qa(e),
-      points,
+      ready: e.AGENT_ENV === "fixture" && cj.ready && qa(e),
+      ...secure,
+      points: { variant: points.variant },
       used: cjUsed,
       latest: latest
         ? JSON.parse(latest, (key, v) => (key === "vid" ? undefined : v))
@@ -166,6 +171,8 @@ export const commands = [
   "distribute",
   "abort",
   "probeCJ",
+  "prepareCJ",
+  "confirmCJ",
   "probeShop",
 ];
 type Reserve = (round: number) => string;
@@ -203,17 +210,32 @@ export async function manual(
       return reply({ ok: true });
     }
     ensure(!control.paused, "Pausa ativa");
+    if (op === "prepareCJ" || op === "confirmCJ") {
+      ensure(
+        e.AGENT_ENV === "qa" &&
+          e.cjVault &&
+          uuid.test(id) &&
+          exact(b, ["id", "op", "mode"]) &&
+          ["issue", "refresh"].includes(b.mode),
+        "Autenticação CJ indisponível",
+      );
+      const value = await e.cjVault!.change(op, id, b.mode);
+      return reply({ value });
+    }
     if (op === "probeCJ") {
       ensure(
         qa(e) &&
           exact(b, ["id", "op", "kind"]) &&
           uuid.test(id) &&
-          Object.hasOwn(points, b.kind),
+          b.kind === "variant" &&
+          (e.cjVault || e.AGENT_ENV === "fixture"),
         "CJ indisponível",
       );
       service = "CJ";
       mode = b.kind;
-      const value = await readCJ(e, b.kind, id, send);
+      const value = e.cjVault
+        ? await e.cjVault.variant(id)
+        : await readCJ(e, "variant", id, send, true);
       if (!value.cached) await record(e, service, mode, "Leitura validada");
       return reply({ value });
     }
@@ -491,7 +513,11 @@ export async function manual(
       let result = await invoke(first, 1);
       if (result.call) {
         await guard();
-        const output = await handle(e, t, result.call);
+        const output = await handle(
+          { DB: e.DB, SHOP_DOMAIN: e.SHOP_DOMAIN },
+          t,
+          result.call,
+        );
         await guard();
         items.push(output);
         result = await invoke(continuation(first, result.call, output), 2);

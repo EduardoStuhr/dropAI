@@ -69,9 +69,17 @@ def exercise(browser, width):
         button("Conectividade").click()
         p.get_by_text("Saldo N/D").wait_for()
         verify("conectividade")
+        button("Preparar emissão").click()
+        button("Confirmar emissão em até 2 min").click()
+        p.get_by_text("Par armazenado", exact=False).wait_for()
+        p.wait_for_timeout(1200)
+        button("Consultar variante C4 · 10 pts").click()
+        p.get_by_text("10 / 10 pontos reservados", exact=False).wait_for()
+        assert button("Consultar variante C4 · 10 pts").is_disabled()
+        verify("cj")
         button("Preparar teste de texto").click()
         assert p.get_by_label("Modo de análise").input_value() == "Sonda"
-        print(width, "OK • 10 perfis, plano, distribuição, 2 etapas, conectividade, zero rede")
+        print(width, "OK • 10 perfis, plano, distribuição, 2 etapas, conectividade, emissão e C4 interceptadas, zero rede")
     except Exception:
         print(errors, external, p.locator("body").inner_text()[-700:])
         raise

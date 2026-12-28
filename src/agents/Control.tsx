@@ -33,7 +33,7 @@ const name: Record<string, string> = {
 };
 export function Connect({ s, off, act, open }: Row) {
   const c = s.connectivity;
-  const [kind, K] = useState("variant");
+
   const locked = off || !c.authorized || s.control.paused;
   return (
     <div className="ac-connect">
@@ -130,39 +130,97 @@ export function Connect({ s, off, act, open }: Row) {
               {i === 2 && (
                 <>
                   <b>
-                    {item.used} / {item.daily} pontos hoje
+                    {item.used} / {item.daily} pontos reservados · UTC
                   </b>
                   <p>
                     Limite por leitura · {item.single} pts. C4 é uma referência
                     sem homologação.
                   </p>
-                  <select
-                    aria-label="Leitura da CJ"
-                    value={kind}
-                    onChange={(e) => K(e.target.value)}
-                  >
-                    {Object.entries({
-                      variant: "Variante",
-                      detail: "Detalhe",
-                      stock: "Estoque por país",
-                      freight: "Frete CN–BR",
-                      list: "Lista V2",
-                    }).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label} · {item.points[k]} pts
-                      </option>
-                    ))}
-                  </select>
+                  <b>Autenticação manual · QA</b>
+                  {item.vault === undefined ? (
+                    <p>Cofre indisponível neste contexto</p>
+                  ) : (
+                    <>
+                      <p>
+                        Cofre {item.vault ? "configurado" : "pendente"} ·
+                        emissão e renovação{" "}
+                        {item.auth ? "habilitadas" : "bloqueadas"} · pontos de
+                        autenticação N/D · leitura C4{" "}
+                        {item.read ? "habilitada" : "bloqueada"}
+                      </p>
+                      <small>
+                        {item.expires ? (
+                          <>
+                            Validade registrada até {date(item.expires)} ·
+                            renovação até {date(item.refreshUntil)}
+                          </>
+                        ) : (
+                          "Nenhum par registrado"
+                        )}
+                      </small>
+                      {item.last && (
+                        <p>
+                          {item.last.mode === "issue" ? "Emissão" : "Renovação"}{" "}
+                          · {date(item.last.started)} ·{" "}
+                          {item.last.status || "Pendente de reconciliação"}
+                        </p>
+                      )}
+                      {item.cooldown > Date.now() && (
+                        <small>
+                          Nova autenticação a partir de {date(item.cooldown)}
+                        </small>
+                      )}
+                      {item.next &&
+                        (item.prepared ? (
+                          <button
+                            disabled={locked}
+                            onClick={() =>
+                              confirm(
+                                "Confirmar uma chamada à CJ sem logout? O cache de 24 h não comprova revogação.",
+                              ) &&
+                              act("confirmCJ", {
+                                id: item.prepared.id,
+                                mode: item.prepared.mode,
+                              })
+                            }
+                          >
+                            Confirmar{" "}
+                            {item.prepared.mode === "issue"
+                              ? "emissão"
+                              : "renovação"}{" "}
+                            em até 2 min
+                          </button>
+                        ) : (
+                          <button
+                            disabled={locked}
+                            onClick={() =>
+                              act("prepareCJ", {
+                                id: crypto.randomUUID(),
+                                mode: item.next,
+                              })
+                            }
+                          >
+                            Preparar{" "}
+                            {item.next === "issue" ? "emissão" : "renovação"}
+                          </button>
+                        ))}
+                    </>
+                  )}
                   <button
                     disabled={
-                      locked || !item.ready || item.points[kind] > item.single
+                      locked || !item.ready || item.used + 10 > item.daily
                     }
                     onClick={() =>
-                      confirm("Consultar C4 na CJ dentro do teto de pontos?") &&
-                      act("probeCJ", { id: crypto.randomUUID(), kind })
+                      confirm(
+                        "Consultar somente a variante C4 por até 10 pontos?",
+                      ) &&
+                      act("probeCJ", {
+                        id: crypto.randomUUID(),
+                        kind: "variant",
+                      })
                     }
                   >
-                    Consultar C4
+                    Consultar variante C4 · 10 pts
                   </button>
                   {item.latest && (
                     <details>
