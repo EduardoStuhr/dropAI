@@ -1,0 +1,142 @@
+.ac-shell {
+  max-width: 1330px;
+  width: 100%;
+  margin: auto;
+  padding: 32px clamp(14px, 3vw, 42px) 80px;
+}
+.ac-shell > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.ac-shell a {
+  text-decoration: none;
+  font-weight: 600;
+}
+.ac-connect,
+.ac-prepare,
+.ac-step {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ac-connect h2 {
+  font-size: 21px;
+}
+.ac-connect b,
+.ac-tag,
+.ac-amber,
+.ac-step h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ac-amber {
+  color: #ffca8e;
+}
+.ac-connect b svg,
+.ac-kicker {
+  color: var(--mint);
+}
+.ac-kicker {
+  font-size: 10px;
+  letter-spacing: 0.17em;
+  margin-bottom: 4px;
+}
+.ac-tag {
+  background: #202e3d;
+  padding: 8px 14px;
+  font-size: 12px;
+  border-radius: 20px;
+}
+.ac-providers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.ac-providers section {
+  background: linear-gradient(155deg, #17232e, #111820 72%);
+}
+.ac-providers b {
+  font-size: 16px;
+}
+.ac-providers button,
+.ac-providers select,
+.ac-prepare select {
+  display: flex;
+  width: 100%;
+  margin-top: 10px;
+}
+.ac-providers details {
+  margin-top: 12px;
+}
+.ac-step {
+  border-left: 2px solid #397b73;
+  padding-left: 12px;
+  margin: 16px 0;
+  gap: 8px;
+}
+.ac-step p {
+  margin: 0;
+}
+.hub :focus-visible,
+.ac-shell a:focus-visible {
+  outline: 3px solid #75f8d7;
+  outline-offset: 3px;
+}
+.hub button:disabled {
+  opacity: 0.72;
+}
+.ac-shell .hub .row {
+  flex-wrap: wrap;
+}
+.ac-shell .hub .line {
+  flex-wrap: wrap;
+}
+@media (max-width: 1000px) {
+  .ac-providers {
+    grid-template-columns: 1fr;
+  }
+  .ac-shell .hub .row button {
+    flex-grow: 1;
+  }
+}
+@media (max-width: 610px) {
+  .ac-shell h1 {
+    font-size: 22px;
+  }
+  .hub .roster {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hub .roster button {
+    min-width: 0;
+    padding: 10px;
+  }
+  .hub .roster span {
+    font-size: 10px;
+  }
+  .ac-shell {
+    padding-top: 18px;
+  }
+  .ac-shell .hub > .line {
+    gap: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+.ac-demo {
+  color: #ffe2a6;
+  background: #30291d;
+  padding: 10px 16px;
+  border: 1px solid #715730;
+  border-radius: 12px;
+  font-size: 13px;
+  margin-bottom: 16px;
+}

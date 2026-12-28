@@ -1,6 +1,6 @@
 import { agentContract } from "./evidence.ts";
 import { shopStatus } from "./shop-store.ts";
-import type { Shop } from "./shopify.ts";
+import { manual, commands, readiness, type Runtime } from "./agents/runtime.ts";
 import { repo } from "./db.ts";
 import type { Row } from "./core.ts";
 import {
@@ -19,10 +19,8 @@ import {
   requestFor,
   respond,
   risky,
-  type Policy,
 } from "./provider.ts";
 
-type Runtime = Policy & Shop & { DB: D1Database };
 const day = 86400000;
 const ok = (body: unknown = { ok: true }, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -89,6 +87,7 @@ export async function engine(
   e: Runtime,
   b: Row | null,
   params: URLSearchParams,
+  authorized?: boolean,
 ) {
   const { stmt, get, log, put, limit } = repo(e),
     c = await get("control"),
@@ -108,7 +107,7 @@ export async function engine(
         ),
         stmt("SELECT * FROM engine_config").first(),
         all(
-          "SELECT t.rowid seq,t.*,l.inputs,l.outputs,l.model,l.charge,l.reserved,l.status FROM tasks t LEFT JOIN ledger l ON t.id=l.task WHERE (?='' OR t.actor=?) AND t.rowid<? ORDER BY t.rowid DESC LIMIT 40",
+          "SELECT t.rowid seq,t.*,EXISTS(SELECT 1 FROM tasks c WHERE c.run=t.run AND c.sender='NEXUS' AND c.mode='Assistida') distributed,l.inputs,l.outputs,l.model,l.charge,l.reserved,l.status FROM tasks t LEFT JOIN ledger l ON t.id=l.task WHERE (?='' OR t.actor=?) AND t.rowid<? ORDER BY t.rowid DESC LIMIT 40",
           agent,
           agent,
           before,
@@ -139,6 +138,8 @@ export async function engine(
       : [];
     return ok({
       ops,
+      connectivity:
+        authorized === undefined ? undefined : await readiness(e, authorized),
       config,
       tasks,
       timeline,
@@ -159,6 +160,8 @@ export async function engine(
     });
   }
   const { op, actor, id } = b;
+  if (commands.includes(op))
+    return manual(e, b, !!authorized, guidedReservation);
   const opRow = people.includes(actor)
     ? await stmt("SELECT * FROM operators WHERE name=?", actor).first<Row>()
     : null;
@@ -333,7 +336,7 @@ export async function engine(
       retry: "('Aguardando integração')",
     };
     write = stmt(
-      "UPDATE tasks SET state=?,updated=?,error=NULL,approval=CASE WHEN ?='approve' THEN 1 ELSE approval END WHERE id=? AND state IN " +
+      "UPDATE tasks SET state=?,updated=?,error=NULL,approval=CASE WHEN ?='approve' THEN 1 ELSE approval END WHERE id=? AND mode IN ('Local','IA','Web') AND state IN " +
         from[op],
       states[op],
       now,
@@ -365,8 +368,9 @@ export async function engine(
 
 // An atomic conditional insert serializes concurrent reservations on the D1 primary.
 // Uncertain calls stay reserved. A task can never be billed twice by this queue.
-export const reserveSQL = `INSERT OR IGNORE INTO ledger(task,run,actor,model,web,day,month,fx,reserved,status,created)
- SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,'Reservado',?10 FROM engine_config cfg
+function reservation(guided: boolean, second = false) {
+  return `INSERT OR IGNORE INTO ledger(task,run,actor,model,web,day,month,fx,reserved,status,created)
+ SELECT ${second ? "?1||':2'" : "?1"},?2,?3,?4,?5,?6,?7,?8,?9,'Reservado',?10 FROM engine_config cfg
  JOIN operators o ON o.name=?3 JOIN tasks t ON t.id=?1 JOIN records c ON c.name='control'
  WHERE o.enabled AND t.owner=?11 AND t.state='Em execução' AND NOT json_extract(c.value,'$.paused')
  AND json_extract(c.value,'$.level')>=2 AND (json_extract(c.value,'$.level')<3 OR t.approval=1)
@@ -377,7 +381,11 @@ export const reserveSQL = `INSERT OR IGNORE INTO ledger(task,run,actor,model,web
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND actor=?3)<=o.cap
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE run=?2)<=?15
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND model=?4)<=?16
- AND (?5=0 OR ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND web=1)<=?17)`;
+ AND (?5=0 OR ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND web=1)<=?17)
+ ${guided ? `AND t.lease>?10 AND t.approval=1 AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE task IN (?1,?1||':2'))<=?18` : ""}`;
+}
+export const reserveSQL = reservation(false);
+const guidedReservation = (round: number) => reservation(true, round === 2);
 
 export async function tick(e: Runtime, cron: boolean) {
   const { stmt, get, load, put } = repo(e),
@@ -430,7 +438,7 @@ export async function tick(e: Runtime, cron: boolean) {
   const token = crypto.randomUUID();
   await e.DB.batch([
     stmt(
-      `UPDATE tasks SET state=CASE WHEN attempts>=3 OR EXISTS(SELECT 1 FROM ledger WHERE task=tasks.id) THEN 'Falhou' ELSE 'Pendente' END,error='Prazo de execução expirado',updated=?,owner=NULL WHERE state='Em execução' AND lease<?`,
+      `UPDATE tasks SET state=CASE WHEN mode NOT IN ('Local','IA','Web') OR attempts>=3 OR EXISTS(SELECT 1 FROM ledger WHERE task=tasks.id) THEN 'Falhou' ELSE 'Pendente' END,error='Prazo de execução expirado',updated=?,owner=NULL WHERE state='Em execução' AND lease<?`,
       now,
       now,
     ),
@@ -447,7 +455,7 @@ export async function tick(e: Runtime, cron: boolean) {
   ]);
   const t = await stmt(
     `UPDATE tasks SET owner=?,lease=?,attempts=attempts+1,state='Em execução',updated=? WHERE id=(
- SELECT t.id FROM tasks t JOIN operators o ON t.actor=o.name WHERE o.enabled AND t.state='Na fila' AND ${live}
+ SELECT t.id FROM tasks t JOIN operators o ON t.actor=o.name WHERE o.enabled AND t.mode IN ('Local','IA','Web') AND t.state='Na fila' AND ${live}
  AND (t.run NOT LIKE 'day-%' OR (SELECT json_extract(value,'$.scheduled') FROM records WHERE name='control'))
  AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='Em execução') ORDER BY priority DESC,due,t.rowid LIMIT 1) AND state='Na fila' RETURNING *`,
     token,
@@ -512,6 +520,7 @@ export async function tick(e: Runtime, cron: boolean) {
     const writes: D1PreparedStatement[] = [];
     if (t.mode !== "Local") {
       if (
+        e.legacyLocked ||
         !l.key ||
         !l.enabled ||
         c.level < 2 ||

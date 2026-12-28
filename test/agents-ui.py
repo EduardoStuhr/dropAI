@@ -1,0 +1,89 @@
+"""Local dist + real engine with SQLite and intercepted identity, browser and model."""
+import json
+import os
+from pathlib import Path
+from subprocess import Popen, PIPE
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+
+BASE = "http://localhost:8299/"
+DIR = os.environ.get("PREVIEW_DIR")
+if DIR:
+    Path(DIR).mkdir(exist_ok=True, parents=True)
+
+
+def exercise(browser, width):
+    p = browser.new_page(viewport={"width": width, "height": 960}, reduced_motion="reduce", service_workers="block")
+    p.set_default_timeout(4500)
+    errors, external = [], []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.on("dialog", lambda d: d.accept())
+    node = Popen(["node", "--experimental-strip-types", "test/agents-ui.mjs"], stdin=PIPE, stdout=PIPE, text=True)
+
+    def route(r):
+        url = r.request.url
+        if not url.startswith(BASE):
+            external.append(urlsplit(url).hostname)
+            return r.abort()
+        path = urlsplit(url).path
+        if path == "/api/state":
+            return r.fulfill(json=dict(role="Admin", control=dict(level=2, scheduled=False, paused=False), logs=[], approvals=[], usage={}))
+        if path == "/api/data":
+            return r.fulfill(json={"Piloto": [], "Hipóteses": []})
+        if path == "/api/engine":
+            print(json.dumps(dict(path=url, body=r.request.post_data_json)), file=node.stdin, flush=True)
+            response = json.loads(node.stdout.readline())
+            return r.fulfill(status=response["status"], json=response["body"])
+        assert path == "/" or path.startswith("/assets/")
+        return r.fulfill(path=Path("dist") / (path[1:] or "index.html"))
+
+    def verify(name):
+        p.evaluate("document.fonts.ready")
+        assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), (width, name)
+        assert not errors and not external, (errors, external)
+        if DIR:
+            p.screenshot(path=Path(DIR) / f"dropAI-05B1-{width}-{name}.png", full_page=True, animations="disabled")
+
+    def button(name):
+        return p.get_by_role("button", name=name, exact=True)
+
+    try:
+        p.route("**/*", route)
+        p.goto(BASE + "#agentes")
+        p.locator(".ac-demo").wait_for()
+        assert p.locator(".roster button").count() == 10
+        p.get_by_label("Modo de análise").select_option("Proposta")
+        p.get_by_label("Objetivo da análise").fill("Compare as referências públicas e a margem do organizador de mala")
+        button("Preparar para revisão").click()
+        button("Confirmar e executar").click()
+        button("Distribuir sem executar").wait_for()
+        verify("painel")
+        button("Distribuir sem executar").click()
+        p.locator(".entry:has(.ac-step)").nth(2).wait_for()
+        for actor in ["ATLAS", "APOLLO"]:
+            entry = p.locator(".entry:has(.ac-step)").filter(has=p.locator("b", has_text=actor))
+            entry.get_by_role("button", name="Confirmar e executar").click()
+            entry.get_by_text("Evidência sintética", exact=False).first.wait_for()
+        assert p.locator(".entry:has(.ac-step)").count() == 3
+        verify("etapas")
+        button("Conectividade").click()
+        p.get_by_text("Saldo N/D").wait_for()
+        verify("conectividade")
+        button("Preparar teste de texto").click()
+        assert p.get_by_label("Modo de análise").input_value() == "Sonda"
+        print(width, "OK • 10 perfis, plano, distribuição, 2 etapas, conectividade, zero rede")
+    except Exception:
+        print(errors, external, p.locator("body").inner_text()[-700:])
+        raise
+    finally:
+        p.close()
+        node.stdin.close()
+        node.wait(timeout=3)
+
+
+with sync_playwright() as driver:
+    browser = driver.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+    print("Chromium", browser.version)
+    for width in [1440, 390]:
+        exercise(browser, width)
+    browser.close()

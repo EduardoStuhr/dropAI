@@ -1,5 +1,7 @@
 # Motor de agentes do dropAI
 
+> **05B.1** • Consulte [ativação manual, conectividade e limites](ACTIVATION.md) antes de usar o motor. A nova autorização por etapa e os bloqueios de QA prevalecem sobre as orientações anteriores.
+
 ## Antes de começar
 
 Use um Worker, um D1 e uma senha exclusivos para avaliação. O código público não deve receber bases, dados de clientes, capturas privadas, domínios de instalação, IDs, exportações ou chaves. Recomenda-se tornar o repositório privado antes de compartilhar informações estratégicas.
