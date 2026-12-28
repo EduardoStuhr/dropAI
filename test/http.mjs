@@ -86,3 +86,93 @@ try {
 await post("logout", {}, c);
 assert.equal((await get("state", c)).status, 401);
 console.log("OK • access, CSRF, quota, stop, scheduled batch and revocation");
+
+const admin = await login(readFileSync("private/access.txt", "utf8").trim());
+const job = async (op, x = {}) => {
+  const res = await post("engine", { op, ...x }, admin);
+  const body = await res.json();
+  assert.equal(res.status, 200, body.error);
+  return body;
+};
+const status = async () => (await get("engine", admin)).json();
+const ops = (await status()).ops;
+assert.equal(ops.length, 10);
+assert.equal(
+  (
+    await post(
+      "engine",
+      { op: "budget", daily: 1, monthly: 1, calls: 1 },
+      admin,
+    )
+  ).status,
+  400,
+);
+if (process.env.LOCAL_READER) {
+  const view = await login(process.env.LOCAL_READER);
+  assert.equal((await post("engine", { op: "tick" }, view)).status, 403);
+}
+const create = (
+  actor,
+  mode = "Local",
+  flow = false,
+  id = crypto.randomUUID(),
+) =>
+  job("create", {
+    actor,
+    mode,
+    flow,
+    id,
+    goal: "Analisar P01 em 50 pedidos",
+    priority: 3,
+  });
+await job("remember", { actor: "*", body: "Validar fontes e hipóteses" });
+const { run } = await create("NEXUS", "Local", true);
+await create("NEXUS", "Local", true, run);
+const chain = async () => (await status()).tasks.filter((t) => t.run === run);
+assert.equal((await chain()).length, 7);
+await job("pause", { id: run + "-0" });
+assert.equal((await job("tick")).processed, null);
+await job("resume", { id: run + "-0" });
+await Promise.all([job("tick"), job("tick")]);
+for (let i = 0; i < 6; i++) await job("tick");
+const done = await chain();
+console.log(done.map((t) => [t.actor, t.state, t.attempts, t.error]));
+assert.ok(done.every((t) => t.state === "Concluída" && t.attempts === 1));
+assert.ok(
+  (await status()).mem.some((m) => m.actor === "*" && m.source === run + "-6"),
+);
+for (const a of ["ORION", "PIXEL", "VISION", "IRIS"]) {
+  const task = await create(a);
+  await job("tick");
+  assert.equal(
+    (await status()).tasks.find((t) => t.run === task.run).state,
+    "Concluída",
+  );
+}
+const off = await create("ATLAS", "Web");
+await job("tick");
+assert.equal(
+  (await status()).tasks.find((t) => t.run === off.run).state,
+  "Aguardando integração",
+);
+await job("cancel", { id: off.run + "-0" });
+assert.equal((await status()).ledger.length, 0);
+const ap = (await (await get("state", admin)).json()).approvals.find((a) =>
+  a.title.includes(run),
+);
+assert.equal(
+  (await post("decision", { value: "Recusada", id: ap.id }, admin)).status,
+  200,
+);
+assert.equal(
+  (await post("decision", { value: "Aprovada", id: ap.id }, admin)).status,
+  409,
+);
+await post("control", { key: "paused", value: true }, admin);
+assert.equal((await post("engine", { op: "tick" }, admin)).status, 409);
+await post("control", { key: "paused", value: false }, admin);
+await job("revoke");
+assert.equal((await get("engine", admin)).status, 401);
+console.log(
+  "OK • 10 perfis, fluxo, chat, memória, bloqueio, orçamento, concorrência, deduplicação, revisão e revogação",
+);

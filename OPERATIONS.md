@@ -4,7 +4,7 @@
 
 Worker com arquivos estáticos substitui Pages separado. A mesma origem evita CORS, mantém cookies restritos e simplifica roteamento e Cron. Somente o shell de login e os arquivos estáticos estão públicos. Nenhum dado comercial é empacotado. O D1 armazena a pesquisa em blocos na tabela records. A base usa índices de chave e estruturas separadas para sessões, limites, auditoria, revisão, deduplicação e bloqueio de execução. Nenhum SDK externo é necessário no navegador.
 
-## Execução
+## Análises da Fase 03
 
 NEXUS encadeia ATLAS, MERCURY e TITAN antes de consolidar riscos. Falha interrompe o lote e registra o agente. ATLAS compara observações por mercado, usa nichos como referência quando não existe feed. MERCURY soma os critérios já pesquisados e compara ofertas por ID. Não infere vendas. TITAN compara referências e soma custo e frete de saldos externos quando recebidos. O ranking reflete a metodologia de importação, não uma reavaliação autônoma com dados da internet. O financeiro é um simulador, sem conciliação contábil.
 
@@ -12,7 +12,7 @@ FEED_URL, opcional e restrito ao servidor, aponta para um endpoint HTTPS confiá
 
 ## Autonomia
 
-MAX_LEVEL ausente equivale a 1. Nível 1 limita a análise a fontes habilitadas. Nível 2 permite criar solicitações de revisão de risco. Nível 3 permite acrescentar sincronização de leitura no Cron. Aumentar exige mudar o teto no servidor e depois escolher o nível no painel. Não há escrita comercial em nenhum nível. A aprovação altera somente o estado da revisão, sem efeito comercial. O bloqueio manual impede novas etapas, não desfaz uma requisição em voo. O botão de agenda é independente do bloqueio. Limite de 40 execuções por dia UTC, lease de 180 segundos. A retenção dos logs é manual e a tela lista os últimos 100 eventos.
+MAX_LEVEL ausente equivale a 1. Nível 1 limita a análise a fontes habilitadas. Nível 2 permite análise com IA sob limites e criação de solicitações de revisão. Nível 3 adiciona aprovação para cada nova tarefa de IA. O agendamento antigo de sincronização de leitura pertence somente ao gatilho legado. Aumentar exige mudar o teto no servidor e depois escolher o nível no painel. Não há escrita comercial em nenhum nível. A aprovação altera somente o estado da revisão, sem efeito comercial. O bloqueio manual impede novas etapas, não desfaz uma requisição em voo. O botão de agenda é independente do bloqueio. Para o motor legado há limite de 40 execuções por dia UTC, lease de 180 segundos. A retenção dos logs é manual e a tela lista os últimos 100 eventos.
 
 ## Shopify somente leitura
 
@@ -25,7 +25,7 @@ MAX_LEVEL ausente equivale a 1. Nível 1 limita a análise a fontes habilitadas.
 
 ## OpenAI
 
-Requer aprovação separada de gasto. Configurar OPENAI_API_KEY como secret, AI_MODEL com identificador permitido e AI_DAILY_CALLS com teto inteiro de 1 a 20. Padrão zero. Botão manual disponível após execução do agente. A chamada usa Responses com store desligado, entrada truncada a 2.200 caracteres de resultados e saída limitada a 350 tokens. Sem ferramentas do modelo ou autorização de escrita. A contagem diária é reservada antes da requisição. Falhas sem usage não são prova de custo zero. Custo monetário depende da tarifa do modelo e do uso real. O campo IA no simulador é uma hipótese mensal em reais. Não envie dados de terceiros sem permissão.
+Configuração e controle em [ENGINE.md](ENGINE.md). O parecer direto da Fase 03 foi descontinuado. O simulador continua aceitando uma hipótese de custo em reais. O histórico antigo fica na tabela activity e não é somado novamente ao novo livro de consumo.
 
 ## Segurança e operação
 
