@@ -1,3 +1,4 @@
+import { Atelier } from "./atelier/Atelier";
 import { Validation } from "./validation/Validation";
 import { SourcePanel } from "./sources/Panel";
 import { Hub } from "./Hub";
@@ -59,6 +60,7 @@ const pages = [
   "Configurações",
   "Pedidos",
   "Validação comercial",
+  "Estúdio privado",
 ];
 const icons = [
   LayoutDashboard,
@@ -79,6 +81,7 @@ const icons = [
   Settings2,
   ShoppingBag,
   ShieldCheck,
+  Layers3,
 ];
 const money = (x: number) =>
   x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -696,43 +699,43 @@ function App() {
       <aside className={menu ? "shown" : ""}>
         <Brand />
         <nav>
-          {[0, 1, 2, 3, 4, 5, 17, 6, 7, 8, 16, 9, 10, 11, 12, 13, 14, 15].map(
-            (i) => {
-              const a = pages[i];
-              const Icon = icons[i];
-              return (
-                <React.Fragment key={a}>
-                  {[0, 2, 6, 9, 11].includes(i) && (
-                    <small>
-                      {
-                        (
-                          {
-                            0: "Central",
-                            2: "Pesquisa",
-                            6: "Loja",
-                            9: "Resultados",
-                            11: "Controle",
-                          } as Row
-                        )[i]
-                      }
-                    </small>
-                  )}
-                  <button
-                    className={page === i ? "active" : ""}
-                    onClick={() => {
-                      if (i === 1) {
-                        M(false);
-                        location.hash = "agentes";
-                      } else nav(i);
-                    }}
-                  >
-                    <Icon size={16} />
-                    {a}
-                  </button>
-                </React.Fragment>
-              );
-            },
-          )}
+          {[
+            0, 1, 2, 3, 4, 5, 17, 6, 7, 8, 16, 18, 9, 10, 11, 12, 13, 14, 15,
+          ].map((i) => {
+            const a = pages[i];
+            const Icon = icons[i];
+            return (
+              <React.Fragment key={a}>
+                {[0, 2, 6, 9, 11].includes(i) && (
+                  <small>
+                    {
+                      (
+                        {
+                          0: "Central",
+                          2: "Pesquisa",
+                          6: "Loja",
+                          9: "Resultados",
+                          11: "Controle",
+                        } as Row
+                      )[i]
+                    }
+                  </small>
+                )}
+                <button
+                  className={page === i ? "active" : ""}
+                  onClick={() => {
+                    if (i === 1) {
+                      M(false);
+                      location.hash = "agentes";
+                    } else nav(i);
+                  }}
+                >
+                  <Icon size={16} />
+                  {a}
+                </button>
+              </React.Fragment>
+            );
+          })}
         </nav>
         <button onClick={() => action("logout")}>
           <LogOut size={16} />
@@ -835,6 +838,9 @@ function App() {
               paused={control.paused}
               read={read}
             />
+          )}
+          {page === 18 && (
+            <Atelier api={api} paused={control.paused} read={read} />
           )}
           {page === 17 && (
             <Validation

@@ -1,5 +1,7 @@
 # dropAI
 
+> **06B e preparação 07B** · [Matriz comercial](ELIGIBILITY.md) e [estúdio privado, testes e reversão](PRIVATE-STUDIO.md). Sobre 0011, aplicar 0012 e 0013 somente em QA autorizado. Sem aprovação comercial ou publicação.
+
 > **05B.12 · Fontes em QA.** [Guia, limites, testes e reversão](SOURCES.md). Requer 0011 sobre 0010. Novas leituras desligadas por padrão. Nenhuma ativação ou chamada autorizada por este documento.
 
 > **05B.11 · Operação somente com fontes verificadas.** [Matriz, diagnóstico Shopify, testes e reversão](REAL-ONLY.md). A migração 0010 é necessária. Não importar estudos nem publicar prévias. As instruções de laboratório e ativação de fases anteriores são históricas. Este PR não autoriza deploy ou chamadas externas.

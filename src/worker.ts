@@ -1,3 +1,4 @@
+import { atelier } from "./atelier/api.ts";
 import { validationAPI } from "./validation/api.ts";
 import { sourceAPI } from "./sources/api.ts";
 import { laboratory, activityRow } from "./policy.ts";
@@ -180,7 +181,10 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   const lab = laboratory(e);
-  if (path === "/api/eligibility") return validationAPI(e,post?b:null,access && titular);
+  if (path === "/api/atelier")
+    return atelier(e, post ? b : null, access && titular);
+  if (path === "/api/eligibility")
+    return validationAPI(e, post ? b : null, access && titular);
   if (path === "/api/sources")
     return sourceAPI(e, post ? b : null, access && titular);
   if (

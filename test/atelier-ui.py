@@ -1,0 +1,122 @@
+"""Offline Chromium, real build and handlers through stdin. No remote access."""
+import json
+import os
+from pathlib import Path
+from subprocess import PIPE, Popen
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright, expect
+
+BASE = "http://localhost:8299/"
+
+
+def exercise(browser, width):
+    node = Popen(["node", "--experimental-strip-types", "test/atelier-ui.mjs"],
+                 stdin=PIPE, stdout=PIPE, text=True)
+    p = browser.new_page(viewport={"width": width, "height": 932},
+                         service_workers="block", reduced_motion="reduce")
+    errors, bodies = [], []
+    p.set_default_timeout(4000)
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.on("dialog", lambda d: d.accept())
+
+    def route(r):
+        u = r.request.url
+        path = urlsplit(u).path
+        if u.startswith(BASE):
+            if path == "/api/state":
+                return r.fulfill(json=dict(role="Admin", control=dict(level=2, paused=False, scheduled=False),
+                                           realOnly=True, level=2, logs=[]))
+            if path in ("/api/sources", "/api/eligibility", "/api/atelier"):
+                body = r.request.post_data_json
+                if body:
+                    bodies.append(body)
+                print(json.dumps(dict(path=path[5:],body=body)),file=node.stdin,flush=True)
+                v=json.loads(node.stdout.readline())
+                return r.fulfill(status=v["status"], json=v["data"])
+            if path == "/" or path.startswith("/assets/"):
+                return r.fulfill(path=Path("dist") / (path[1:] or "index.html"))
+        errors.append(path)
+        return r.abort()
+
+    def button(name):
+        return p.get_by_role("button", name=name, exact=True)
+
+    def nav(name):
+        if button("Menu").is_visible():
+            button("Menu").click()
+        p.locator("nav").get_by_role("button", name=name, exact=True).click()
+        expect(p.locator("article h1")).to_have_text(name)
+
+    def verify(tag):
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), tag
+        assert not errors,errors
+        assert not any(x in p.locator("article").inner_text() for x in
+                       ["Pompilu","Véora","VINC·O","DEMO-","R$","US$","base_demo"])
+        if tag and os.getenv("PREVIEW_DIR"):
+            p.screenshot(path=Path(os.environ["PREVIEW_DIR"])/f"{tag}-{width}.png",full_page=True)
+    try:
+        p.route("**/*",route)
+        p.goto(BASE)
+        expect(p.locator("article h1")).to_be_visible()
+        nav("Validação comercial")
+        expect(p.get_by_text("Sem candidato registrado")).to_be_visible()
+        button("Abrir Radar").press("Enter")
+        button("Registrar candidato").click()
+        button("Revisar e aceitar").click()
+        expect(p.get_by_text("Revisada",exact=True)).to_be_visible()
+        nav("Validação comercial")
+        expect(p.locator(".vrow")).to_have_count(14)
+        button("Registrar revisão").click()
+        expect(p.get_by_text("Lacunas revisadas · v1")).to_be_visible()
+        button("Reprovar").click()
+        expect(p.get_by_text("Reprovada · v2")).to_be_visible()
+        button("Revogar decisão").click()
+        expect(p.get_by_text("Revogada · v3")).to_be_visible()
+        verify("matrix")
+        nav("Estúdio privado")
+        field=p.get_by_label("Nome em estudo")
+        expect(field).to_have_value("")
+        expect(button("Publicar")).to_be_disabled()
+        expect(button("Checkout")).to_be_disabled()
+        verify("editorial")
+        field.fill("<script>privado</script>")
+        expect(p.locator(".at-mast b")).to_have_text("<script>privado</script>")
+        expect(p.locator(".atelier script, .atelier img, .atelier form, .atelier a")).to_have_count(0)
+        field.fill("")
+        for mode in ["Modular","Orgânica","Editorial"]:
+            button(mode).press("Enter")
+            for view in ["Início","Coleção","Detalhe","Ajuda","Políticas"]:
+                button(view).click()
+                expect(p.locator(".at-mast span")).to_have_text("RASCUNHO")
+                verify(None)
+        button("Início").click()
+        button("Orgânica").click()
+        button("Celular").click()
+        button("Oceano").click()
+        p.get_by_label("Tipografia").select_option("mono")
+        verify("mobile")
+        field.fill("privado")
+        button("Salvar direção").click()
+        expect(p.get_by_text("Direção, paleta",exact=False)).to_be_visible()
+        nav("Validação comercial")
+        nav("Estúdio privado")
+        expect(field).to_have_value("")
+        expect(button("Orgânica")).to_have_attribute("aria-pressed","true")
+        expect(p.get_by_label("Tipografia")).to_have_value("mono")
+        assert "privado" not in json.dumps(bodies)
+        assert len(bodies)==6,bodies
+        assert set(bodies[-1])=={"version","id","palette","face","direction"}
+        verify(None)
+        print("PASS",width,"matriz, decisões, cinco páginas × três direções, histórico e zero egress")
+    finally:
+        p.close()
+        node.stdin.close()
+        node.wait(timeout=4)
+
+
+with sync_playwright() as driver:
+    browser=driver.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+    print("Chromium",browser.version)
+    for width in [390,1440]:
+        exercise(browser,width)
+    browser.close()

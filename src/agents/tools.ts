@@ -1,3 +1,4 @@
+import { directions, palettes, faces } from "../atelier/options.ts";
 import { matrices } from "../validation/api.ts";
 import { people } from "../team.ts";
 import { business, records } from "../sources/registry.ts";
@@ -238,6 +239,39 @@ export async function handle(
   const source = { tool: name, subject };
   const operational =
     e.AGENT_ENV === "qa" && !laboratory(e) && t.input_policy === "live-v1";
+  if (
+    operational &&
+    t.mode === "Assistida" &&
+    name === "evidence" &&
+    (t.actor === "PIXEL" || t.actor === "ORION")
+  ) {
+    const d = await repo(e)
+      .stmt(
+        "SELECT direction,palette,face,brief,version FROM atelier_drafts ORDER BY version DESC LIMIT 1",
+      )
+      .first<Row>();
+    if (
+      d?.brief === 1 &&
+      Object.hasOwn(directions, d.direction) &&
+      Object.hasOwn(palettes, d.palette) &&
+      Object.hasOwn(faces, d.face)
+    ) {
+      return {
+        ...source,
+        origin: "Sem fonte verificada",
+        date: null,
+        eligible: false,
+        retail: null,
+        styleDraft: {
+          kind: "Rascunho visual sem valor comercial",
+          direction: d.direction,
+          palette: d.palette,
+          face: d.face,
+          version: d.version,
+        },
+      };
+    }
+  }
   if (
     operational &&
     ["evidence", "economics", "supplier"].includes(name) &&

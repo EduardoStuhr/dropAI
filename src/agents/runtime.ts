@@ -542,7 +542,8 @@ export async function manual(
           if (
             "validUntil" in output ||
             "exactSkuMatches" in output ||
-            "validation" in output
+            "validation" in output ||
+            "styleDraft" in output
           )
             ensure(
               JSON.stringify(output) === JSON.stringify(await reread()),
