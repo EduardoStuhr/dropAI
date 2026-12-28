@@ -1,4 +1,3 @@
-import { owner } from "../reviews.ts";
 import { repo } from "../db.ts";
 import type { Row } from "../core.ts";
 import {
@@ -24,9 +23,10 @@ const reply = (data: unknown, status = 200) =>
 const deny = (error: string, status = 409) => reply({ error }, status);
 export async function simulate(
   r: Request,
-  e: { DB: D1Database; REVIEW_OWNER_SHA256?: string },
+  e: { DB: D1Database },
   role: string,
   body: Row,
+  authorized: boolean,
 ) {
   const { stmt } = repo(e);
   const params = new URL(r.url).searchParams,
@@ -34,8 +34,7 @@ export async function simulate(
     run = params.get("run") || "";
   if (!projects.includes(project) || (run && !validRun(run)))
     return deny("Projeto ou execução inválida", 400);
-  const admin = role === "Admin",
-    authorized = owner(r, e, role);
+  const admin = role === "Admin";
   const load = async () => {
     const text = await stmt(
       "SELECT snapshot FROM demo_runs WHERE project=? AND run=?",

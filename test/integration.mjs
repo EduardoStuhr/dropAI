@@ -81,7 +81,7 @@ const script = (
  env={...env,testTransport:()=>true}
  const fixture=req.headers.get('x-fixture-cert')
  if(fixture)Object.defineProperty(req,'cf',{value:{tlsClientAuth:{certPresented:'1',certVerified:'SUCCESS',certRevoked:fixture==='revoked'?'1':'0',certFingerprintSHA256:fixture==='wrong'?'0'.repeat(64):env.REVIEW_OWNER_SHA256}}})
- if(fixture==='enabled')env={...env,AI_ASSISTED_ENABLED:'true',CJ_ACCESS_TOKEN:${JSON.stringify(randomUUID())},CJ_ROTATED:'true',CJ_READ_ENABLED:'true',CJ_DAILY_POINTS:'10',CJ_REQUEST_POINTS:'10',CJ_TOKEN_EXPIRES_AT:new Date(Date.now()+3600000).toISOString(),AI_ROTATED:'true',AI_ENABLED:'true',AI_SPEND_CONFIRMED:'true',OPENAI_API_KEY:${JSON.stringify(randomUUID())},MAX_LEVEL:'2',AI_RUN_USD:'0.5',AI_WEB_USD:'0',AI_TASK_USD:'0.1',AI_MODEL_USD:'0.5',AI_DAILY_BUDGET:'0.5',AI_MONTHLY_BUDGET:'0.5',AI_MAX_CALLS_PER_DAY:'100'}
+ if(fixture==='enabled')env={...env,AI_ASSISTED_ENABLED:'true',CJ_ACCESS_TOKEN:${JSON.stringify(randomUUID())},CJ_ROTATED:'true',CJ_READ_ENABLED:'true',CJ_DAILY_POINTS:'10',CJ_REQUEST_POINTS:'10',CJ_TOKEN_EXPIRES_AT:new Date(Date.now()+3600000).toISOString(),AI_ROTATED:'true',AI_ENABLED:'true',AI_SPEND_CONFIRMED:'true',OPENAI_API_KEY:${JSON.stringify(randomUUID())},MAX_LEVEL:2,AI_RUN_USD:'0.5',AI_WEB_USD:'0',AI_TASK_USD:'0.1',AI_MODEL_USD:'0.5',AI_DAILY_BUDGET:'0.5',AI_MONTHLY_BUDGET:'0.5',AI_MAX_CALLS_PER_DAY:'100'}
  const res=await worker.fetch(req,env,ctx)
  const out=new Response(res.body,res)
  out.headers.set('x-test-requests',String(requests))
@@ -923,3 +923,7 @@ try {
 } finally {
   rmSync(folder, { recursive: true, force: true });
 }
+
+// Fresh isolate, separate DB, real asset router.
+const { accessHTTP } = await import("./access-http.mjs");
+await accessHTTP(migrations);

@@ -524,7 +524,7 @@ export async function tick(e: Runtime, cron: boolean) {
         !l.key ||
         !l.enabled ||
         c.level < 2 ||
-        !["2", "3"].includes(e.MAX_LEVEL || "") ||
+        !["2", "3"].includes(String(e.MAX_LEVEL)) ||
         c.level > Number(e.MAX_LEVEL)
       )
         return block("OpenAI desativada ou nível insuficiente");

@@ -613,8 +613,8 @@ export function Commercial({ api, admin, paused, fail }: Props) {
           </p>
           <p>
             {meta.authorized
-              ? "Titular 01 • sessão e certificado verificados"
-              : "Decisão restrita ao titular identificado por sessão administrativa e certificado autorizado."}
+              ? "Titular 01 • sessão e identidade verificadas"
+              : "Decisão restrita ao titular identificado por sessão administrativa e identidade verificada."}
           </p>
           <div className="row">
             <label>

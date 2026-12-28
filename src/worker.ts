@@ -1,7 +1,8 @@
 import { simulate } from "./sim/api.ts";
 import { marketing } from "./marketing/api.ts";
 import { designReview } from "./studio/decide.ts";
-import { owner, review } from "./reviews.ts";
+import { identity, type IdentityBindings } from "./access.ts";
+import { review } from "./reviews.ts";
 import { repo } from "./db.ts";
 import { engine, tick } from "./engine.ts";
 import { limits } from "./provider.ts";
@@ -9,13 +10,12 @@ import { agents, analyze, validateFeed, type Data, type Row } from "./core.ts";
 import { batchShop, shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind, ReadError } from "./shopify.ts";
 import { enabled, shopGate, qa, type Runtime } from "./agents/runtime.ts";
-interface Env extends Runtime {
+interface Env extends Runtime, IdentityBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
   VIEWER_HASH?: string;
-  REVIEW_OWNER_SHA256?: string;
-  MAX_LEVEL?: string;
+  MAX_LEVEL?: string | number;
   FEED_URL?: string;
 }
 const json = (v: unknown, status = 200, headers = {}) =>
@@ -146,7 +146,25 @@ async function route(r: Request, e: Env) {
   const u = new URL(r.url),
     path = u.pathname,
     { get, put, limit, stmt, log, load } = repo(e);
-  if (!path.startsWith("/api/")) return e.ASSETS.fetch(r);
+  const principal = await identity(r, e);
+  if (!principal) return fail("Acesso recusado", 403);
+  const access = principal === "access";
+  if (!path.startsWith("/api/")) {
+    if (!access) return e.ASSETS.fetch(r);
+    if (!["GET", "HEAD"].includes(r.method))
+      return fail("Acesso recusado", 403);
+    const asset = await e.ASSETS.fetch(
+      new Request(r.url, { method: r.method }),
+    );
+    const response = new Response(asset.body, asset);
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
+  if (
+    access &&
+    (path === "/api/webhook" || !["GET", "POST"].includes(r.method))
+  )
+    return fail("Acesso recusado", 403);
   const post = r.method === "POST";
   if (path === "/api/webhook" && post) {
     const h = (k: string) => r.headers.get("x-shopify-" + k) || "",
@@ -186,14 +204,28 @@ async function route(r: Request, e: Env) {
     return fail("Origem inválida", 403);
   const cookie = "__Host-dropai",
     attrs = "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=";
-  const sid = await hash(
-    (r.headers
-      .get("cookie")
-      ?.match(/(?:^|; )__Host-dropai=([a-f0-9-]+)/)?.[1] || "") +
-      ":" +
-      e.ADMIN_HASH +
-      ":" +
-      e.VIEWER_HASH,
+  const cookies = r.headers.get("cookie") || "";
+  // Changing QA app or owner invalidates its old session, including a legacy mTLS login.
+  const context = access
+    ? JSON.stringify([
+        e.QA_ACCESS_HOSTNAME,
+        e.ACCESS_TEAM_DOMAIN,
+        e.ACCESS_AUD,
+        e.ACCESS_OWNER_SUB,
+        e.ACCESS_OWNER_EMAIL,
+      ])
+    : "";
+  const sessionId = (value: string) =>
+    hash(value + ":" + e.ADMIN_HASH + ":" + e.VIEWER_HASH + context);
+  const localCookies = cookies
+    .split(";")
+    .map((v) => v.trim())
+    .filter((v) => v.startsWith(cookie + "="));
+  if (access && localCookies.length > 1) return fail("Acesso recusado", 401);
+  const sid = await sessionId(
+    access
+      ? localCookies[0]?.slice(cookie.length + 1) || ""
+      : cookies.match(/(?:^|; )__Host-dropai=([a-f0-9-]+)/)?.[1] || "",
   );
   if (post && Number(r.headers.get("Content-Length")) > 5000)
     return fail("Requisição extensa");
@@ -221,7 +253,7 @@ async function route(r: Request, e: Env) {
         : pass === e.VIEWER_HASH
           ? "Leitura"
           : null;
-    if (!role || !e.ADMIN_HASH) {
+    if (!role || !e.ADMIN_HASH || (access && role !== "Admin")) {
       await log("Acesso", "Login", "Recusado").run();
       return fail("Acesso recusado", 401);
     }
@@ -230,7 +262,7 @@ async function route(r: Request, e: Env) {
       stmt("DELETE FROM sessions WHERE expiry<?", Date.now()),
       stmt(
         "INSERT INTO sessions VALUES(?,?,?)",
-        await hash(token + ":" + e.ADMIN_HASH + ":" + e.VIEWER_HASH),
+        await sessionId(token),
         Date.now() + 28800000,
         role,
       ),
@@ -246,14 +278,17 @@ async function route(r: Request, e: Env) {
     Date.now(),
   ).first<string>("role");
   if (!role || !e.ADMIN_HASH) return fail("Entre para continuar", 401);
+  if (access && role !== "Admin") return fail("Acesso recusado", 403);
+  // All routes receive a boolean computed after both checks, never a promise or a client field.
+  const titular = role === "Admin" && principal !== "unverified";
   if (path === "/api/logout" && post) {
     await stmt("DELETE FROM sessions WHERE hash=?", sid).run();
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
-  if (path === "/api/sim") return simulate(r, e, role, b);
-  if (path === "/api/marketing") return marketing(r, e, role, b);
-  if (path === "/api/design") return designReview(r, e, role, b);
-  if (path === "/api/review") return review(r, e, role, b);
+  if (path === "/api/sim") return simulate(r, e, role, b, titular);
+  if (path === "/api/marketing") return marketing(r, e, role, b, titular);
+  if (path === "/api/design") return designReview(r, e, role, b, titular);
+  if (path === "/api/review") return review(r, e, role, b, titular);
   if (path === "/api/shop" && r.method === "GET") {
     try {
       return json(
@@ -306,11 +341,11 @@ async function route(r: Request, e: Env) {
       usage,
       busy: !!lock,
       level: maxLevel(e),
-      connected: shopGate(e) && owner(r, e, role),
+      connected: shopGate(e) && titular,
       feed: !!e.FEED_URL,
       ai: !!(
         enabled(e) &&
-        owner(r, e, role) &&
+        titular &&
         limits(e).key &&
         limits(e).daily &&
         limits(e).monthly &&
@@ -332,7 +367,6 @@ async function route(r: Request, e: Env) {
   if (path === "/api/engine" && (!post || role === "Admin")) {
     if (post && !(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
-    const titular = owner(r, e, role);
     const legacyLocked = !(
       titular &&
       qa(e) &&
@@ -349,6 +383,8 @@ async function route(r: Request, e: Env) {
   }
   if (!post || role !== "Admin") return fail("Sem permissão", 403);
   if (path === "/api/control") {
+    if (e.AGENT_ENV === "qa" && b.key === "scheduled" && b.value === true)
+      return fail("Agenda desativada em QA", 403);
     const c = await get("control");
     if (!["level", "scheduled", "paused", "market"].includes(b.key))
       return fail("Configuração inválida");
@@ -403,7 +439,7 @@ async function route(r: Request, e: Env) {
     ]);
     if (!res[0].meta.changes) return fail("Já revisada", 409);
   } else if (path === "/api/run" && b.actor === "Shopify") {
-    if (!owner(r, e, role) || !shopGate(e))
+    if (!titular || !shopGate(e))
       return fail(
         "Shopify exige titular, rotação e escopos confirmados em QA",
         409,
@@ -447,6 +483,7 @@ export default {
     }
   },
   async scheduled(_event: ScheduledController, e: Env) {
+    if (e.AGENT_ENV === "qa") return;
     if (_event.cron !== "15 10 * * *") {
       await tick({ ...e, legacyLocked: true }, true);
       return;

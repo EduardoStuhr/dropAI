@@ -127,7 +127,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
       confirmed: e.AI_SPEND_CONFIRMED === "true",
       ready:
         enabled(e) &&
-        ["2", "3"].includes(e.MAX_LEVEL || "") &&
+        ["2", "3"].includes(String(e.MAX_LEVEL)) &&
         !!e.AI_TASK_USD &&
         !!e.AI_RUN_USD &&
         !!e.AI_MODEL_USD &&
@@ -374,7 +374,7 @@ export async function manual(
     ensure(
       enabled(e) &&
         [2, 3].includes(control.level) &&
-        ["2", "3"].includes(e.MAX_LEVEL || "") &&
+        ["2", "3"].includes(String(e.MAX_LEVEL)) &&
         control.level <= Number(e.MAX_LEVEL),
       "Exige QA autorizado, rotação, nível e crédito ou verba confirmados",
     );

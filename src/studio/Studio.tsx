@@ -760,7 +760,7 @@ function Review({ c, api, paused, onUnauthorized }: Props & { c: Concept }) {
                 : meta.revision !== revision
                   ? "Versão divergente. Recarregue o painel."
                   : !meta.authorized
-                    ? "Somente leitura. É preciso identificar o titular por sessão e certificado."
+                    ? "Somente leitura. É preciso identificar o titular por sessão administrativa e identidade verificada."
                     : paused
                       ? "Interrupção ativa."
                       : closed
