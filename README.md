@@ -51,3 +51,7 @@ O ID D1 versionado é um marcador deliberado. Crie uma cópia privada da configu
 O deploy aprovado usa wrangler deploy com a configuração privada e os assets compilados. Mantenha o nome de Worker e o banco existentes. Não publique uma segunda infraestrutura automaticamente. O Cron verifica a fila a cada cinco minutos. A geração da rotina diária começa desligada. Tarefas solicitadas manualmente continuam elegíveis mesmo com a agenda diária desligada. Use Interromper para bloquear o processamento global. Não existe pipeline de publicação por merge. Reverta o Worker pela versão anterior e recupere D1 separadamente se necessário.
 
 Consulte [Operação, integrações e segurança](OPERATIONS.md).
+
+## Estúdio de marca • 007A
+
+[Comparação dos três conceitos, prévia local, limites da revisão e testes](STUDIO.md). Demonstração sem comércio ou publicação.

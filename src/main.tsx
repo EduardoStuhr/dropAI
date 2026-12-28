@@ -431,7 +431,23 @@ function ShopPage({ page, shop, open, fail }: Row) {
     </>
   );
 }
+const Studio = React.lazy(() => import("./studio/Studio"));
 function App() {
+  const [studio, openStudio] = use(() => location.hash.startsWith("#estudio/"));
+  useEffect(() => {
+    const update = () => openStudio(location.hash.startsWith("#estudio/"));
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  const studioLink = (
+    <a
+      className="studio-entry"
+      href="#estudio/A/comparar"
+      onClick={() => M(false)}
+    >
+      Estúdio de marca
+    </a>
+  );
   const [state, set] = use<Row | null>(),
     [data, D] = use<Data>({}),
     [page, P] = use(0),
@@ -550,11 +566,22 @@ function App() {
         </section>
       </main>
     );
+  if (state && studio)
+    return (
+      <React.Suspense fallback={<p role="status">Carregando estúdio…</p>}>
+        <Studio
+          api={api}
+          paused={state.control.paused}
+          onUnauthorized={() => set(null)}
+        />
+      </React.Suspense>
+    );
   if (state && data.Piloto && (!data.Piloto.length || !data.Hipóteses?.length))
     return (
       <main className="review-shell">
         <div className="line">
           <Brand />
+          {studioLink}
           <button onClick={() => action("logout")}>Sair</button>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -798,6 +825,7 @@ function App() {
       <aside className={menu ? "shown" : ""}>
         <Brand />
         <nav>
+          {studioLink}
           {pages.map((a, i) => {
             const Icon = icons[i];
             return (

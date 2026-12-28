@@ -457,7 +457,7 @@ try {
     );
     assert.equal(outbound, 0);
   });
-  await test("006A • análises locais, identidade vinculada, isolamento, concorrência e revisão", async () => {
+  await test("006A • análises locais, identidade vinculada, isolamento, concorrência e revisão", async (t) => {
     const host = "http://127.0.0.1:8788";
     const post = (path, body, cookie = "", cert = "", Origin = host) =>
       local(host + "/api/" + path, {
@@ -591,6 +591,131 @@ try {
     assert.equal(log.history[0].reviewer, "Titular 01");
     assert.equal(log.history[0].decision, "Rejeitar");
     assert.equal(JSON.parse(log.history[0].snapshot).finance.result, null);
+    await t.test(
+      "007A • titular, origem, versão, concorrência e isolamento do design",
+      async () => {
+        const path = "design?concept=A";
+        const getDesign = async (cert = "", concept = "A") =>
+          (
+            await local(host + "/api/design?concept=" + concept, {
+              headers: { cookie: a, "x-fixture-cert": cert },
+            })
+          ).json();
+        const tables = () =>
+          Promise.all(
+            [
+              "product_decisions",
+              "tasks",
+              "memory",
+              "shop_active",
+              "shop_pages",
+              "ledger",
+              "approvals",
+              "events",
+            ].map(count),
+          );
+        const totals = await tables();
+        const action = {
+          request: randomUUID(),
+          revision: "007A.1",
+          topic: "Identidade",
+          expected: 0,
+          decision: "Solicitar alteração",
+          reason: "Hierarquia visual",
+          comment: "Rever contraste",
+        };
+        const write = (data) => post(path, data, a, "valid");
+        assert.equal((await local(host + "/api/" + path)).status, 401);
+        assert.equal((await post(path, action, v, "valid")).status, 403);
+        assert.equal(
+          (await post(path, action, a, "valid", "https://example.invalid"))
+            .status,
+          403,
+        );
+        assert.equal(
+          (
+            await local(host + "/api/" + path, {
+              method: "POST",
+              headers: { cookie: a, Origin: host, "x-fixture-cert": "valid" },
+              body: "{}",
+            })
+          ).status,
+          403,
+        );
+        assert.equal(
+          (await post("design?concept=X", action, a, "valid")).status,
+          400,
+        );
+        for (const cert of ["", "wrong", "revoked"]) {
+          assert.equal((await getDesign(cert)).authorized, false);
+          assert.equal((await post(path, action, a, cert)).status, 403);
+        }
+        assert.equal((await getDesign("valid")).authorized, true);
+        for (const invalid of [
+          { authorized: true },
+          { op: "publish" },
+          { topic: "Produto" },
+          { comment: "Texto livre" },
+          { revision: "antiga" },
+          { reason: "" },
+          { decision: "Aprovar" },
+          { expected: -1 },
+          { request: "fora do formato" },
+        ])
+          assert.equal((await write({ ...action, ...invalid })).status, 400);
+        await post("control", { key: "paused", value: true }, a);
+        assert.equal((await write(action)).status, 409);
+        await post("control", { key: "paused", value: false }, a);
+        assert.equal((await getDesign()).history.length, 0);
+        const pair = [action, { ...action, request: randomUUID() }];
+        const results = await Promise.all(pair.map(write));
+        assert.deepEqual(results.map((x) => x.status).sort(), [200, 409]);
+        const saved = pair[results.findIndex((x) => x.ok)];
+        assert.equal((await (await write(saved)).json()).replayed, true);
+        assert.equal(
+          (await write({ ...saved, reason: "Legibilidade" })).status,
+          409,
+        );
+        const yes = {
+          ...action,
+          request: randomUUID(),
+          decision: "Aprovar design",
+          comment: "Manter esta versão",
+          expected: 1,
+        };
+        assert.equal((await write(yes)).status, 200);
+        assert.equal(
+          (await write({ ...yes, request: randomUUID(), expected: 2 })).status,
+          409,
+        );
+        assert.equal(
+          (
+            await write({
+              ...action,
+              request: randomUUID(),
+              topic: "Ajuda",
+              decision: "Rejeitar design",
+            })
+          ).status,
+          200,
+        );
+        const { history } = await getDesign();
+        assert.equal(history.length, 3);
+        assert.equal(history[0].decision, "Rejeitar design");
+        assert.equal(history[1].seq, 2);
+        assert.ok(
+          history.every(
+            (x) =>
+              x.reviewer === "Titular 01" &&
+              x.at > 0 &&
+              x.revision === action.revision,
+          ),
+        );
+        assert.equal((await getDesign("valid", "B")).history.length, 0);
+        assert.equal(await count("activity WHERE task LIKE 'Design • A%'"), 3);
+        assert.deepEqual(totals, await tables());
+      },
+    );
     assert.deepEqual(before, await untouched());
     assert.equal(outbound, 0);
   });
@@ -598,7 +723,7 @@ try {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 14 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 15 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],

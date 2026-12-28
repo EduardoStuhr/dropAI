@@ -3,6 +3,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/phase-06a-commercial-validation
       - feat/phase-05a-commercial-integrations
       - fix/004-1-homologacao-seguranca
 permissions:
