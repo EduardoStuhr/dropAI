@@ -3,6 +3,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/05b7-agent-response-contract
       - fix/05b6-c4-contract-diagnostics
       - feat/05b5-cj-qa-auth
       - feat/05b2-cloudflare-access-qa
