@@ -11,3 +11,4 @@ private/
 *.json
 !package*.json
 !tsconfig.json
+wrangler.private.toml

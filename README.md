@@ -1,0 +1,36 @@
+# dropAI
+
+Central administrativa de pesquisa. React + TypeScript no navegador, Worker com Static Assets, D1 e Cron no mesmo domínio. A aplicação não contém dados de clientes, pesquisas privadas, endereços da instalação, identificadores de banco ou credenciais de implantação. **Não adicione esses dados em issues, PRs, exemplos ou fixtures.**
+
+## Desenvolvimento local
+
+Requisitos: Node 24, Python 3.11+, npm. Execute na raiz. A criação de acesso se recusa a sobrescrever arquivos existentes. Use um diretório de trabalho privado.
+
+```sh
+npm ci
+node tools/access.mjs
+npm run build
+npm run migrate
+python -m pip install openpyxl pymupdf
+python tools/import.py /caminho/privado
+npx wrangler d1 execute dropai --local --file=private/import.sql
+npm run dev -- --port 8788 --test-scheduled
+```
+
+Use a senha aleatória de private/access.txt no ambiente local. O script grava apenas o hash em .dev.vars. Em produção gere outra senha aleatória de 192 bits, use cofre privado e configure somente ADMIN_HASH como secret do Worker. Não use senha humana com esse verificador. Alterar o hash invalida as sessões existentes. VIEWER_HASH é opcional e deve ser distinto.
+
+O importador exige Shopify-Fase-02.json, .xlsx e .pdf na pasta de entrada. Confere linhas e valores contra o workbook, lê o texto por página e guarda os hashes dos arquivos. O JSON é a referência para fragmentos de URL em hyperlinks. A carga substitui blocos por chave, não é um carregador incremental para conjuntos com tamanhos diferentes. A SQL contém informações sensíveis. Não faça commit dela.
+
+## Testes
+
+- npm test verifica domínio, cenários e adaptadores. Defina STUDY com o caminho do JSON para incluir reconciliação privada.
+- node test/http.mjs usa exclusivamente localhost na porta 8788 com D1 descartável, teste agendado e nível máximo 1. Exercita pausa, sessão, CSRF e Cron. Para os casos opcionais de perfil e deduplicação, injete LOCAL_READER e LOCAL_HOOK no processo de teste, o hash SHA-256 do primeiro em VIEWER_HASH, o segundo em SHOP_SECRET e o domínio de teste example.myshopify.com em SHOP_DOMAIN do Wrangler local. Nunca utilize dados de autenticação de produção.
+- npm run build faz a checagem de tipos e a compilação.
+
+## Publicação controlada
+
+O ID D1 versionado é um marcador deliberado. Crie uma cópia privada da configuração na raiz, troque o ID pelo banco do ambiente e passe --config com essa cópia aos comandos remotos. Defina os secrets pelo painel ou wrangler secret put sem colocá-los no TOML. Confirme a conta e os limites antes de qualquer operação remota. Para um ambiente novo, aplique as migrações D1 antes da carga, execute o importador em máquina confiável e use d1 execute com --remote. Bancos inicializados pela SQL direta já possuem as tabelas, a migração é idempotente. Não use exportações públicas de D1.
+
+O deploy aprovado usa wrangler deploy com a configuração privada e os assets compilados. Mantenha o nome de Worker e o banco existentes. Não publique uma segunda infraestrutura automaticamente. O Cron diário é 10:15 UTC. A agenda de análise inicia desligada. O evento diário só faz limpeza de sessões, cotas de login e eventos processados até a ativação. Não existe pipeline de publicação por merge. Reverta o Worker pela versão anterior e recupere D1 separadamente se necessário.
+
+Consulte [Operação, integrações e segurança](OPERATIONS.md).
