@@ -1,3 +1,4 @@
+import { Hub } from "./Hub";
 import React, { useState as use, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -591,12 +592,6 @@ function App() {
                   Ver resultado
                 </button>
               )}
-              <button
-                disabled={!state.ai || blocked}
-                onClick={() => action("ai", { actor: a })}
-              >
-                Parecer IA
-              </button>
             </div>
           </>
         )}
@@ -813,23 +808,23 @@ function App() {
           )}
           {page === 1 && (
             <>
-              {status(
-                state.ai ? "Parecer IA disponível" : "Análise determinística",
-                (state.feed
-                  ? "Feed configurado. "
-                  : "Pesquisa histórica, sem feed externo. ") +
-                  usage.calls +
-                  " chamadas de IA hoje • " +
-                  usage.tokens +
-                  " tokens registrados.",
-              )}
-              <div className="cards">
-                {[3, 0, 1, 2].map((i) => (
-                  <section key={i}>{agentCard(i)}</section>
-                ))}
-              </div>
-              <h2>Execuções recentes</h2>
-              {audit}
+              <Hub
+                api={api}
+                refresh={refresh}
+                read={read}
+                control={control}
+                fail={fail}
+                nav={nav}
+              />
+              <details>
+                <summary>Análises da Fase 03 e feed externo</summary>
+                <div className="cards">
+                  {[3, 0, 1, 2].map((i) => (
+                    <section key={i}>{agentCard(i)}</section>
+                  ))}
+                </div>
+                {audit}
+              </details>
             </>
           )}
           {tabs[page] && (
@@ -960,7 +955,7 @@ function App() {
           {page === 11 && (
             <>
               {status(
-                "Rotina de pesquisa • 07h15 de Brasília",
+                "Rotina de pesquisa • horário de Brasília",
                 control.scheduled
                   ? "Agenda habilitada. Pausar impede novas etapas."
                   : "Agenda desativada. Sem execução comercial.",
@@ -973,9 +968,9 @@ function App() {
               )}
               {status(
                 "Limites",
-                "40 execuções por dia • " +
+                "40 análises legadas por dia • " +
                   state.budget +
-                  " pareceres de IA por dia • parada cooperativa entre etapas.",
+                  " chamadas de IA por dia no máximo • parada cooperativa entre etapas.",
                 stop,
               )}
             </>
@@ -1017,7 +1012,7 @@ function App() {
             <>
               {status(
                 "Autonomia",
-                "1 • Pesquisa   /   2 • Preparação   /   3 • Sincronização agendada somente leitura",
+                "1 • Análise local   /   2 • IA e pesquisa   /   3 • IA supervisionada",
                 <select
                   disabled={read}
                   value={control.level}
@@ -1053,7 +1048,7 @@ function App() {
               {status(
                 "OpenAI",
                 state.ai
-                  ? "Habilitada sob demanda"
+                  ? "Confira limites e diagnóstico na Central de agentes"
                   : "Sem autorização de consumo. Nenhuma chamada automática.",
               )}
               {status(

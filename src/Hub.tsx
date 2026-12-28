@@ -1,0 +1,707 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  MessagesSquare,
+  CalendarClock,
+  ShieldCheck,
+  Layers,
+  BookOpen,
+  Wallet,
+} from "lucide-react";
+import type { Row } from "./core";
+import { profiles, webActors } from "./team";
+import { models } from "./provider";
+const views = [
+  "Equipe e chat",
+  "Tarefas",
+  "Memória",
+  "Agenda",
+  "Consumo",
+  "Relatórios",
+];
+const icons = [
+  MessagesSquare,
+  Layers,
+  BookOpen,
+  CalendarClock,
+  Wallet,
+  ShieldCheck,
+];
+const when = (n: number) =>
+  n
+    ? new Date(n).toLocaleString("pt-BR", {
+        timeZone: "America/Sao_Paulo",
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "—";
+const usd = (n: number) => "US$ " + (n / 1e6).toFixed(6);
+const sum = (list: Row[], key: string) => list.reduce((s, x) => s + x[key], 0);
+const show = (s: string) => {
+  const r = JSON.parse(s);
+  return (
+    <div className="delivery">
+      <small>{r.origin} • validar antes de decidir</small>
+      <div>{r.answer}</div>
+      {r.referência && <p>{r.referência}</p>}
+      {r.sources?.map(
+        (x: Row, i: number) =>
+          x.url && (
+            <p key={i}>
+              <a href={x.url} target="_blank" rel="noreferrer">
+                {new URL(x.url).hostname} ↗
+              </a>{" "}
+              • {when(x.at)} • {x.confidence}
+              <br />
+              {x.finding}
+              <br />
+              {x.limit}
+            </p>
+          ),
+      )}
+      <details>
+        <summary>Dados locais e evidências</summary>
+        <pre>
+          {JSON.stringify({ dados: r.items, fontes: r.sources }, null, 2)}
+        </pre>
+      </details>
+    </div>
+  );
+};
+export function Hub({ api, read, refresh, fail, control, nav }: Row) {
+  const [s, S] = useState<Row>(),
+    [a, A] = useState("NEXUS"),
+    [tab, T] = useState(0),
+    [busy, B] = useState(false),
+    [msg, M] = useState(""),
+    [text, X] = useState(""),
+    [mode, Y] = useState("Local"),
+    [flow, F] = useState(false),
+    [priority, P] = useState(2),
+    [before, D] = useState(0),
+    [error, E] = useState("");
+  const load = () =>
+    api(
+      "engine?actor=" +
+        (tab === 0 ? a : "") +
+        (before ? "&before=" + before : ""),
+    );
+  useEffect(() => {
+    let active = true;
+    const reload = () =>
+      load()
+        .then((x: Row) => {
+          if (active) S(x);
+        })
+        .catch(fail);
+    reload();
+    const t = setInterval(reload, 30000);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, [a, tab, before, control]);
+  async function act(op: string, body: Row = {}) {
+    B(true);
+    E("");
+    M("");
+    try {
+      const r = await api("engine", { op, ...body });
+      if (op === "create") {
+        X("");
+        if (mode === "Local") await api("engine", { op: "tick" });
+      }
+      if (op === "revoke") {
+        location.reload();
+        return;
+      }
+      await refresh();
+      if (op !== "create" || !before) S(await load());
+      M(
+        op === "tick" && !r.processed
+          ? "Nenhuma tarefa pronta"
+          : op === "create"
+            ? "Solicitação registrada. Acompanhe em Tarefas."
+            : "Alteração registrada",
+      );
+    } catch (e) {
+      E((e as Error).message);
+      if ((e as Error).message === "401") fail(e);
+    } finally {
+      B(false);
+    }
+  }
+  if (!s) return <section>Consultando fila e memória…</section>;
+  const { ops, config, usage, tasks, limits: l, latest } = s,
+    o = ops.find((i: Row) => i.name === a),
+    p = profiles[a],
+    today = usage.filter((x: Row) => x.day === s.today),
+    personal = usage.filter((x: Row) => x.actor === a),
+    off = busy || read;
+  const action = (op: string, label: string, id: string) => (
+    <button disabled={off} onClick={() => act(op, { id })}>
+      {label}
+    </button>
+  );
+  const entries = tasks
+    .filter((t: Row) => tab !== 0 || t.actor === a)
+    .map((t: Row) => (
+      <div className="entry" key={t.id}>
+        <div className="line">
+          <b>
+            {t.actor} · {t.kind}
+          </b>
+          <small>
+            {when(t.created)} · {t.mode} · {t.state}
+          </small>
+        </div>
+        <p>{t.goal}</p>
+        {t.error && <p className="neg">{t.error}</p>}
+        {t.result && show(t.result)}
+        <details>
+          <summary>Rastrear tarefa</summary>
+          <small>
+            {t.id} · solicitante {t.sender} · prioridade {t.priority} · prazo{" "}
+            {when(t.deadline)} · tentativas {t.attempts}
+            <br />
+            Dependências {JSON.parse(t.parents).join(", ") || "—"}
+            <br />
+            {t.model &&
+              [
+                t.model,
+                t.inputs + " entrada",
+                t.outputs + " saída",
+                usd(t.charge ?? t.reserved),
+                t.status,
+              ].join(" • ")}
+          </small>
+        </details>
+        <div className="row">
+          {["Na fila", "Pendente"].includes(t.state) &&
+            action("pause", "Pausar", t.id)}
+          {t.state === "Pausada" && action("resume", "Retomar tarefa", t.id)}
+          {t.state === "Aguardando integração" &&
+            action("retry", "Reavaliar", t.id)}
+          {t.state === "Aguardando aprovação" && (
+            <>
+              {action("approve", "Aprovar análise", t.id)}
+              {action("deny", "Recusar", t.id)}
+            </>
+          )}
+          {!["Concluída", "Cancelada", "Falhou", "Em execução"].includes(
+            t.state,
+          ) && action("cancel", "Cancelar", t.id)}
+        </div>
+      </div>
+    ));
+  const more = (
+    <div className="row">
+      {tasks.length === 40 && (
+        <button onClick={() => D(tasks.at(-1).seq)}>Anteriores</button>
+      )}
+      {!!before && <button onClick={() => D(0)}>Recentes</button>}
+    </div>
+  );
+  const picker = (
+    <select
+      aria-label="Selecionar agente"
+      value={a}
+      onChange={(e) => {
+        A(e.target.value);
+        X("");
+        F(false);
+        Y("Local");
+      }}
+    >
+      {ops.map((v: Row) => (
+        <option key={v.name}>{v.name}</option>
+      ))}
+    </select>
+  );
+  const fields = (keys: string[], labels: string[], v: Row) =>
+    keys.map((k, i) => (
+      <label key={k}>
+        {labels[i]}
+        <input
+          type="number"
+          required
+          name={k}
+          min="0"
+          step={k === "calls" ? 1 : 0.000001}
+          defaultValue={v[k] / (k === "calls" ? 1 : 1e6)}
+        />
+      </label>
+    ));
+  return (
+    <div className="hub">
+      <div className="line">
+        <div className="row">
+          {views.map((v, i) => {
+            const Icon = icons[i];
+            return (
+              <button
+                key={v}
+                className={i === tab ? "active" : ""}
+                disabled={busy}
+                onClick={() => {
+                  D(0);
+                  T(i);
+                  M("");
+                  E("");
+                }}
+              >
+                <Icon size={15} />
+                {v}
+              </button>
+            );
+          })}
+        </div>
+        <button disabled={off || control.paused} onClick={() => act("tick")}>
+          Processar próxima <ArrowUpRight size={15} />
+        </button>
+      </div>
+      <div className="signal">
+        <span>OpenAI · {s.diagnosis}</span>
+        <span>Hoje · {sum(today, "calls")} chamadas</span>
+        <span>
+          {usd(sum(today, "amount"))} de {usd(config.daily)}
+        </span>
+        <span>
+          Agenda {control.scheduled ? "habilitada" : "desligada"} · Brasília
+        </span>
+      </div>
+      {(error || busy || msg) && (
+        <div className={"notice " + (error ? "neg" : "")} role="status">
+          {busy ? "Salvando…" : error || msg}
+        </div>
+      )}
+      {tab === 0 && (
+        <>
+          <div className="roster">
+            {ops.map((v: Row, i: number) => (
+              <button
+                className={v.name === a ? "active" : ""}
+                key={v.name}
+                disabled={busy}
+                onClick={() => {
+                  A(v.name);
+                  D(0);
+                  F(false);
+                  Y("Local");
+                  X("");
+                  M("");
+                }}
+              >
+                <span>
+                  {String(i + 1).padStart(2, "0")} / {profiles[v.name][0]}
+                </span>
+                <strong>{v.name}</strong>
+                <small>
+                  {!v.enabled ? "Desativado" : v.current || "Sem atividade"}
+                </small>
+              </button>
+            ))}
+          </div>
+          <div className="split">
+            <section>
+              <div className="line">
+                <h2>Conversa com {a}</h2>
+                <small>{o.model || l.defaultModel}</small>
+              </div>
+              <p>{p[1]}</p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  D(0);
+                  act("create", {
+                    actor: a,
+                    id: crypto.randomUUID(),
+                    goal: text,
+                    flow,
+                    mode,
+                    priority,
+                  });
+                }}
+              >
+                <textarea
+                  aria-label="Mensagem"
+                  maxLength={1000}
+                  required
+                  placeholder="Descreva a tarefa. Use P01 para indicar um produto. Não inclua segredos ou dados pessoais."
+                  value={text}
+                  onChange={(e) => X(e.target.value)}
+                />
+                <div className="row">
+                  <select
+                    aria-label="Motor"
+                    value={mode}
+                    onChange={(e) => Y(e.target.value)}
+                  >
+                    <option value="Local">Regras locais</option>
+                    <option value="IA">OpenAI</option>
+                    {(webActors.includes(a) || flow) && (
+                      <option value="Web">OpenAI + web</option>
+                    )}
+                  </select>
+                  <select
+                    aria-label="Prioridade"
+                    value={priority}
+                    onChange={(e) => P(+e.target.value)}
+                  >
+                    {["Baixa", "Normal", "Alta"].map((v, i) => (
+                      <option key={v} value={i + 1}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  {a === "NEXUS" && (
+                    <label className="row">
+                      <input
+                        type="checkbox"
+                        checked={flow}
+                        onChange={(e) => {
+                          F(e.target.checked);
+                          Y("Local");
+                        }}
+                      />
+                      Fluxo de 7 etapas
+                    </label>
+                  )}
+                  <button
+                    className="primary"
+                    disabled={
+                      !o.enabled || control.paused || off || !text.trim()
+                    }
+                  >
+                    Criar tarefa
+                  </button>
+                </div>
+              </form>
+              <p>
+                {mode === "Local"
+                  ? "A análise usa regras e a base importada. Sem busca atual."
+                  : "Envia contexto selecionado ao provedor quando autorizado. Sem integração, a tarefa aguarda liberação."}
+              </p>
+              {entries.length ? (
+                entries
+              ) : (
+                <small>Sem mensagens neste histórico.</small>
+              )}
+              {more}
+            </section>
+            <section>
+              <h2>Perfil operacional</h2>
+              <dl>
+                {Object.entries({
+                  Departamento: p[0],
+                  "Objetivo em execução": o.objective || "—",
+                  Acesso: "Leitura e rascunhos",
+                  Dados: p[2].join(", "),
+                  "Pesquisa web": webActors.includes(a)
+                    ? l.search
+                      ? "Permitida pelo servidor"
+                      : "Desabilitada"
+                    : "Sem permissão",
+                  "Última atividade": when(o.last),
+                  "Próximo horário": when(
+                    s.upcoming.find((v: Row) => v.actor === a)?.due,
+                  ),
+                  "Teto diário": usd(o.cap),
+                  "Consumo mensal": usd(sum(personal, "amount")),
+                  "Chamadas no mês": sum(personal, "calls"),
+                }).map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <button onClick={() => T(3)}>Ajustar perfil</button>
+            </section>
+          </div>
+        </>
+      )}
+      {tab === 1 && (
+        <div className="split">
+          <section>
+            <h2>Fila e histórico</h2>
+            <p>
+              Prioridades maiores passam primeiro. Dependências aguardam
+              conclusão.
+            </p>
+            {entries.length ? entries : "Fila vazia"}
+            {more}
+          </section>
+          <section>
+            <h2>Linha do tempo</h2>
+            {s.timeline.map((v: Row) => (
+              <div className="entry" key={v.id}>
+                <small>
+                  {when(v.at)} · {v.kind}
+                </small>
+                {v.sender} → {v.actor}
+                <small>
+                  {v.state} {v.reason}
+                </small>
+              </div>
+            ))}
+          </section>
+        </div>
+      )}
+      {tab === 2 && (
+        <section>
+          <h2>Memória e feedback</h2>
+          <p>
+            As notas do proprietário ficam disponíveis por 90 dias. Resultados
+            ficam disponíveis no contexto por 30 dias.
+          </p>
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              act("remember", { actor: f.get("agent"), body: f.get("body") });
+            }}
+          >
+            <select name="agent">
+              <option value="*">Compartilhada</option>
+              {ops.map((x: Row) => (
+                <option key={x.name}>{x.name}</option>
+              ))}
+            </select>
+            <input
+              name="body"
+              required
+              maxLength={1000}
+              placeholder="Objetivo ou decisão"
+            />
+            <button disabled={off}>Registrar</button>
+          </form>
+          {s.mem.map((m: Row) => (
+            <div className="entry" key={m.id}>
+              <b>
+                {m.actor === "*" ? "Equipe" : m.actor} · {m.confidence}
+              </b>
+              <p>{m.body}</p>
+              <small>
+                {m.source} · {when(m.created)} até {when(m.expires)}
+              </small>
+            </div>
+          ))}
+        </section>
+      )}
+      {tab === 3 && (
+        <div className="cards">
+          <section>
+            <div className="line">
+              <h2>Configurar agente</h2>
+              {picker}
+            </div>
+            <p>
+              Horários de Brasília. Mudanças valem para a próxima geração da
+              agenda. Desativar bloqueia novas execuções.
+            </p>
+            <form
+              className="editor"
+              key={a}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const f = Object.fromEntries(new FormData(e.currentTarget));
+                act("operator", {
+                  ...f,
+                  enabled: !!f.enabled,
+                  actor: a,
+                  frequency: Number(f.frequency),
+                });
+              }}
+            >
+              <label className="row">
+                <input
+                  type="checkbox"
+                  name="enabled"
+                  defaultChecked={!!o.enabled}
+                />
+                Agente habilitado
+              </label>
+              <label>
+                Modelo
+                <select name="model" defaultValue={o.model}>
+                  <option value="">Padrão · {l.defaultModel}</option>
+                  {models.map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Horário HH:mm{" "}
+                {a === "NEXUS" ? " · separe dois com vírgula" : ""}
+                <input name="times" defaultValue={o.times} />
+              </label>
+              <label>
+                Intervalo em dias
+                <input
+                  name="frequency"
+                  type="number"
+                  min="1"
+                  max="30"
+                  defaultValue={o.frequency}
+                />
+              </label>
+              {fields(["cap"], ["Limite diário em USD"], o)}
+              <button disabled={off}>Salvar perfil</button>
+            </form>
+          </section>
+          <section>
+            <h2>Rotina de análise</h2>
+            <p>
+              O Cron confere a fila a cada 5 minutos. Uma tarefa por vez.
+              Horários simultâneos ficam na mesma etapa.
+            </p>
+            {ops.map((x: Row) => (
+              <div className="entry line" key={x.name}>
+                {x.name}
+                <small>
+                  {x.enabled ? x.times || "Manual" : "Desativado"} ·{" "}
+                  {x.frequency} d
+                </small>
+              </div>
+            ))}
+            <button onClick={() => nav(11)}>Abrir automações</button>
+          </section>
+        </div>
+      )}
+      {tab === 4 && (
+        <>
+          <div className="cards">
+            <section>
+              <h2>Consumo mensal</h2>
+              <p>{s.today} · inclui reservas em aberto</p>
+              <dl>
+                {Object.entries({
+                  Entradas: sum(usage, "inputs"),
+                  Saídas: sum(usage, "outputs"),
+                  Chamadas: sum(usage, "calls"),
+                  Mês: usd(sum(usage, "amount")),
+                  "Disponível no mês": usd(
+                    Math.max(0, config.monthly - sum(usage, "amount")),
+                  ),
+                  Conversão: l.fx
+                    ? "R$ " + (sum(usage, "brl") / 1e6).toFixed(4)
+                    : "Câmbio pendente",
+                  "Última tentativa": when(latest?.created),
+                  "Modelo padrão": l.defaultModel,
+                  "Limite de saída": l.output,
+                }).map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              {ops.map((x: Row) => (
+                <div key={x.name} className="line">
+                  {x.name}
+                  <small>
+                    {usd(
+                      sum(
+                        usage.filter((u: Row) => u.actor === x.name),
+                        "amount",
+                      ),
+                    )}
+                  </small>
+                </div>
+              ))}
+            </section>
+            <section>
+              <h2>Limites de IA</h2>
+              <p>
+                Servidor · {usd(l.daily)}/dia · {usd(l.monthly)}/mês · {l.calls}{" "}
+                chamadas/dia. Exige também um limite individual em Agenda.
+              </p>
+              <form
+                className="editor"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const f = Object.fromEntries(new FormData(e.currentTarget));
+                  act("budget", { ...f, calls: Number(f.calls) });
+                }}
+              >
+                {fields(
+                  ["daily", "monthly", "calls"],
+                  ["Dia em USD", "Mês em USD", "Chamadas por dia"],
+                  config,
+                )}
+                <button disabled={off}>Salvar limites</button>
+              </form>
+              <p>
+                Para trocar o acesso administrativo, atualize ADMIN_HASH nos
+                segredos da Cloudflare.
+              </p>
+              <button
+                className="stop"
+                disabled={off}
+                onClick={() =>
+                  confirm("Encerrar todas as sessões, inclusive esta?") &&
+                  act("revoke")
+                }
+              >
+                Revogar sessões
+              </button>
+            </section>
+          </div>
+          <section>
+            <h2>Últimas reservas e chamadas</h2>
+            <details>
+              <summary>Histórico diário por agente</summary>
+              {usage.map((v: Row) => (
+                <div className="line" key={v.actor + v.day}>
+                  {v.day} • {v.actor}
+                  <small>
+                    {v.calls} chamadas · {v.inputs} entrada · {v.outputs} saída
+                    · {usd(v.amount)}
+                  </small>
+                </div>
+              ))}
+            </details>
+            {!s.ledger.length && <p>Nenhuma chamada registrada.</p>}
+            {s.ledger.map((v: Row) => (
+              <div className="entry" key={v.task}>
+                {v.actor} · {v.model} · {v.status} ·{" "}
+                {usd(v.charge ?? v.reserved)}
+                <small>
+                  {when(v.created)} · {v.task} · {v.inputs} entrada ·{" "}
+                  {v.outputs} saída
+                </small>
+              </div>
+            ))}
+          </section>
+        </>
+      )}
+      {tab === 5 && (
+        <section>
+          <div className="line">
+            <h2>Relatórios do NEXUS</h2>
+            <button onClick={() => nav(12)}>Abrir aprovações</button>
+          </div>
+          {!s.report.length && (
+            <p>
+              Crie um fluxo de 7 etapas ou habilite a rotina para receber a
+              primeira consolidação.
+            </p>
+          )}
+          {s.report.map((v: Row) => (
+            <div key={v.id} className="entry">
+              <b>{v.goal}</b>
+              <small>
+                {when(v.updated)} · {v.mode} · {v.id}
+              </small>
+              {show(v.result)}
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,568 @@
+import { repo } from "./db.ts";
+import type { Row } from "./core.ts";
+import {
+  clock,
+  local,
+  people,
+  profiles,
+  steps,
+  schedule,
+  webActors,
+} from "./team.ts";
+import {
+  limits,
+  models,
+  micro,
+  requestFor,
+  respond,
+  risky,
+  type Policy,
+} from "./provider.ts";
+
+type Runtime = Policy & { DB: D1Database };
+const day = 86400000;
+const ok = (body: unknown = { ok: true }, status = 200) =>
+  Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+const reject = (error = "Dados inválidos", status = 400) =>
+  ok({ error }, status);
+const active =
+  "('Na fila','Pendente','Aguardando integração','Aguardando aprovação','Pausada')";
+const live =
+  "(SELECT NOT json_extract(value,'$.paused') FROM records WHERE name='control')";
+const valid = (s: unknown) =>
+  typeof s === "string" && s.trim().length > 0 && s.length <= 1000 && !risky(s);
+function enqueue(e: Runtime, t: Row, c: Row) {
+  const { stmt } = repo(e),
+    now = Date.now();
+  return stmt(
+    "INSERT OR IGNORE INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    t.id,
+    t.run,
+    t.actor,
+    t.sender || "Admin",
+    t.goal,
+    t.kind,
+    t.mode,
+    t.priority ?? 1,
+    JSON.stringify(t.parents || []),
+    now,
+    t.due ?? now,
+    (t.due ?? now) + day,
+    t.mode !== "Local" && c.level === 3 ? "Aguardando aprovação" : "Pendente",
+    now,
+    c.market || "Brasil",
+  );
+}
+export async function engine(
+  e: Runtime,
+  b: Row | null,
+  params: URLSearchParams,
+) {
+  const { stmt, get, log, put, limit } = repo(e),
+    c = await get("control"),
+    l = limits(e);
+  const now = Date.now(),
+    today = clock(now).slice(0, 10),
+    month = today.slice(0, 7);
+  const all = async (sql: string, ...args: any[]) =>
+    (await stmt(sql, ...args).all<Row>()).results;
+  if (!b) {
+    const agent = params.get("actor") || "",
+      before = Number(params.get("before")) || Number.MAX_SAFE_INTEGER;
+    const [ops, config, tasks, timeline, mem, ledger, usage, report, latest] =
+      await Promise.all([
+        all(
+          "SELECT o.*,(select goal from tasks where actor=o.name AND state='Em execução' LIMIT 1) objective,(select max(updated) from tasks where actor=o.name) last,(select state from tasks where actor=o.name order by state='Em execução' desc,updated desc limit 1) current FROM operators o ORDER BY rowid",
+        ),
+        stmt("SELECT * FROM engine_config").first(),
+        all(
+          "SELECT t.rowid seq,t.*,l.inputs,l.outputs,l.model,l.charge,l.reserved,l.status FROM tasks t LEFT JOIN ledger l ON t.id=l.task WHERE (?='' OR t.actor=?) AND t.rowid<? ORDER BY t.rowid DESC LIMIT 40",
+          agent,
+          agent,
+          before,
+        ),
+        all(
+          "SELECT x.*,t.actor,t.sender,t.kind FROM transitions x JOIN tasks t ON t.id=x.task ORDER BY x.id DESC LIMIT 70",
+        ),
+        all(
+          "SELECT * FROM memory WHERE expires>? ORDER BY id DESC LIMIT 80",
+          now,
+        ),
+        all("SELECT * FROM ledger ORDER BY created DESC LIMIT 60"),
+        all(
+          "SELECT actor,day,count(*) calls,sum(inputs) inputs,sum(outputs) outputs,sum(coalesce(charge,reserved)) amount,sum(coalesce(charge,reserved)*fx) brl FROM ledger WHERE month=? GROUP BY day,actor",
+          month,
+        ),
+        all(
+          "SELECT id,result,updated,mode,goal FROM tasks WHERE kind='Relatório' AND state='Concluída' ORDER BY updated DESC LIMIT 10",
+        ),
+        stmt(
+          "SELECT status,created FROM ledger ORDER BY created DESC LIMIT 1",
+        ).first<Row>(),
+      ]);
+    const upcoming = c.scheduled
+      ? schedule(ops, now)
+          .concat(schedule(ops, now + day))
+          .filter((x) => x.due > now)
+      : [];
+    return ok({
+      ops,
+      config,
+      tasks,
+      timeline,
+      mem,
+      usage,
+      ledger,
+      report,
+      today,
+      limits: l,
+      upcoming,
+      latest,
+      diagnosis: !l.key
+        ? "Desconectado"
+        : !l.enabled
+          ? "Desativado"
+          : latest?.status || "Sem teste",
+      control: c,
+    });
+  }
+  const { op, actor, id } = b;
+  const opRow = people.includes(actor)
+    ? await stmt("SELECT * FROM operators WHERE name=?", actor).first<Row>()
+    : null;
+  let write: D1PreparedStatement;
+  if (op === "create") {
+    if (
+      typeof id !== "string" ||
+      (b.flow !== undefined && typeof b.flow !== "boolean") ||
+      !opRow?.enabled ||
+      !valid(b.goal) ||
+      !["Local", "IA", "Web"].includes(b.mode) ||
+      !Number.isInteger(b.priority) ||
+      b.priority < 1 ||
+      b.priority > 3 ||
+      !/^[-0-9a-f]{36}$/.test(id) ||
+      c.paused
+    )
+      return reject("Revise agente, mensagem e estado da pausa");
+    if (
+      (b.flow && actor !== "NEXUS") ||
+      (!b.flow && b.mode === "Web" && !webActors.includes(actor))
+    )
+      return reject();
+    if (
+      b.flow &&
+      (await stmt(
+        "SELECT 1 FROM operators WHERE enabled=0 AND name IN ('NEXUS','ATLAS','MERCURY','TITAN','APOLLO','SENTINEL')",
+      ).first())
+    )
+      return reject("Há agentes do fluxo desativados");
+    if (!(await limit("chat/" + today, 100)))
+      return reject("Limite diário de solicitações", 429);
+    const list = b.flow ? steps : [actor];
+    const tasks = list.map((a, i) =>
+      enqueue(
+        e,
+        {
+          actor: a,
+          mode: b.mode === "Web" && !webActors.includes(a) ? "IA" : b.mode,
+          goal: b.goal,
+          priority: b.priority,
+          run: id,
+          id: id + "-" + i,
+          sender: i ? "NEXUS" : "Admin",
+          parents: list.slice(0, i).map((_, j) => id + "-" + j),
+          kind: b.flow
+            ? i === 0
+              ? "Plano"
+              : i === 6
+                ? "Relatório"
+                : "Delegação"
+            : "Chat",
+        },
+        c,
+      ),
+    );
+    await e.DB.batch(tasks);
+    return ok({ run: id });
+  } else if (op === "tick") {
+    if (c.paused) return reject("Interrupção ativa", 409);
+    if (!(await limit("ticks/" + today, 250)))
+      return reject("Limite diário", 429);
+    return ok({ processed: await tick(e, false) });
+  } else if (op === "operator" && opRow) {
+    if (
+      typeof b.enabled !== "boolean" ||
+      !["", ...models].includes(b.model) ||
+      !Number.isInteger(b.frequency) ||
+      b.frequency < 1 ||
+      b.frequency > 30 ||
+      typeof b.times !== "string" ||
+      (b.times &&
+        (!b.times
+          .split(",")
+          .every((s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s)) ||
+          b.times.split(",").length > (actor === "NEXUS" ? 2 : 1) ||
+          (b.times.includes(",") &&
+            b.times.split(",")[0] >= b.times.split(",")[1]))) ||
+      micro(b.cap) > l.daily
+    )
+      return reject("Confira horário e teto diário autorizado");
+    write = stmt(
+      "UPDATE operators SET enabled=?,model=?,frequency=?,times=?,cap=? WHERE name=?",
+      +b.enabled,
+      b.model,
+      b.frequency,
+      b.times,
+      micro(b.cap),
+      actor,
+    );
+  } else if (op === "budget") {
+    const d = micro(b.daily),
+      m = micro(b.monthly);
+    if (
+      d > l.daily ||
+      m > l.monthly ||
+      d > m ||
+      !Number.isInteger(b.calls) ||
+      b.calls < 0 ||
+      b.calls > l.calls
+    )
+      return reject("Acima do teto do servidor");
+    write = stmt(
+      "UPDATE engine_config SET daily=?,monthly=?,calls=? WHERE id=1",
+      d,
+      m,
+      b.calls,
+    );
+  } else if (op === "remember" && (opRow || actor === "*") && valid(b.body)) {
+    write = stmt(
+      "INSERT INTO memory(actor,body,source,confidence,created,expires) VALUES(?,?,'Proprietário','Informado',?,?)",
+      actor,
+      b.body,
+      now,
+      now + day * 90,
+    );
+  } else if (op === "revoke") write = stmt("DELETE FROM sessions");
+  else if (
+    ["pause", "resume", "cancel", "approve", "deny", "retry"].includes(op) &&
+    typeof id === "string" &&
+    /^[A-Za-z0-9:-]{1,90}$/.test(id) &&
+    !risky(id)
+  ) {
+    const states: Row = {
+      pause: "Pausada",
+      resume: "Pendente",
+      cancel: "Cancelada",
+      approve: "Pendente",
+      deny: "Cancelada",
+      retry: "Pendente",
+    };
+    const from: Row = {
+      pause: "('Pendente','Na fila')",
+      resume: "('Pausada')",
+      cancel: active,
+      approve: "('Aguardando aprovação')",
+      deny: "('Aguardando aprovação')",
+      retry: "('Aguardando integração')",
+    };
+    write = stmt(
+      "UPDATE tasks SET state=?,updated=?,error=NULL,approval=CASE WHEN ?='approve' THEN 1 ELSE approval END WHERE id=? AND state IN " +
+        from[op],
+      states[op],
+      now,
+      op,
+      id,
+    );
+  } else return reject();
+  const summary =
+    op === "budget"
+      ? JSON.stringify([micro(b.daily), micro(b.monthly), b.calls])
+      : op === "operator"
+        ? JSON.stringify([
+            actor,
+            b.enabled,
+            b.model,
+            b.times,
+            b.frequency,
+            micro(b.cap),
+          ])
+        : op === "remember"
+          ? actor
+          : id || "";
+  const [r] = await e.DB.batch([
+    write,
+    log("Admin", "Motor • " + op, "Solicitado", { summary }),
+  ]);
+  return r.meta.changes ? ok() : reject("Estado alterado ou indisponível", 409);
+}
+
+// An atomic conditional insert serializes concurrent reservations on the D1 primary.
+// Uncertain calls stay reserved. A task can never be billed twice by this queue.
+export const reserveSQL = `INSERT OR IGNORE INTO ledger(task,run,actor,model,web,day,month,fx,reserved,status,created)
+ SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,'Reservado',?10 FROM engine_config cfg
+ JOIN operators o ON o.name=?3 JOIN tasks t ON t.id=?1 JOIN records c ON c.name='control'
+ WHERE o.enabled AND t.owner=?11 AND t.state='Em execução' AND NOT json_extract(c.value,'$.paused')
+ AND json_extract(c.value,'$.level')>=2 AND (json_extract(c.value,'$.level')<3 OR t.approval=1)
+ AND (t.run NOT LIKE 'day-%' OR json_extract(c.value,'$.scheduled'))
+ AND (SELECT count(*) FROM ledger WHERE day=?6)<min(cfg.calls,?12)
+ AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6)<=min(cfg.daily,?13)
+ AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE month=?7)<=min(cfg.monthly,?14)
+ AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND actor=?3)<=o.cap
+ AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE run=?2)<=?15
+ AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND model=?4)<=?16
+ AND (?5=0 OR ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND web=1)<=?17)`;
+
+export async function tick(e: Runtime, cron: boolean) {
+  const { stmt, get, load, put } = repo(e),
+    now = Date.now(),
+    c = await get("control"),
+    today = clock(now).slice(0, 10),
+    l = limits(e);
+  if (cron && clock(now).endsWith("00:00"))
+    await e.DB.batch([
+      stmt("DELETE FROM sessions WHERE expiry<?", now),
+      stmt(
+        "DELETE FROM quota WHERE (k LIKE 'login/%' AND CAST(substr(k,7) as integer)<?) OR (k LIKE 'edit/%' AND CAST(substr(k,6) as integer)<?)",
+        Math.floor(now / 600000) - 1,
+        Math.floor(now / 60000) - 1,
+      ),
+    ]);
+  if (c.paused) return null;
+  if (cron && c.scheduled && (await get("scheduledDay")) !== today) {
+    const ops = (await stmt("SELECT * FROM operators").all<Row>()).results,
+      since = (await get("since")) || now;
+    const list = schedule(ops, now).filter((s) => s.due >= since);
+    const writes = list.map((s) =>
+      enqueue(
+        e,
+        {
+          ...s,
+          sender: "Agenda",
+          goal: profiles[s.actor][1],
+          mode:
+            c.level >= 2
+              ? l.search && webActors.includes(s.actor)
+                ? "Web"
+                : "IA"
+              : "Local",
+          parents: s.parents.filter((p: string) =>
+            list.some((x) => x.id === p),
+          ),
+        },
+        c,
+      ),
+    );
+    await e.DB.batch([...writes, put("scheduledDay", today)]);
+  }
+  if (
+    !(await stmt(
+      "SELECT 1 FROM tasks WHERE state IN ('Pendente','Em execução','Na fila','Pausada','Aguardando integração','Aguardando aprovação') LIMIT 1",
+    ).first())
+  )
+    return null;
+  const token = crypto.randomUUID();
+  await e.DB.batch([
+    stmt(
+      `UPDATE tasks SET state=CASE WHEN attempts>=3 OR EXISTS(SELECT 1 FROM ledger WHERE task=tasks.id) THEN 'Falhou' ELSE 'Pendente' END,error='Prazo de execução expirado',updated=?,owner=NULL WHERE state='Em execução' AND lease<?`,
+      now,
+      now,
+    ),
+    stmt(
+      `UPDATE tasks SET state='Cancelada',updated=?,error='Prazo ou dependência inválida' WHERE state IN ${active} AND (deadline<? OR EXISTS(SELECT 1 FROM json_each(tasks.parents) p JOIN tasks d ON d.id=p.value WHERE d.state IN ('Cancelada','Falhou')))`,
+      now,
+      now,
+    ),
+    stmt(
+      `UPDATE tasks SET state='Na fila',updated=? WHERE state='Pendente' AND due<=? AND NOT EXISTS(SELECT 1 FROM json_each(tasks.parents) p LEFT JOIN tasks d ON d.id=p.value WHERE d.state IS NULL OR d.state!='Concluída')`,
+      now,
+      now,
+    ),
+  ]);
+  const t = await stmt(
+    `UPDATE tasks SET owner=?,lease=?,attempts=attempts+1,state='Em execução',updated=? WHERE id=(
+ SELECT t.id FROM tasks t JOIN operators o ON t.actor=o.name WHERE o.enabled AND t.state='Na fila' AND ${live}
+ AND (t.run NOT LIKE 'day-%' OR (SELECT json_extract(value,'$.scheduled') FROM records WHERE name='control'))
+ AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='Em execução') ORDER BY priority DESC,due,t.rowid LIMIT 1) AND state='Na fila' RETURNING *`,
+    token,
+    now + 90000,
+    now,
+  ).first<Row>();
+  if (!t) return null;
+  const finish = (state: string, error: string) =>
+    stmt(
+      "UPDATE tasks SET state=?,error=?,updated=?,owner=NULL WHERE id=? AND owner=?",
+      state,
+      error,
+      Date.now(),
+      t.id,
+      token,
+    );
+  const block = async (msg: string, state = "Aguardando integração") => {
+    await finish(state, msg).run();
+    return t.id;
+  };
+  let billed = false;
+  try {
+    const op = (await stmt(
+      "SELECT * FROM operators WHERE name=?",
+      t.actor,
+    ).first<Row>())!;
+    const context = (
+      await stmt(
+        "SELECT actor,result FROM tasks WHERE id IN (SELECT value FROM json_each(?)) ORDER BY due,rowid",
+        t.parents,
+      ).all<Row>()
+    ).results.map((r) => ({ actor: r.actor, ...JSON.parse(r.result) }));
+    const total = await stmt(
+      "SELECT sum(coalesce(charge,reserved)) n FROM ledger WHERE month=?",
+      today.slice(0, 7),
+    ).first<number>("n");
+    const tables = profiles[t.actor][2],
+      data = await load(tables);
+    const computed = local(t, data, context, {
+      usd: (total || 0) / 1e6,
+      level: c.level,
+      cap: op.cap / 1e6,
+      paused: c.paused,
+    });
+    let result: Row = {
+      ...computed,
+      sources: tables.map((table) => ({
+        table,
+        confidence: "Base histórica • revisar validade",
+      })),
+      origin: "Local • Fase 02",
+    };
+    const writes: D1PreparedStatement[] = [];
+    if (t.mode !== "Local") {
+      if (
+        !l.key ||
+        !l.enabled ||
+        c.level < 2 ||
+        !["2", "3"].includes(e.MAX_LEVEL || "") ||
+        c.level > Number(e.MAX_LEVEL)
+      )
+        return block("OpenAI desativada ou nível insuficiente");
+      if (c.level === 3 && !t.approval)
+        return block("Revisão obrigatória", "Aguardando aprovação");
+      const model =
+        (t.kind === "Relatório" && l.reportModel) || op.model || l.defaultModel;
+      if (!models.includes(model)) return block("Modelo indisponível");
+      const mem = (
+        await stmt(
+          "SELECT actor,body,confidence FROM (SELECT * FROM memory WHERE actor=? AND expires>? ORDER BY id DESC LIMIT 4) UNION ALL SELECT actor,body,confidence FROM (SELECT * FROM memory WHERE actor='*' AND expires>? ORDER BY id DESC LIMIT 2)",
+          t.actor,
+          now,
+          now,
+        ).all<Row>()
+      ).results;
+      const req = requestFor(t, model, l.output, computed, context, mem);
+      if ((req.web && !l.search) || req.reserved > l.task)
+        return block("Ferramenta ou teto por tarefa indisponível");
+      const res = await stmt(
+        reserveSQL,
+        t.id,
+        t.run,
+        t.actor,
+        model,
+        +req.web,
+        today,
+        today.slice(0, 7),
+        l.fx,
+        req.reserved,
+        now,
+        token,
+        l.calls,
+        l.daily,
+        l.monthly,
+        l.run,
+        l.model,
+        l.web,
+      ).run();
+      if (!res.meta.changes)
+        return block("Limite atingido, pausa ou permissão insuficiente");
+      billed = true;
+      const response = await respond(e.OPENAI_API_KEY!, req);
+      const status = response.error || "Conectado";
+      writes.push(
+        stmt(
+          "UPDATE ledger SET charge=?,inputs=?,outputs=?,status=? WHERE task=?",
+          response.charge ?? null,
+          response.inputs || 0,
+          response.outputs || 0,
+          status,
+          t.id,
+        ),
+      );
+      if (response.error) {
+        await e.DB.batch([
+          ...writes,
+          finish("Falhou", status),
+          stmt(
+            "INSERT INTO memory(actor,body,source,confidence,created,expires) VALUES(?,?,?,'Erro técnico',?,?)",
+            t.actor,
+            status,
+            t.id,
+            now,
+            now + day,
+          ),
+        ]);
+        return t.id;
+      }
+      result = {
+        ...computed,
+        answer: response.answer,
+        sources: response.sources,
+        origin: "OpenAI • " + model,
+        referência: computed.answer,
+      };
+    }
+    const end = Date.now();
+    writes.push(
+      stmt(
+        "UPDATE tasks SET state='Concluída',result=?,updated=?,error=NULL,owner=NULL WHERE id=? AND owner=?",
+        JSON.stringify(result),
+        end,
+        t.id,
+        token,
+      ),
+    );
+    const remember = (actor: string) =>
+      stmt(
+        "INSERT INTO memory(actor,body,source,confidence,created,expires) SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND state='Concluída')",
+        actor,
+        (t.goal + " • " + result.answer).slice(0, 1800),
+        t.id,
+        t.mode === "Local" ? "Análise local" : "IA • validar",
+        end,
+        end + 30 * day,
+        t.id,
+      );
+    writes.push(remember(t.actor));
+    if (t.kind === "Relatório")
+      writes.push(
+        remember("*"),
+        stmt(
+          "INSERT OR IGNORE INTO approvals(title) VALUES(?)",
+          "Revisar relatório • " + t.id,
+        ),
+      );
+    await e.DB.batch(writes);
+  } catch {
+    if (!billed && t.attempts < 3) {
+      await stmt(
+        "UPDATE tasks SET state='Pendente',due=?,updated=?,error='Falha transitória',owner=NULL WHERE id=? AND owner=?",
+        now + 30000 * t.attempts,
+        Date.now(),
+        t.id,
+        token,
+      ).run();
+    } else
+      await finish(
+        "Falhou",
+        billed ? "Consumo a conferir" : "Revise a base e a configuração",
+      ).run();
+  }
+  return t.id;
+}
