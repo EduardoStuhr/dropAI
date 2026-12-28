@@ -12,3 +12,5 @@ private/
 !package*.json
 !tsconfig.json
 wrangler.private.toml
+
+dropAI-007A.html
