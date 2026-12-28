@@ -1,85 +1,108 @@
-"""Optional smoke test. Serve the build from memory and refuse external requests."""
-import json
+"""Built UI. All HTTP intercepted, including failed Shopify confirmation. No provider."""
 import os
-import subprocess
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from urllib.parse import urlsplit, parse_qs
+from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://localhost:8299/"
-STUDY = json.loads(subprocess.check_output([
-    "node", "--experimental-strip-types", "-e",
-    "import {study} from './test/fixtures.ts'; console.log(JSON.stringify(study))"
-]))
 
 
-def exercise(browser, width, synthetic):
-    page = browser.new_page(viewport={"width": width, "height": 920},
-                            service_workers="block")
-    errors = []
-    page.on("pageerror", lambda _: errors.append("page error"))
+def exercise(browser, width):
+    page = browser.new_page(viewport=dict(width=width, height=940),
+                            reduced_motion="reduce", service_workers="block")
+    page.set_default_timeout(3500)
+    errors, requests, posts = [], [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    state = dict(role="Admin", control=dict(level=2, scheduled=False, paused=True),
+                 level=2, realOnly=True, logs=[], shop=None, sync=dict(
+                     allowed=False, messages=["Pausa global ativa.", "Leitura Shopify desligada por configuração."]))
 
-    def route(req):
-        url = req.request.url
-        if not url.startswith(BASE) or req.request.method != "GET":
-            errors.append("unexpected request")
-            return req.abort()
-        path = url.removeprefix(BASE).split("?")[0]
-        if path == "api/state":
-            return req.fulfill(json={"role": "Admin", "control": {"paused": False, "level": 1},
-                                     "logs": [], "approvals": [], "usage": {}})
-        if path == "api/data":
-            return req.fulfill(json=STUDY if synthetic else {"Piloto": [], "Hipóteses": []})
-        if path == "api/review":
-            return req.fulfill(json={"day": "2026-12-28", "revision": "006A.1", "seq": {},
-                                     "history": [], "reasons": [], "authorized": False})
-        asset = (Path("dist") / (path or "index.html")).resolve()
-        if asset.is_relative_to(Path("dist").resolve()) and asset.is_file():
-            return req.fulfill(path=asset)
-        return req.abort()
+    def route(r):
+        req = r.request
+        path = urlsplit(req.url).path
+        requests.append(path)
+        if req.url.startswith(BASE):
+            if path == "/api/state":
+                return r.fulfill(json=state)
+            if path == "/api/shop":
+                k = parse_qs(urlsplit(req.url).query)["kind"][0]
+                assert k in ("locations", "levels", "variants", "products")
+                items = [{"name": "Local de teste", "isActive": True}] if k == "locations" else []
+                return r.fulfill(json=dict(items=items, more=False))
+            if path == "/api/run":
+                posts.append(req.post_data_json)
+                return r.fulfill(status=409, json=dict(error="Shopify HTTP 403"))
+            if path == "/" or path.startswith("/assets/"):
+                return r.fulfill(path=Path("dist") / (path[1:] or "index.html"))
+        errors.append(path)
+        r.abort()
+
+    def button(label):
+        return page.get_by_role("button", name=label, exact=True)
+
+    def verify(label):
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (label, width)
+        assert not errors, errors
+
+    def nav(label):
+        if button("Menu").is_visible():
+            button("Menu").click()
+        page.locator("nav").get_by_role("button", name=label, exact=True).click()
+        expect(page.locator("article h1")).to_have_text(label)
+        verify(label)
 
     page.route("**/*", route)
-    page.set_default_timeout(5000)
     page.goto(BASE)
-    app = page.locator(".commercial")
-
-    def click(name):
-        app.get_by_role("button", name=name, exact=True).click()
-
-    if synthetic:
-        page.get_by_role("button", name="Validação comercial • 006A").click()
-    app.locator(".choice").first.wait_for()
-    assert app.locator(".choice").count() >= 3
-    page.get_by_text("Inserir referências em lote").click()
-    page.get_by_placeholder("Cole a linha do relatório privado").fill("mala|11|10,25;cabos|22|20,55")
-    assert page.get_by_label("Preço-alvo histórico (R$)").input_value() == "10,25"
-    click("Remover referências")
-    page.get_by_text("Inserir referências em lote").click()
-    click("Evidências")
-    app.get_by_text("K1", exact=False).first.wait_for()
-    app.locator(".choice").nth(1).click()
-    click("Fornecimento")
-    app.get_by_text("CJGJ1734054-Gray", exact=False).first.wait_for()
-    click("Simulador")
-    click("Carregar exemplo sintético")
-    app.get_by_text("Líquido estimado / mês", exact=True).wait_for()
-    app.get_by_label("Preço bruto (R$)").fill("")
-    app.get_by_text("Cálculo bloqueado", exact=False).wait_for()
-    for name in ["Riscos", "Revisão", "Relatório", "Radar"]:
-        click(name)
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        if name == "Revisão":
-            assert app.get_by_role("button", name="Registrar decisão").is_disabled()
-    assert not errors
-    if os.environ.get("PREVIEW_DIR") and not synthetic:
-        page.screenshot(path=Path(os.environ["PREVIEW_DIR"]) / f"dropAI-006A-{width}.png", full_page=True)
-    print("PASS", width, "synthetic" if synthetic else "clean")
+    expect(page.locator(".kpi strong")).to_have_text(["N/D"] * 4)
+    state["shop"] = dict(run="offline-test", origin="sincronizado", at=1784567890000,
+                         totals=dict(products=0, variants=0, levels=0, locations=1),
+                         policy=dict(locations=True), last=dict(state="complete", pages=5, points=39))
+    button("Atualizar").click()
+    expect(page.locator(".kpi strong")).to_have_text(["0", "0", "0", "1"])
+    for label in ["Catálogo Shopify", "Locais", "Estoque"]:
+        nav(label)
+        expect(button("Iniciar leitura")).to_be_disabled()
+        expect(page.get_by_text("Leitura Shopify desligada", exact=False)).to_be_visible()
+        expect(page.get_by_text("Carregando retrato…")).to_have_count(0)
+        verify(label)
+        if label == "Locais":
+            expect(page.get_by_text("Local de teste")).to_be_visible()
+        if os.environ.get("PREVIEW_DIR") and label == "Estoque":
+            page.screenshot(path=Path(os.environ["PREVIEW_DIR"]) / f"stock-{width}.png", full_page=True)
+    n = len(requests)
+    nav("Pedidos")
+    expect(page.get_by_text("Pedidos não integrados", exact=False)).to_be_visible()
+    expect(button("Iniciar leitura")).to_have_count(0)
+    assert n == len(requests) and not posts
+    nav("Calculadora")
+    fields = page.locator(".fields input")
+    assert fields.count() == 19
+    for i in range(fields.count()):
+        expect(fields.nth(i)).to_have_value("")
+        fields.nth(i).fill("1" if i == 0 else "10" if i == 1 else "0")
+    expect(page.get_by_text("Receita efetiva mensal")).to_be_visible()
+    button("Limpar campos").click()
+    expect(page.get_by_text("Preencha todos", exact=False)).to_be_visible()
+    for label in ["Inteligência de mercado", "Radar de produtos", "Concorrentes", "Fornecedores",
+                  "Financeiro", "Automações", "Aprovações", "Relatórios", "Logs e auditoria", "Configurações"]:
+        nav(label)
+    nav("Estoque")
+    state["sync"] = dict(allowed=True, messages=[])
+    state["control"]["paused"] = False
+    button("Atualizar").click()
+    expect(button("Iniciar leitura")).to_be_enabled()
+    button("Iniciar leitura").press("Enter")
+    expect(page.get_by_role("alert")).to_have_text("Shopify HTTP 403")
+    assert len(posts) == 1 and posts[0]["actor"] == "Shopify" and posts[0]["page"] == 0
+    verify("erro")
+    print("PASS", width, "interceptado, N/D, retrato, gates, pedidos, calculadora, teclado, erro sem retry")
     page.close()
 
 
-if __name__ == "__main__":
-    with sync_playwright() as engine:
-        browser = engine.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
-        for size in (390, 1440):
-            for fixture in (False, True):
-                exercise(browser, size, fixture)
-        browser.close()
+with sync_playwright() as driver:
+    browser = driver.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+    print("Chromium", browser.version)
+    for size in (390, 1440):
+        exercise(browser, size)
+    browser.close()

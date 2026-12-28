@@ -32,12 +32,13 @@ globalThis.fetch = async () => {
   throw Error("Egress denied");
 };
 test.after(() => assert.equal(network, 0));
-const lab = () => {
+const lab = (operational = false) => {
   const { db, env } = sandbox();
   emptyCatalog(db);
   const config = {
     ...env,
-    SHOP_DOMAIN: store,
+    AGENT_ENV: operational ? "qa" : "fixture",
+    SHOP_DOMAIN: operational ? "isolated.myshopify.com" : store,
     AI_WEB_ENABLED: "false",
     AI_TASK_USD: "0.008",
     AI_RUN_USD: "0.04",
@@ -168,7 +169,8 @@ for (const [actor, tool, subject, answer, verdict] of matrix) {
         if (actor === "TITAN")
           assert.deepEqual([x.origin, x.checks], ["CJ indisponível", []]);
         if (actor === "APOLLO") assert.equal(x.contribution, null);
-        if (tool === "evidence") assert.ok(x.retail.length && !x.eligible);
+        if (tool === "evidence")
+          assert.ok(x.retail === null && !x.eligible && x.date === null);
         if (tool === "trace") assert.equal(x.counts[0].n, 1);
         return [message(answer, verdict)];
       });
@@ -468,7 +470,7 @@ for (const { actor, goal, answer, usage } of creativeCases) {
           assert.equal(b.tools, undefined);
           const local = JSON.parse(b.input[2].output);
           assert.equal(local.subject, "mala");
-          assert.equal(local.origin, "Documental 006A");
+          assert.equal(local.origin, "Sem fonte verificada");
           assert.equal(local.eligible, false);
           return [message(answer, "sem_prova")];
         },
@@ -792,4 +794,47 @@ test("05B.10 • tentativa sintética de repetir ator, sem correção silenciosa
         invalid,
       ),
     );
+});
+
+test("05B.11 • dez assistidas com política operacional, transporte interceptado e dados legados hostis", async (t) => {
+  for (const [actor, tool, subject] of matrix) {
+    const { db, stage, execute, run } = lab(true);
+    db.prepare("INSERT INTO records VALUES('study/Produtos/1',?)").run(
+      JSON.stringify([{ name: canary, verified: true }]),
+    );
+    db.prepare("INSERT INTO memory(actor,body,expires) VALUES('*',?,?)").run(
+      canary,
+      Date.now() + 30000,
+    );
+    const calls = fixture(t, (b, n) => {
+      assert.ok(!JSON.stringify(b).includes(canary));
+      if (n === 1) return [toolCall(tool, subject)];
+      const v = JSON.parse(b.input.at(-1).output);
+      const fields = b.text.format.schema.properties;
+      if (["ORION", "PIXEL", "VISION"].includes(actor))
+        return [
+          message("A composição é hipotética. Faltam evidências.", "sem_prova"),
+        ];
+      if (tool === "trace") return [message("Fila em análise.", "revisar")];
+      assert.deepEqual(fields.verdict.enum, ["sem_prova"]);
+      assert.ok(!v.eligible);
+      return [message(fields.answer.enum[0], "sem_prova")];
+    });
+    const b = stage(actor, tool, subject);
+    assert.equal((await run(b)).status, 200);
+    const res = await run(execute(b));
+    assert.equal(res.status, 200, actor + " " + (await res.json()).error);
+    assert.equal(calls(), 2);
+    assert.equal(
+      db
+        .prepare("SELECT count(*) n FROM ledger WHERE charge IS NOT NULL")
+        .get()!.n,
+      2,
+    );
+    const saved = db.prepare("SELECT * FROM tasks").get()!;
+    assert.equal(saved.input_policy, "live-v1");
+    assert.equal(saved.state, "Concluída");
+    clean(String(saved.result));
+    db.close();
+  }
 });

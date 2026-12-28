@@ -311,7 +311,9 @@ test("05B.1 • CJ somente leitura, correlação, reserva antes da rede, validad
     readCJ({ ...env, CJ_REQUEST_POINTS: "10" }, "list", randomUUID(), fake),
   );
   for (const k of ["variant", "stock", "freight", "detail", "list"] as const) {
-    db.exec("UPDATE supplier_reads SET started=started-2000");
+    db.exec(
+      "UPDATE supplier_reads SET started=started-2000,day=date((started-2000)/1000,'unixepoch'),summary=json_set(summary,'$.observed',started-2000)",
+    );
     const id = randomUUID();
     const r: any = await readCJ(env, k, id, fake);
     assert.ok(!("vid" in r));
@@ -341,7 +343,9 @@ test("05B.1 • CJ concorrência, limites diários, suspensão e resposta incomp
     const results = await Promise.allSettled([read(), read()]);
     assert.equal(calls, 1);
     assert(results.every((x) => x.status === "rejected"));
-    db.exec("UPDATE supplier_reads SET started=started-2000");
+    db.exec(
+      "UPDATE supplier_reads SET started=started-2000,day=date((started-2000)/1000,'unixepoch'),summary=json_set(summary,'$.observed',started-2000)",
+    );
     await assert.rejects(read(), /teto/);
     assert.equal(calls, 1);
     db.close();
@@ -400,7 +404,7 @@ test("05B.1 • negar versão Shopify sem cabeçalho em leitura guiada", async (
   );
 });
 
-test("05B.10 • esquema estrito e 35 leituras entre as 350 combinações", () => {
+test("05B.10 • esquema estrito e 34 leituras entre as 300 combinações", () => {
   const routes: string[] = planSchema.properties.selection.enum;
   assert.deepEqual(planSchema, {
     type: "object",
@@ -426,7 +430,7 @@ test("05B.10 • esquema estrito e 35 leituras entre as 350 combinações", () =
     assert.deepEqual(body.text.format.schema, planSchema);
     assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 14336);
   }
-  assert.equal(routes.filter((x) => !x.includes("+")).length, 35);
+  assert.equal(routes.filter((x) => !x.includes("+")).length, 34);
   for (const [actor, allowed] of Object.entries(grants))
     for (const [tool, subjects] of Object.entries(choices))
       for (const subject of new Set(Object.values(choices).flat())) {
@@ -486,7 +490,7 @@ test("05B.10 • todo seletor é integral, determinístico e acíclico", () => {
     steps[0].actor = "ADMIN";
     assert.deepEqual(decodePlan({ selection }), original);
   }
-  assert.deepEqual(counts, [35, 51, 31, 7]);
+  assert.deepEqual(counts, [34, 51, 31, 7]);
 });
 
 test("05B.10 • persistência recusa ator duplicado, ciclo, referência futura e pais inválidos", () => {
