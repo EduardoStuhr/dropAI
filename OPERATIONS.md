@@ -30,8 +30,12 @@ Limites da camada gratuita são compartilhados com outros sistemas da conta. Dim
 
 ## Homologação isolada
 
-Execute `npm run check` conforme o README. O teste de integração injeta respostas no Worker de teste e usa somente um D1 local descartável. Não reutilize bancos, credenciais ou arquivos privados. A suíte HTTP testa os dois gatilhos e revoga sessões somente nesse ambiente. A verificação de recuperação lê a origem em modo de leitura e compara 13 tabelas, integridade e chaves estrangeiras após backup e restauração. Uma restauração remota exige outro procedimento e autorização.
+Execute `npm run check` conforme o README. O teste de integração injeta respostas no Worker de teste e usa somente um D1 local descartável. Não reutilize bancos, credenciais ou arquivos privados. A suíte HTTP testa os dois gatilhos e revoga sessões somente nesse ambiente. A verificação de recuperação lê a origem em modo de leitura e compara 14 tabelas, integridade e chaves estrangeiras após backup e restauração. Uma restauração remota exige outro procedimento e autorização.
 
 Para rotação, no Dev Dashboard da Shopify abra o aplicativo, Settings, Credentials e Rotate. Cadastre o novo valor no Worker autorizado como Secret, valide a transição de tokens e assinaturas e revogue o antigo no painel do aplicativo. Confirme somente tipo e data da rotação. Para OpenAI, revogue chaves divulgadas, revise o uso do projeto e cadastre a substituta diretamente como Secret. O fato de o campo ser protegido não certifica a rotação.
 
 [Credenciais do aplicativo](https://shopify.dev/docs/apps/build/authentication-authorization/client-secrets) · [Paginação](https://shopify.dev/docs/api/usage/pagination-graphql) · [Limites](https://shopify.dev/docs/api/usage/limits) · [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) · [Segredos do Worker](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+## Revisão comercial 006A
+
+Consulte [validação offline](VALIDATION.md) para a migração 0004, recuperação, atribuição ao titular e análises locais. Nenhum agente toma decisões comerciais.

@@ -1,3 +1,4 @@
+import { Commercial } from "./Commercial";
 import { Hub } from "./Hub";
 import React, { useState as use, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -54,6 +55,7 @@ const pages = [
   "Relatórios",
   "Logs e auditoria",
   "Configurações",
+  "Validação comercial",
 ];
 const icons = [
   LayoutDashboard,
@@ -72,6 +74,7 @@ const icons = [
   FileChartColumn,
   History,
   Settings2,
+  ScanLine,
 ];
 const tabs: Record<number, string[]> = {
   2: ["Mercados", "Nichos"],
@@ -547,6 +550,22 @@ function App() {
         </section>
       </main>
     );
+  if (state && data.Piloto && (!data.Piloto.length || !data.Hipóteses?.length))
+    return (
+      <main className="review-shell">
+        <div className="line">
+          <Brand />
+          <button onClick={() => action("logout")}>Sair</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <Commercial
+          api={api}
+          admin={state.role === "Admin"}
+          paused={state.control.paused}
+          fail={fail}
+        />
+      </main>
+    );
   if (!state || !data.Piloto?.length || !data.Hipóteses?.length)
     return (
       <main className="login">
@@ -860,6 +879,24 @@ function App() {
               {error ||
                 (busy ? "Processando…" : note || "Automações interrompidas")}
             </div>
+          )}
+          {page === 16 && (
+            <Commercial
+              api={api}
+              admin={!read}
+              paused={control.paused}
+              fail={fail}
+            />
+          )}
+          {[0, 3, 5, 10, 12, 13].includes(page) && (
+            <button
+              className="primary"
+              style={{ justifySelf: "start" }}
+              onClick={() => nav(16)}
+            >
+              <ScanLine size={15} />
+              Validação comercial • 006A
+            </button>
           )}
           {page === 0 && (
             <>

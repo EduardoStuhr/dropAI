@@ -4,6 +4,10 @@ Central administrativa de pesquisa. React + TypeScript no navegador, Worker com 
 
 Consulte [o motor de agentes](ENGINE.md) para configurar limites, modos de execução, relatórios, diagnóstico e recuperação. A IA começa desligada.
 
+## Validação comercial 006A
+
+Veja [o procedimento offline da 006A](VALIDATION.md). Esta versão empilhada sobre o PR #4 inclui o radar público documentado, cálculo em centavos, seis análises locais e revisão humana restrita. A migração 0004 é aditiva. O painel comercial também abre em banco migrado sem o estudo privado. A verificação isolada abaixo continua válida com as quatro migrações.
+
 ## Verificação isolada 005A
 
 Veja [integrações comerciais, limites e recuperação](COMMERCIAL.md). O código depende do PR #3. O teste padrão usa Node 24, npm, Python 3.11+ e um diretório temporário gravável. Em checkout limpo, sem `.dev.vars`, `STUDY`, credenciais ou arquivos privados, execute

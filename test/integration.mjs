@@ -69,6 +69,9 @@ const script = (
       contents: `
  import worker from "./src/worker.ts"
  export default {...worker,async fetch(req,env,ctx){
+ // Synthetic certificate metadata exists ONLY in this test wrapper.
+ const fixture=req.headers.get('x-fixture-cert')
+ if(fixture)Object.defineProperty(req,'cf',{value:{tlsClientAuth:{certPresented:'1',certVerified:'SUCCESS',certRevoked:fixture==='revoked'?'1':'0',certFingerprintSHA256:fixture==='wrong'?'0'.repeat(64):env.REVIEW_OWNER_SHA256}}})
  const res=await worker.fetch(req,env,ctx)
  const out=new Response(res.body,res)
  out.headers.set('x-test-requests',String(requests))
@@ -92,6 +95,7 @@ const mf = new Miniflare({
     compatibilityDate: "2026-07-01",
     d1Databases: { DB: "synthetic" },
     bindings: {
+      REVIEW_OWNER_SHA256: hash(randomUUID()),
       ADMIN_HASH: hash(pass),
       VIEWER_HASH: hash(reader),
       SHOP_DOMAIN: "example.myshopify.com",
@@ -453,11 +457,148 @@ try {
     );
     assert.equal(outbound, 0);
   });
+  await test("006A • análises locais, identidade vinculada, isolamento, concorrência e revisão", async () => {
+    const host = "http://127.0.0.1:8788";
+    const post = (path, body, cookie = "", cert = "", Origin = host) =>
+      local(host + "/api/" + path, {
+        method: "POST",
+        headers: {
+          cookie,
+          Origin,
+          "Content-Type": "application/json",
+          "x-fixture-cert": cert,
+        },
+        body: JSON.stringify(body),
+      });
+    const login = async (password) =>
+      (await post("login", { password })).headers
+        .get("set-cookie")
+        .split(";")[0];
+    const a = await login(pass),
+      v = await login(reader);
+    const body = {
+      op: "analyze",
+      request: randomUUID(),
+      product: "mala",
+      revision: "006A.1",
+    };
+    const run = "review-" + body.request;
+    const count = (sql) =>
+      DB.prepare("SELECT count(*) n FROM " + sql).first("n");
+    const untouched = () =>
+      Promise.all(
+        ["ledger", "shop_runs", "shop_rows", "approvals", "events"].map(count),
+      );
+    const before = await untouched();
+    const get = async () =>
+      (await local(host + "/api/review", { headers: { cookie: a } })).json();
+    assert.equal((await local(host + "/api/review")).status, 401);
+    assert.equal((await get()).authorized, false);
+    assert.equal((await post("review", body, v)).status, 403);
+    assert.equal(
+      (await post("review", body, a, "", "https://example.invalid")).status,
+      403,
+    );
+    await post("control", { key: "paused", value: true }, a);
+    assert.equal((await post("review", body, a)).status, 409);
+    await post("control", { key: "paused", value: false }, a);
+    await DB.prepare("UPDATE operators SET enabled=0 WHERE name='TITAN'").run();
+    assert.equal((await post("review", body, a)).status, 409);
+    await DB.prepare("UPDATE operators SET enabled=1 WHERE name='TITAN'").run();
+    const responses = await Promise.all([
+      post("review", body, a),
+      post("review", body, a),
+    ]);
+    assert.deepEqual(
+      responses.map((r) => r.status),
+      [200, 200],
+    );
+    assert.equal(
+      (await post("review", { ...body, product: "cabos" }, a)).status,
+      409,
+    );
+    const entries = (
+      await DB.prepare("SELECT * FROM tasks WHERE run=? ORDER BY rowid")
+        .bind(run)
+        .all()
+    ).results;
+    assert.deepEqual(
+      entries.map((t) => t.actor),
+      ["ATLAS", "MERCURY", "TITAN", "APOLLO", "SENTINEL", "NEXUS"],
+    );
+    for (const [i, t] of entries.entries()) {
+      assert.equal(t.mode, "Local");
+      assert.equal(t.state, "Concluída");
+      assert.equal(JSON.parse(t.result).provenance.upstream.length, i);
+      assert.equal(JSON.parse(t.parents).length, i);
+    }
+    assert.equal(
+      await DB.prepare("SELECT count(*) n FROM memory WHERE source LIKE ?")
+        .bind(run + "-%")
+        .first("n"),
+      6,
+    );
+    const req = {
+      ...body,
+      op: "decide",
+      request: randomUUID(),
+      expected: 0,
+      reason: "Custos pendentes",
+      decision: "Pedir evidências",
+    };
+    const send = (x) => post("review", x, a, "valid");
+    for (const cert of ["", "wrong", "revoked"])
+      assert.equal(
+        (await post("review", { ...req, authorized: true }, a, cert)).status,
+        403,
+      );
+    assert.equal((await post("review", req, v, "valid")).status, 403);
+    assert.equal((await send({ ...req, revision: "antiga" })).status, 400);
+    assert.equal((await send({ ...req, reason: "" })).status, 400);
+    assert.equal(
+      (
+        await send({
+          ...req,
+          decision: "Aprovar",
+          eligible: true,
+          score: 100,
+          inputs: {},
+          blockers: [],
+        })
+      ).status,
+      409,
+    );
+    assert.equal((await get()).history.length, 0);
+    const two = [req, { ...req, request: randomUUID() }];
+    const result = await Promise.all(two.map(send));
+    assert.deepEqual(result.map((r) => r.status).sort(), [200, 409]);
+    const winner = two[result.findIndex((r) => r.ok)];
+    assert.equal((await (await send(winner)).json()).replayed, true);
+    assert.equal((await send({ ...winner, decision: "Rejeitar" })).status, 409);
+    const final = {
+      ...req,
+      expected: 1,
+      request: randomUUID(),
+      decision: "Rejeitar",
+    };
+    assert.equal((await send(final)).status, 200);
+    assert.equal(
+      (await send({ ...final, request: randomUUID(), expected: 2 })).status,
+      409,
+    );
+    const log = await get();
+    assert.equal(log.history.length, 2);
+    assert.equal(log.history[0].reviewer, "Titular 01");
+    assert.equal(log.history[0].decision, "Rejeitar");
+    assert.equal(JSON.parse(log.history[0].snapshot).finance.result, null);
+    assert.deepEqual(before, await untouched());
+    assert.equal(outbound, 0);
+  });
 } finally {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 13 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 14 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],

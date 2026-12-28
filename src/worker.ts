@@ -1,3 +1,4 @@
+import { review } from "./reviews.ts";
 import { repo } from "./db.ts";
 import { engine, tick } from "./engine.ts";
 import { limits, type Policy } from "./provider.ts";
@@ -15,6 +16,7 @@ interface Env extends Shop, Policy {
   ASSETS: Fetcher;
   ADMIN_HASH: string;
   VIEWER_HASH?: string;
+  REVIEW_OWNER_SHA256?: string;
   MAX_LEVEL?: string;
   FEED_URL?: string;
 }
@@ -250,6 +252,7 @@ async function route(r: Request, e: Env) {
     await stmt("DELETE FROM sessions WHERE hash=?", sid).run();
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
+  if (path === "/api/review") return review(r, e, role, b);
   if (path === "/api/shop" && r.method === "GET") {
     try {
       return json(
