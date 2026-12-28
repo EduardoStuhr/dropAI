@@ -69,3 +69,31 @@ STUDY='' WRANGLER_SEND_METRICS=false npm run check
 ```
 
 O build gera os arquivos usados pelo ensaio de integração. [Testes de assinatura](test/access.test.ts) usam pares RSA efêmeros, relógio controlado e JWKS sintético, incluindo timeout, rotação, emissor, audiência, duplicação, mTLS revogado e isolamento do D1. [Ensaio HTTP](test/access-http.mjs) compila o Worker, usa roteador de Static Assets do Miniflare, HTML e JS do build e um D1 descartável. Somente o JWKS sintético é atendido. Qualquer outra saída é bloqueada e contada. O laboratório usa MAX_LEVEL numérico 2 para testar o bloqueio com limites zerados. Não comprova habilitação Zero Trust, emissão real, saldo ou funcionamento dos provedores.
+
+## 05B.3 • Recusa do login administrativo
+
+O evento `Acesso / Login / Recusado` é gravado após verificação do Access quando selecionado, origem, JSON, limite de tentativas e validação do campo. Nesse ramo o servidor não encontrou uma credencial que conceda Admin. O evento antigo sozinho não distingue as causas. A pausa das tarefas e o nível 1 não participam da comparação. A ausência de VIEWER_HASH é válida. A rotação de ADMIN_HASH invalida sessões antigas, exigindo uma nova sessão.
+
+**Primeiro, somente metadados.** Conferir o Worker e ambiente de QA, a [versão que serve o tráfego](https://developers.cloudflare.com/workers/versions-and-deployments/) e possíveis divisões de tráfego. Conferir o nome exato ADMIN_HASH e o tipo secret_text nessa versão. Um mesmo código pode ter configurações diferentes. Ao preparar uma atualização, confirmar a [preservação dos secrets da versão correta](https://developers.cloudflare.com/workers/configuration/secrets/). Não assumir herança da raiz ou da produção. Parar se os metadados já explicarem o problema ou se não for possível garantir a preservação.
+
+O [secret_text da API](https://developers.cloudflare.com/api/workers/secrets/methods/update/) é texto acessado diretamente no ambiente. [Secrets Store](https://developers.cloudflare.com/secrets-store/integrations/workers/) tem outro contrato com leitura assíncrona e não é suportado nesse campo. O formulário envia a string, sem pré-hash. O Worker calcula SHA-256 sobre UTF-8 exato, sem trim, alteração de caixa ou normalização Unicode. O binding esperado é o digest em hexadecimal minúsculo com 64 caracteres, sem Base64, aspas ou quebra de linha. Alterações invisíveis antes do cálculo podem produzir outro digest bem formado. Não testar variantes de senha, ler o segredo ou repetir resets.
+
+**Observação temporária opcional.** Somente em uma atualização de QA autorizada à parte, definir a variável não secreta `QA_LOGIN_DIAGNOSTICS_FROM` com o início da janela em ISO 8601 UTC. Planejar a janela para a próxima tentativa normal. Não criar uma tentativa adicional para o diagnóstico. A observação dura 15 minutos desde esse horário e fica desligada por padrão. Funciona exclusivamente após o JWT do titular validado no host de QA e as verificações existentes do POST /api/login. Não adiciona endpoint, tentativa, permissão ou cookie. O limite continua em 12 solicitações por IP por intervalo de 10 minutos. A resposta de recusa continua idêntica. Se o login funcionar, parar.
+
+Na próxima recusa, o operador autorizado do D1 de QA pode ler apenas a categoria do evento correspondente à janela, sem retornar o campo inteiro. Nenhuma consulta remota foi executada na implementação.
+
+```sql
+SELECT at, json_extract(result, '$.adminBinding') AS categoria
+FROM activity
+WHERE actor='Acesso' AND task='Login' AND status='Recusado'
+ORDER BY id DESC LIMIT 1;
+```
+
+| Categoria | Interpretação e ação |
+|---|---|
+| binding_ausente | Ausente ou nulo. Conferir destino, versão e herança do binding. |
+| formato_invalido | Tipo diferente de string ou texto fora do contrato. Conferir o método de provisionamento sem inspecionar valores. |
+| divergente | Formato compatível, mas o digest calculado não corresponde. Conferir versão ativa e processo de geração, inclusive tratamento de espaços e quebras. Não atribuir a falha ao usuário. |
+| Nula ou evento anterior à janela | Inconclusivo. Não inferir divergência. |
+
+O campo expira para novas gravações. Remover a variável após a janela. Preservar o histórico. Para reverter o código, retirar o patch sobre #11 mantendo os bindings atuais e a proteção Access, sem reativar versões antigas com credenciais obsoletas. Sem migração. O [teste HTTP](test/login-qa.mjs) usa apenas credenciais efêmeras e D1 local.
