@@ -42,6 +42,8 @@ export async function accessHTTP(migrations) {
     accessToken = randomUUID(),
     refreshToken = randomUUID(),
     extra = randomUUID();
+  let logistics = 0,
+    bc = 0;
   let issued = 0,
     reads = 0;
   const clean = (text) => {
@@ -73,6 +75,12 @@ export async function accessHTTP(migrations) {
       bindings: {
         ...env,
         ...qa.vars,
+        BCB_READ_ENABLED: "true",
+        CJ_LINK_ENABLED: "true",
+        CJ_STOCK_ENABLED: "true",
+        CJ_LOGISTICS_DAILY_POINTS: "10",
+        CJ_TOTAL_DAILY_POINTS: "20",
+        CJ_LOGISTICS_REQUEST_POINTS: "10",
         CJ_AUTH_ENABLED: "true",
         CJ_READ_ENABLED: "true",
         CJ_ROTATED: "true",
@@ -144,6 +152,42 @@ export async function accessHTTP(migrations) {
                 vid: extra.padEnd(200, "a"),
                 variantWeight: 30,
                 variantSellPrice: 3.14,
+              },
+            ],
+          });
+        }
+        if (
+          req.url.startsWith(
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados?",
+          ) &&
+          req.method === "GET" &&
+          ![
+            "authorization",
+            "cookie",
+            "cf-access-jwt-assertion",
+            "cj-access-token",
+          ].some((h) => req.headers.has(h))
+        ) {
+          bc++;
+          const d = new URL(req.url).searchParams.get("dataFinal");
+          return Response.json([{ data: d, valor: "4.9910" }]);
+        }
+        if (
+          req.url ===
+            cjRoot + "product/stock/queryByVid?vid=" + extra.padEnd(200, "a") &&
+          req.method === "GET" &&
+          req.headers.get("CJ-Access-Token") === accessToken
+        ) {
+          logistics++;
+          return Response.json({
+            code: 200,
+            result: true,
+            data: [
+              {
+                vid: extra.padEnd(200, "a"),
+                areaId: "1",
+                countryCode: "CN",
+                totalInventoryNum: 0,
               },
             ],
           });
@@ -653,8 +697,105 @@ export async function accessHTTP(migrations) {
       );
       assert.equal(outbound, 0);
     });
+    await test("05B.12 • HTTP/D1 Access, escopo isolado, ações concorrentes e revisão humana", async () => {
+      const path = "/api/sources",
+        call = (b) => request(path, jwt, session, b);
+      const inspect = async () => {
+        const r = await call();
+        assert.equal(r.status, 200);
+        const s = await r.text();
+        clean(s);
+        return JSON.parse(s);
+      };
+      const cmd = (kind, parent = null) => ({
+        op: "collect",
+        kind,
+        parent,
+        id: randomUUID(),
+        topic: kind === "fx" ? "BR" : "cabos",
+        confirm: true,
+      });
+      const decide = (fact, decision = "approve") => ({
+        op: "review",
+        id: randomUUID(),
+        decision,
+        reason: decision === "approve" ? "checked" : "withdraw",
+        version: decision === "approve" ? 0 : 1,
+        fact,
+      });
+      const c = cmd("candidate");
+      assert.equal((await request(path, "", session, c)).status, 403);
+      assert.equal((await request(path, jwt, "", c)).status, 401);
+      assert.equal(
+        (await request(path, jwt, session, c, "https://example.invalid"))
+          .status,
+        403,
+      );
+      assert.equal((await call({ ...c, verified: true })).status, 409);
+      assert.equal(
+        (await call({ ...c, url: "http://127.0.0.1/" })).status,
+        409,
+      );
+      assert.equal((await call(c)).status, 200);
+      assert.equal((await (await call(c)).json()).replayed, true);
+      assert.equal((await call(cmd("variant", c.id))).status, 409);
+      assert.equal((await call(decide(c.id))).status, 200);
+      const q = cmd("fx");
+      const qr = await call(q);
+      assert.equal(
+        qr.status,
+        200,
+        JSON.stringify([bc, outbound, await qr.json()]),
+      );
+      const both = await Promise.all([call(decide(q.id)), call(decide(q.id))]);
+      assert.equal(both.filter((r) => r.status === 200).length, 1);
+      assert.equal(bc, 1);
+      assert.equal((await call(cmd("fx"))).status, 409);
+      assert.equal((await inspect()).c4.linked, true);
+      const v = cmd("variant", c.id);
+      assert.equal((await call(v)).status, 200);
+      assert.equal((await call(decide(v.id))).status, 200);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const stock = cmd("stock", v.id);
+      const reads = await Promise.all([call(stock), call(cmd("stock", v.id))]);
+      assert.equal(reads.filter((x) => x.ok).length, 1);
+      assert.equal(logistics, 1);
+      const r = (await inspect()).rows.find((x) => x.kind === "stock");
+      assert.equal(r.body.warehouses[0].units, 0);
+      assert.equal((await call(decide(r.id))).status, 200);
+      assert.equal((await call(cmd("freight", v.id))).status, 409);
+      await request("/api/control", jwt, session, {
+        key: "paused",
+        value: true,
+      });
+      assert.equal(
+        (await call({ ...c, topic: "rolo", id: randomUUID() })).status,
+        409,
+      );
+      assert.equal((await call(decide(v.id, "revoke"))).status, 200);
+      const after = await inspect();
+      assert.equal(
+        after.rows.find((x) => x.kind === "stock").status,
+        "Vínculo indisponível",
+      );
+      assert.equal(after.calculation, null);
+      assert.equal(after.logistics.used, 20);
+      assert.equal(outbound, 0);
+      for (const table of [
+        "cj_links",
+        "source_facts",
+        "source_reviews",
+        "source_attempts",
+      ])
+        clean(
+          JSON.stringify(
+            (await db.prepare("SELECT * FROM " + table).all()).results,
+          ),
+        );
+    });
     await test("05B.2 • JWT válido não eleva papel nem reabre sessão vencida, zero provedores", async () => {
       await db.prepare("UPDATE sessions SET role='Leitura'").run();
+      assert.equal((await request("/api/sources", jwt, session)).status, 403);
       assert.equal((await request("/api/engine", jwt, session)).status, 403);
       await db.prepare("UPDATE sessions SET role='Admin',expiry=0").run();
       assert.equal((await request("/api/engine", jwt, session)).status, 401);

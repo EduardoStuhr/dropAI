@@ -94,7 +94,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
     stmt("SELECT * FROM provider_checks").all<Row>(),
     shopStatus(e),
     stmt(
-      "SELECT coalesce(sum(points),0) n FROM supplier_reads WHERE day=?",
+      "SELECT coalesce(sum(points),0) n FROM supplier_reads WHERE day=? AND scope NOT LIKE 'L1:%'",
       new Date().toISOString().slice(0, 10),
     ).first<number>("n"),
     stmt("SELECT 1 WHERE " + oneShot).first(),
@@ -424,11 +424,14 @@ export async function manual(
         kind: p.kind,
         verdict:
           !laboratory(e) &&
-          (items[0]?.origin === "Sem fonte verificada" ||
+          (items[0]?.origin === "Referências revisadas" ||
+            items[0]?.origin === "Sem fonte verificada" ||
             items[0]?.origin === "desatualizado")
             ? "sem_prova"
             : verdict,
-        origin: items[0]?.origin,
+        origin: items[0]?.references
+          ? "Consultar fonte atual"
+          : items[0]?.origin,
       });
     }
     const first = payload(t, model, l.output, deps);
@@ -459,7 +462,12 @@ export async function manual(
         "Interrompida ou prazo esgotado",
       );
     };
-    const invoke = async (body: Row, n: number, evidence?: Row) => {
+    const invoke = async (
+      body: Row,
+      n: number,
+      evidence?: Row,
+      recheck?: () => Promise<void>,
+    ) => {
       const key = n === 1 ? id : id + ":2";
       return roundTrip(
         body,
@@ -506,7 +514,10 @@ export async function manual(
             key,
           ).run();
         },
-        guard,
+        async () => {
+          await guard();
+          if (recheck) await recheck();
+        },
       );
     };
     try {
@@ -514,23 +525,35 @@ export async function manual(
       let result = await invoke(first, 1);
       if (result.call) {
         await guard();
-        const output = await handle(
-          {
-            DB: e.DB,
-            SHOP_DOMAIN: e.SHOP_DOMAIN,
-            AGENT_ENV: e.AGENT_ENV,
-            testTransport: e.testTransport,
-          },
-          t,
-          result.call,
-        );
+        const call = result.call;
+        const reread = () =>
+          handle(
+            {
+              DB: e.DB,
+              SHOP_DOMAIN: e.SHOP_DOMAIN,
+              AGENT_ENV: e.AGENT_ENV,
+              testTransport: e.testTransport,
+            },
+            t,
+            call,
+          );
+        const output = await reread();
+        const current = async () => {
+          if ("validUntil" in output || "exactSkuMatches" in output)
+            ensure(
+              JSON.stringify(output) === JSON.stringify(await reread()),
+              "Referência alterada ou vencida",
+            );
+        };
         await guard();
         items.push(output);
         result = await invoke(
           continuation(first, result.call, output, t),
           2,
           output,
+          current,
         );
+        await current();
       }
       await guard();
       const saved = {

@@ -160,10 +160,11 @@ export function Connect({ s, off, act, open }: Row) {
               )}
               {i === 2 && (
                 <>
-                  <b>{item.used} pontos reservados hoje · UTC</b>
+                  <b>C4 · {item.used} pontos reservados hoje · UTC</b>
                   <p>
                     Teto diário atual · {item.daily} pts. Por leitura ·{" "}
                     {item.single} pts. C4 é uma referência sem homologação.
+                    Revisão e pontos de logística em Fornecedores.
                   </p>
                   {item.used >= 10 && (
                     <p>

@@ -51,6 +51,12 @@ const show = (s: string) => {
         {r.origin} · {when(r.observedAt)} • análise para revisão humana
       </small>
       <div>{r.answer}</div>
+      {r.items?.some((x: Row) => x.references) && (
+        <small>
+          Registro histórico da consulta. Validade e revogação atuais em Mercado
+          e Fornecedores.
+        </small>
+      )}
       {r.verdict && (
         <small>Classificação · {r.verdict.replace("_", " ")}</small>
       )}

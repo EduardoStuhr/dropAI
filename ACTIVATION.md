@@ -1,5 +1,7 @@
 # 05B.1 • Operação manual dos agentes em QA
 
+> **05B.12 · Fontes em QA.** [Guia, limites, testes e reversão](SOURCES.md). Requer 0011 sobre 0010. Novas leituras desligadas por padrão. Nenhuma ativação ou chamada autorizada por este documento.
+
 > **05B.11 · Operação somente com fontes verificadas.** [Matriz, diagnóstico Shopify, testes e reversão](REAL-ONLY.md). A migração 0010 é necessária. Não importar estudos nem publicar prévias. As instruções de laboratório e ativação de fases anteriores são históricas. Este PR não autoriza deploy ou chamadas externas.
 
 28/12/2026 · [base auditada](https://github.com/EduardoStuhr/dropAI/commit/f0a398de0f318f3e1ee4eb95c0e3105ddef016bc) · destino main · sem ativação automática

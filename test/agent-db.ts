@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 export function sandbox() {
   const db = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 10; i++)
+  for (let i = 1; i <= 11; i++)
     db.exec(
       readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"),
     );

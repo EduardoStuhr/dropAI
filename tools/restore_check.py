@@ -13,7 +13,7 @@ def check(db):
         raise RuntimeError("Referência inválida")
     tables = ("records", "operators", "tasks", "transitions", "memory",
               "engine_config", "ledger", "approvals", "activity", "shop_runs", "shop_pages", "shop_rows", "shop_active", "product_decisions", "design_reviews", "marketing_reviews",
-              "demo_runs", "demo_events", "demo_lines", "demo_rejections", "provider_checks", "supplier_reads", "cj_auth")
+              "demo_runs", "demo_events", "demo_lines", "demo_rejections", "provider_checks", "supplier_reads", "cj_auth","source_facts","source_reviews","source_attempts","cj_links")
     counts = {name: db.execute("SELECT count(*) FROM " + name).fetchone()[0]
               for name in tables}
     counts["study"] = db.execute(

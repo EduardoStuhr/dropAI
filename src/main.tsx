@@ -1,3 +1,4 @@
+import { SourcePanel } from "./sources/Panel";
 import { Hub } from "./Hub";
 import React, { useState as use, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -526,10 +527,7 @@ function ShopRead({ state, busy, action }: Row) {
   );
 }
 const unavailable: Record<number, string> = {
-  2: "Demanda e tendências N/D. Fontes de mercado ainda não validadas.",
-  3: "Sem ranking verificado. Consulte o estado da integração no catálogo Shopify.",
   4: "Sem concorrentes com fonte e data aprovadas.",
-  5: "Sem fornecedor homologado. Cotação, custo entregue, frete e prazo N/D. Consulte o estado da CJ em Conectividade.",
   9: "Receita, pedidos, margem e lucro N/D. Fontes financeiras não integradas.",
   12: "Decisões comerciais anteriores estão isoladas. Revise propostas e execuções individualmente na Central de agentes.",
   16: "Pedidos não integrados. A permissão read_orders não faz parte do aplicativo. Quantidade e faturamento N/D.",
@@ -825,6 +823,15 @@ function App() {
                 />
               )}
             </>
+          )}
+          {[2, 3, 5].includes(page) && (
+            <SourcePanel
+              key={page}
+              api={api}
+              page={page}
+              paused={control.paused}
+              read={read}
+            />
           )}
           {unavailable[page] && (
             <section>
