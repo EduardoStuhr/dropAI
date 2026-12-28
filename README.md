@@ -2,6 +2,8 @@
 
 Central administrativa de pesquisa. React + TypeScript no navegador, Worker com Static Assets, D1 e Cron no mesmo domínio. A aplicação não contém dados de clientes, pesquisas privadas, endereços da instalação, identificadores de banco ou credenciais de implantação. **Não adicione esses dados em issues, PRs, exemplos ou fixtures.**
 
+Consulte [o motor de agentes](ENGINE.md) para configurar limites, modos de execução, relatórios, diagnóstico e recuperação. A IA começa desligada.
+
 ## Desenvolvimento local
 
 Requisitos: Node 24, Python 3.11+, npm. Execute na raiz. A criação de acesso se recusa a sobrescrever arquivos existentes. Use um diretório de trabalho privado.
@@ -31,6 +33,6 @@ O importador exige Shopify-Fase-02.json, .xlsx e .pdf na pasta de entrada. Confe
 
 O ID D1 versionado é um marcador deliberado. Crie uma cópia privada da configuração na raiz, troque o ID pelo banco do ambiente e passe --config com essa cópia aos comandos remotos. Defina os secrets pelo painel ou wrangler secret put sem colocá-los no TOML. Confirme a conta e os limites antes de qualquer operação remota. Para um ambiente novo, aplique as migrações D1 antes da carga, execute o importador em máquina confiável e use d1 execute com --remote. Bancos inicializados pela SQL direta já possuem as tabelas, a migração é idempotente. Não use exportações públicas de D1.
 
-O deploy aprovado usa wrangler deploy com a configuração privada e os assets compilados. Mantenha o nome de Worker e o banco existentes. Não publique uma segunda infraestrutura automaticamente. O Cron diário é 10:15 UTC. A agenda de análise inicia desligada. O evento diário só faz limpeza de sessões, cotas de login e eventos processados até a ativação. Não existe pipeline de publicação por merge. Reverta o Worker pela versão anterior e recupere D1 separadamente se necessário.
+O deploy aprovado usa wrangler deploy com a configuração privada e os assets compilados. Mantenha o nome de Worker e o banco existentes. Não publique uma segunda infraestrutura automaticamente. O Cron verifica a fila a cada cinco minutos. A geração da rotina diária começa desligada. Tarefas solicitadas manualmente continuam elegíveis mesmo com a agenda diária desligada. Use Interromper para bloquear o processamento global. Não existe pipeline de publicação por merge. Reverta o Worker pela versão anterior e recupere D1 separadamente se necessário.
 
 Consulte [Operação, integrações e segurança](OPERATIONS.md).
