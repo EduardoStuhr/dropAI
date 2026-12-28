@@ -1,3 +1,4 @@
+import { C4Failure } from "../cj-variant.ts";
 import type { ownerCJ } from "../cj-auth.ts";
 import { repo } from "../db.ts";
 import { limits, models, type Policy } from "../provider.ts";
@@ -236,7 +237,15 @@ export async function manual(
       const value = e.cjVault
         ? await e.cjVault.variant(id)
         : await readCJ(e, "variant", id, send, true);
-      if (!value.cached) await record(e, service, mode, "Leitura validada");
+      if (!value.cached)
+        await record(
+          e,
+          service,
+          mode,
+          value.multiple
+            ? "C4 · Várias variantes · um SKU exato"
+            : "C4 · Uma variante · SKU exato",
+        );
       return reply({ value });
     }
     if (op === "probeShop") {
@@ -561,10 +570,15 @@ export async function manual(
     }
   } catch (err) {
     const reason =
-      err instanceof Stop || err instanceof CJError || err instanceof ReadError
+      err instanceof Stop ||
+      err instanceof CJError ||
+      err instanceof C4Failure ||
+      err instanceof ReadError
         ? err.message
         : "Falha controlada";
-    if (service) await record(e, service, mode, reason);
+    // A denied replay or local gate must not erase the last provider diagnosis.
+    if (service && (service !== "CJ" || err instanceof C4Failure))
+      await record(e, service, mode, reason);
     return reply({ error: reason }, 409);
   }
 }

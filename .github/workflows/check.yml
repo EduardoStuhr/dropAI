@@ -3,6 +3,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/05b5-cj-qa-auth
       - feat/05b2-cloudflare-access-qa
       - feat/05b1-real-agent-activation
       - feat/phase-08a-marketing-studio

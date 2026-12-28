@@ -1,8 +1,7 @@
 import { repo } from "./db.ts";
 import type { Row } from "./core.ts";
 
-// One pre-approved PUBLIC reference from research.ts. No arbitrary search or destinations.
-const sku = "CJGJ1734054-Gray";
+import { c4Sku as sku, C4Failure, readVariant } from "./cj-variant.ts";
 export const root = "https://developers.cjdropshipping.com/api2.0/v1/";
 export interface CJ {
   CJ_ACCESS_TOKEN?: string;
@@ -109,7 +108,7 @@ export async function cachedCJ(e: Env, k: Kind) {
     .first<string>("summary");
   return row ? JSON.parse(row) : null;
 }
-function normalize(k: Kind, data: any, vid?: string) {
+function normalize(k: Exclude<Kind, "variant">, data: any, vid?: string) {
   switch (k) {
     case "list": {
       if (
@@ -137,25 +136,6 @@ function normalize(k: Kind, data: any, vid?: string) {
           ? money(data.sellPrice)
           : null,
       };
-    case "variant": {
-      const rows = Array.isArray(data)
-        ? data.filter((x: Row) => x.variantSku === sku)
-        : [];
-      if (
-        rows.length !== 1 ||
-        typeof rows[0].vid !== "string" ||
-        !/^[\w-]{1,64}$/.test(rows[0].vid)
-      )
-        return invalid();
-      const x = rows[0];
-      if (!Number.isFinite(x.variantWeight) || x.variantWeight <= 0)
-        return invalid();
-      return {
-        vid: x.vid,
-        price: money(x.variantSellPrice),
-        grams: x.variantWeight,
-      };
-    }
     case "stock":
       if (
         !Array.isArray(data) ||
@@ -270,26 +250,32 @@ export async function readCJ(
   try {
     if (!(await stmt("SELECT 1 WHERE " + scopeLive).first()))
       throw new CJError("Pausa ativa");
-    const response = await send(root + path, {
-      method: k === "freight" ? "POST" : "GET",
-      redirect: "error",
-      signal: AbortSignal.timeout(8000),
-      headers: {
-        "CJ-Access-Token": e.CJ_ACCESS_TOKEN!,
-        "Content-Type": "application/json",
-      },
-      body:
-        k === "freight"
-          ? JSON.stringify({
-              startCountryCode: "CN",
-              endCountryCode: "BR",
-              products: [{ vid, quantity: 1 }],
-            })
-          : undefined,
-    });
-    const payload = await cjJSON(response, 131072);
-    if (variantOnly && (!Array.isArray(payload) || payload.length !== 1))
-      return invalid();
+    const signal = AbortSignal.timeout(8000);
+    const request = () =>
+      send(root + path, {
+        method: k === "freight" ? "POST" : "GET",
+        redirect: "error",
+        signal,
+        headers: {
+          "CJ-Access-Token": e.CJ_ACCESS_TOKEN!,
+          "Content-Type": "application/json",
+        },
+        body:
+          k === "freight"
+            ? JSON.stringify({
+                startCountryCode: "CN",
+                endCountryCode: "BR",
+                products: [{ vid, quantity: 1 }],
+              })
+            : undefined,
+      });
+    const { fields, multiple } =
+      k === "variant"
+        ? await readVariant(request, signal)
+        : {
+            fields: normalize(k, await cjJSON(await request(), 131072), vid),
+            multiple: false,
+          };
     const data = {
       source: "CJ API 2.0",
       reference: "C4",
@@ -297,7 +283,7 @@ export async function readCJ(
       observed: now,
       unit: "centavos USD",
       status: "Referência sem cotação ou aprovação",
-      ...normalize(k, payload, vid),
+      ...fields,
     };
     const saved = await stmt(
       "UPDATE supplier_reads SET state='complete',summary=? WHERE id=? AND state='pending' AND " +
@@ -306,10 +292,14 @@ export async function readCJ(
       id,
     ).run();
     if (!saved.meta.changes) throw new CJError("Pausa ativa");
-    return { cached: false, ...publicCJ(data) };
+    return {
+      cached: false,
+      ...publicCJ(data),
+      ...(multiple ? { multiple: true } : {}),
+    };
   } catch (err) {
     await stmt("UPDATE supplier_reads SET state='failed' WHERE id=?", id).run();
-    throw err instanceof CJError
+    throw err instanceof CJError || err instanceof C4Failure
       ? err
       : new CJError("Falha ou tempo esgotado CJ");
   }
