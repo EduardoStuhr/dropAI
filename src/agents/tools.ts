@@ -1,6 +1,5 @@
 import { people } from "../team.ts";
-import { dossier } from "../assessment.ts";
-import { calculate, demos } from "../economics.ts";
+import { policy, type Lab } from "../policy.ts";
 import { repo } from "../db.ts";
 import { shopRows, shopStatus } from "../shop-store.ts";
 import type { Shop } from "../shopify.ts";
@@ -25,14 +24,14 @@ export const choices: Record<string, string[]> = {
   evidence: ["mala", "cabos", "rolo"],
   catalog: ["retrato"],
   supplier: ["C4"],
-  economics: ["mala", "cabos", "rolo", "base_demo"],
+  economics: ["mala", "cabos", "rolo"],
 };
 export const descriptions: Record<string, string> = {
   trace: "Contagem de tarefas do próprio fluxo",
-  evidence: "Referências públicas de varejo e bloqueios",
+  evidence: "Lacunas de evidência verificada por tema",
   catalog: "Totais limitados do último catálogo completo",
   supplier: "Referência CJ já lida, sem cotação",
-  economics: "Custos pendentes ou exemplo sintético em centavos BRL",
+  economics: "Verificar disponibilidade de custos comprovados",
 };
 export class Stop extends Error {}
 export function ensure(
@@ -227,59 +226,46 @@ export function argumentsFor(call: Row, t: Row) {
   ensure(exact(args, ["subject"]) && args.subject === subject);
   return { name, subject };
 }
-export async function handle(e: Shop & { DB: D1Database }, t: Row, call: Row) {
+export async function handle(
+  e: Shop & Lab & { DB: D1Database },
+  t: Row,
+  call: Row,
+) {
   const { name, subject } = argumentsFor(call, t);
   const source = { tool: name, subject };
   switch (name) {
     case "trace": {
       const data = await repo(e)
         .stmt(
-          "SELECT state,count(*) n FROM tasks WHERE run=? GROUP BY state LIMIT 12",
+          "SELECT state,count(*) n FROM tasks WHERE run=? AND input_policy=? GROUP BY state LIMIT 12",
           t.run,
+          policy(e),
         )
         .all();
-      return { ...source, origin: "Fila D1", counts: data.results };
-    }
-    case "evidence": {
-      const d = dossier(subject, new Date().toISOString().slice(0, 10));
       return {
         ...source,
-        origin: "Documental 006A",
-        blockers: d.blockers.length,
-        eligible: d.eligible,
-        retail: d.market.map((x) => ({
-          id: x.id,
-          at: x.consulted,
-          centavosBRL: x.value,
-          confidence: x.confidence,
-        })),
+        origin: "Fila D1",
+        date: Date.now(),
+        counts: data.results,
       };
     }
-    case "economics": {
-      if (subject === "base_demo") {
-        const { price, acquisition, freight, ads } = demos.Base;
-        const r = calculate(demos.Base, 100).result!;
-        return {
-          ...source,
-          origin: "SIMULAÇÃO 006A • BRL centavos",
-          orders: 100,
-          price,
-          acquisition,
-          freight,
-          ads,
-          delivered: r.delivered,
-          contribution: r.contribution,
-          net: r.net,
-        };
-      }
-      const d = dossier(subject, new Date().toISOString().slice(0, 10));
+    case "evidence":
       return {
         ...source,
-        origin: "Dossiê 006A",
-        missing: d.finance.missing,
-        contribution: d.finance.result?.contribution ?? null,
+        origin: "Sem fonte verificada",
+        date: null,
+        eligible: false,
+        retail: null,
+        missing: ["Pesquisa com origem e data validadas"],
       };
-    }
+    case "economics":
+      return {
+        ...source,
+        origin: "Sem fonte verificada",
+        date: null,
+        missing: ["Custo entregue", "Receita efetiva", "Tributos e taxas"],
+        contribution: null,
+      };
     case "supplier": {
       const checks = [publicCJ(await cachedCJ(e, "variant"))].filter(Boolean);
       return {
@@ -301,27 +287,34 @@ export async function handle(e: Shop & { DB: D1Database }, t: Row, call: Row) {
       ]);
       ensure((await shopStatus(e))?.run === status.run, "Retrato alterado");
       const prices = v.items
+        .filter(
+          (x) => typeof x.price === "string" && /^\d+(\.\d+)?$/.test(x.price),
+        )
         .map((x) => Number(x.price))
         .filter(Number.isFinite);
       const levels = i.items.filter((x) => Number.isInteger(x.available));
       return {
         ...source,
         origin: status.origin,
+        provider: "Shopify",
         date: status.at,
         limitedToFirst50: true,
         partial: [p, v, i, l].some((x) => x.more),
-        products: p.items.length,
-        variants: v.items.length,
-        levels: status.policy.locations ? i.items.length : null,
+        products: status.totals!.products,
+        variants: status.totals!.variants,
+        levels: status.totals!.levels,
         minPrice: prices.length ? Math.min(...prices) : null,
         maxPrice: prices.length ? Math.max(...prices) : null,
         currency: "Moeda da loja não confirmada",
-        locations: status.policy.locations ? l.items.length : null,
+        locations: status.totals!.locations,
         available:
-          status.policy.locations && levels.length
+          status.policy.locations &&
+          !i.more &&
+          levels.length &&
+          levels.length === i.items.length
             ? levels.reduce((n, x) => n + x.available, 0)
             : null,
-        tracked: levels.length,
+        tracked: status.policy.locations && !i.more ? levels.length : null,
       };
     }
     default:

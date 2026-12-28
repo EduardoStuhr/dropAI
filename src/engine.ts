@@ -1,17 +1,10 @@
-import { agentContract } from "./evidence.ts";
+import { archive, archiveTask, laboratory, policy } from "./policy.ts";
+import { plain } from "./agents/tools.ts";
 import { shopStatus } from "./shop-store.ts";
 import { manual, commands, readiness, type Runtime } from "./agents/runtime.ts";
 import { repo } from "./db.ts";
 import type { Row } from "./core.ts";
-import {
-  clock,
-  local,
-  people,
-  profiles,
-  steps,
-  schedule,
-  webActors,
-} from "./team.ts";
+import { clock, people, profiles, steps, schedule, webActors } from "./team.ts";
 import {
   limits,
   models,
@@ -50,8 +43,9 @@ const columns = [
   "state",
   "updated",
   "market",
+  "input_policy",
 ];
-function taskValues(t: Row, c: Row) {
+function taskValues(t: Row, c: Row, e: Runtime) {
   const now = Date.now();
   return {
     id: t.id,
@@ -69,11 +63,12 @@ function taskValues(t: Row, c: Row) {
     state:
       t.mode !== "Local" && c.level === 3 ? "Aguardando aprovação" : "Pendente",
     updated: now,
-    market: c.market || "Brasil",
+    market: laboratory(e) ? c.market || "Brasil" : "Brasil",
+    input_policy: policy(e),
   };
 }
 function enqueue(e: Runtime, t: Row, c: Row) {
-  const task: Row = taskValues(t, c);
+  const task: Row = taskValues(t, c, e);
   return repo(e).stmt(
     "INSERT OR IGNORE INTO tasks(" +
       columns.join(",") +
@@ -92,6 +87,8 @@ export async function engine(
   const { stmt, get, log, put, limit } = repo(e),
     c = await get("control"),
     l = limits(e);
+  const lab = laboratory(e),
+    source = policy(e);
   const now = Date.now(),
     today = clock(now).slice(0, 10),
     month = today.slice(0, 7);
@@ -100,23 +97,28 @@ export async function engine(
   if (!b) {
     const agent = params.get("actor") || "",
       before = Number(params.get("before")) || Number.MAX_SAFE_INTEGER;
+    const history = lab
+      ? "1"
+      : `(t.input_policy IS NULL OR t.input_policy='live-v1') AND t.run NOT GLOB 'marketing-*' AND t.run NOT GLOB 'review-*' AND upper(t.run) NOT GLOB 'DEMO-*' AND upper(t.id) NOT GLOB 'DEMO-*' AND t.mode IN ('Local','IA','Web','Sonda','Assistida','Proposta','Pesquisa')`;
     const [ops, config, tasks, timeline, mem, ledger, usage, report, latest] =
       await Promise.all([
         all(
-          "SELECT o.*,(select goal from tasks where actor=o.name AND state='Em execução' LIMIT 1) objective,(select max(updated) from tasks where actor=o.name) last,(select state from tasks where actor=o.name order by state='Em execução' desc,updated desc limit 1) current FROM operators o ORDER BY rowid",
+          `SELECT o.*,(select goal from tasks t where actor=o.name AND ${history} AND state='Em execução' LIMIT 1) objective,(select max(updated) from tasks t where actor=o.name AND ${history}) last,(select state from tasks t where actor=o.name AND ${history} order by state='Em execução' desc,updated desc limit 1) current FROM operators o ORDER BY rowid`,
         ),
         stmt("SELECT * FROM engine_config").first(),
         all(
-          "SELECT t.rowid seq,t.*,EXISTS(SELECT 1 FROM tasks c WHERE c.run=t.run AND c.sender='NEXUS' AND c.mode='Assistida') distributed,l.inputs,l.outputs,l.model,l.charge,l.reserved,l.status FROM tasks t LEFT JOIN ledger l ON t.id=l.task WHERE (?='' OR t.actor=?) AND t.rowid<? ORDER BY t.rowid DESC LIMIT 40",
+          `SELECT t.rowid seq,t.*,EXISTS(SELECT 1 FROM tasks c WHERE c.run=t.run AND c.sender='NEXUS' AND c.mode='Assistida') distributed,l.inputs,l.outputs,l.model,l.charge,l.reserved,l.status FROM tasks t LEFT JOIN ledger l ON t.id=l.task WHERE ${history} AND (?='' OR t.actor=?) AND t.rowid<? ORDER BY t.rowid DESC LIMIT 40`,
           agent,
           agent,
           before,
         ),
         all(
-          "SELECT x.*,t.actor,t.sender,t.kind FROM transitions x JOIN tasks t ON t.id=x.task ORDER BY x.id DESC LIMIT 70",
+          `SELECT x.*,t.actor,t.sender,t.kind,t.input_policy FROM transitions x JOIN tasks t ON t.id=x.task WHERE ${history} ORDER BY x.id DESC LIMIT 70`,
         ),
         all(
-          "SELECT * FROM memory WHERE expires>? ORDER BY id DESC LIMIT 80",
+          lab
+            ? "SELECT * FROM memory WHERE expires>? ORDER BY id DESC LIMIT 80"
+            : "SELECT m.id,m.actor,m.source,m.created,m.expires, t.kind AS body, 'Registro técnico • fora do contexto' confidence FROM memory m JOIN tasks t ON m.source=t.id WHERE t.input_policy='live-v1' AND m.expires>? ORDER BY m.id DESC LIMIT 80",
           now,
         ),
         all("SELECT * FROM ledger ORDER BY created DESC LIMIT 60"),
@@ -125,7 +127,8 @@ export async function engine(
           month,
         ),
         all(
-          "SELECT id,result,updated,mode,goal FROM tasks WHERE kind='Relatório' AND state='Concluída' ORDER BY updated DESC LIMIT 10",
+          "SELECT id,result,updated,mode,goal FROM tasks WHERE kind='Relatório' AND state='Concluída' AND input_policy=? ORDER BY updated DESC LIMIT 10",
+          source,
         ),
         stmt(
           "SELECT status,created FROM ledger ORDER BY created DESC LIMIT 1",
@@ -137,12 +140,29 @@ export async function engine(
           .filter((x) => x.due > now)
       : [];
     return ok({
-      ops,
+      realOnly: !lab,
+      ops: lab ? ops : ops.map((x) => ({ ...x, objective: null })),
       connectivity:
         authorized === undefined ? undefined : await readiness(e, authorized),
       config,
-      tasks,
-      timeline,
+      tasks: lab
+        ? tasks
+        : tasks.map((t) => (t.input_policy === source ? t : archiveTask(t))),
+      timeline: lab
+        ? timeline
+        : timeline.map((t) =>
+            t.input_policy === source
+              ? t
+              : {
+                  id: t.id,
+                  at: t.at,
+                  actor: t.actor,
+                  state: t.state,
+                  kind: "Histórico",
+                  sender: "Arquivo",
+                  reason: archive,
+                },
+          ),
       mem,
       usage,
       ledger,
@@ -156,12 +176,31 @@ export async function engine(
         : !l.enabled
           ? "Desativado"
           : latest?.status || "Sem teste",
-      control: c,
+      control: lab
+        ? c
+        : { level: c.level, scheduled: c.scheduled, paused: c.paused },
     });
   }
   const { op, actor, id } = b;
   if (commands.includes(op))
     return manual(e, b, !!authorized, guidedReservation);
+  if (!lab) {
+    if (op === "create" && (b.mode !== "Local" || !plain(b.goal)))
+      return reject("Use análise local ou Assistida com confirmação", 409);
+    if (op === "remember")
+      return reject("Memória livre fora do contexto operacional", 409);
+    if (
+      ["pause", "resume", "cancel", "approve", "deny", "retry"].includes(op) &&
+      !(
+        typeof id === "string" &&
+        (await stmt(
+          "SELECT 1 FROM tasks WHERE id=? AND input_policy='live-v1'",
+          id,
+        ).first())
+      )
+    )
+      return reject(archive, 409);
+  }
   const opRow = people.includes(actor)
     ? await stmt("SELECT * FROM operators WHERE name=?", actor).first<Row>()
     : null;
@@ -213,12 +252,13 @@ export async function engine(
             : "Chat",
         },
         c,
+        e,
       ),
     );
     const existing = async () => {
       const rows = (
         await stmt(
-          "SELECT id,actor,goal,kind,mode,priority FROM tasks WHERE run=? ORDER BY id",
+          "SELECT id,actor,goal,kind,mode,priority,input_policy FROM tasks WHERE run=? ORDER BY id",
           id,
         ).all<Row>()
       ).results;
@@ -388,6 +428,8 @@ export const reserveSQL = reservation(false);
 const guidedReservation = (round: number) => reservation(true, round === 2);
 
 export async function tick(e: Runtime, cron: boolean) {
+  const lab = laboratory(e),
+    source = policy(e);
   const { stmt, get, load, put } = repo(e),
     now = Date.now(),
     c = await get("control"),
@@ -415,7 +457,7 @@ export async function tick(e: Runtime, cron: boolean) {
           sender: "Agenda",
           goal: profiles[s.actor][1],
           mode:
-            c.level >= 2
+            lab && c.level >= 2
               ? l.search && webActors.includes(s.actor)
                 ? "Web"
                 : "IA"
@@ -438,28 +480,29 @@ export async function tick(e: Runtime, cron: boolean) {
   const token = crypto.randomUUID();
   await e.DB.batch([
     stmt(
-      `UPDATE tasks SET state=CASE WHEN mode NOT IN ('Local','IA','Web') OR attempts>=3 OR EXISTS(SELECT 1 FROM ledger WHERE task=tasks.id) THEN 'Falhou' ELSE 'Pendente' END,error='Prazo de execução expirado',updated=?,owner=NULL WHERE state='Em execução' AND lease<?`,
+      `UPDATE tasks SET state=CASE WHEN mode NOT IN ('Local','IA','Web') OR attempts>=3 OR EXISTS(SELECT 1 FROM ledger WHERE task=tasks.id) THEN 'Falhou' ELSE 'Pendente' END,error='Prazo de execução expirado',updated=?,owner=NULL WHERE input_policy='${source}' AND state='Em execução' AND lease<?`,
       now,
       now,
     ),
     stmt(
-      `UPDATE tasks SET state='Cancelada',updated=?,error='Prazo ou dependência inválida' WHERE state IN ${active} AND (deadline<? OR EXISTS(SELECT 1 FROM json_each(tasks.parents) p JOIN tasks d ON d.id=p.value WHERE d.state IN ('Cancelada','Falhou')))`,
+      `UPDATE tasks SET state='Cancelada',updated=?,error='Prazo ou dependência inválida' WHERE input_policy='${source}' AND state IN ${active} AND (deadline<? OR EXISTS(SELECT 1 FROM json_each(tasks.parents) p JOIN tasks d ON d.id=p.value WHERE d.state IN ('Cancelada','Falhou')))`,
       now,
       now,
     ),
     stmt(
-      `UPDATE tasks SET state='Na fila',updated=? WHERE state='Pendente' AND due<=? AND NOT EXISTS(SELECT 1 FROM json_each(tasks.parents) p LEFT JOIN tasks d ON d.id=p.value WHERE d.state IS NULL OR d.state!='Concluída')`,
+      `UPDATE tasks SET state='Na fila',updated=? WHERE input_policy='${source}' AND state='Pendente' AND due<=? AND NOT EXISTS(SELECT 1 FROM json_each(tasks.parents) p LEFT JOIN tasks d ON d.id=p.value WHERE d.input_policy IS NOT '${source}' OR d.run!=tasks.run OR d.state IS NULL OR d.state!='Concluída')`,
       now,
       now,
     ),
   ]);
   const t = await stmt(
     `UPDATE tasks SET owner=?,lease=?,attempts=attempts+1,state='Em execução',updated=? WHERE id=(
- SELECT t.id FROM tasks t JOIN operators o ON t.actor=o.name WHERE o.enabled AND t.mode IN ('Local','IA','Web') AND t.state='Na fila' AND ${live}
+ SELECT t.id FROM tasks t JOIN operators o ON t.actor=o.name WHERE o.enabled AND t.input_policy='${source}' AND t.mode IN ('Local','IA','Web') AND t.state='Na fila' AND ${live}
  AND (t.run NOT LIKE 'day-%' OR (SELECT json_extract(value,'$.scheduled') FROM records WHERE name='control'))
- AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='Em execução') ORDER BY priority DESC,due,t.rowid LIMIT 1) AND state='Na fila' RETURNING *`,
+ AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='Em execução' AND (input_policy='${source}' OR lease>?)) ORDER BY priority DESC,due,t.rowid LIMIT 1) AND state='Na fila' RETURNING *`,
     token,
     now + 90000,
+    now,
     now,
   ).first<Row>();
   if (!t) return null;
@@ -484,39 +527,80 @@ export async function tick(e: Runtime, cron: boolean) {
     ).first<Row>())!;
     const context = (
       await stmt(
-        "SELECT actor,result FROM tasks WHERE id IN (SELECT value FROM json_each(?)) ORDER BY due,rowid",
+        "SELECT actor,result FROM tasks WHERE run=? AND input_policy=? AND state='Concluída' AND id IN (SELECT value FROM json_each(?)) ORDER BY due,rowid",
+        t.run,
+        source,
         t.parents,
       ).all<Row>()
     ).results.map((r) => ({ actor: r.actor, ...JSON.parse(r.result) }));
-    const total = await stmt(
-      "SELECT sum(coalesce(charge,reserved)) n FROM ledger WHERE month=?",
-      today.slice(0, 7),
-    ).first<number>("n");
-    const tables = profiles[t.actor][2],
-      data = await load([...tables, "Origem"]);
-    const provenance = agentContract(
-      t.actor,
-      data.Origem?.[0],
-      (await shopStatus(e))?.at,
-      context,
-    );
-    const computed = local(t, data, context, {
-      usd: (total || 0) / 1e6,
-      level: c.level,
-      cap: op.cap / 1e6,
-      paused: c.paused,
-    });
-    let result: Row = {
-      ...computed,
-      provenance,
-      sources: tables.map((table) => ({
-        table,
-        confidence: "Base histórica • revisar validade",
-      })),
-      origin: data.Origem?.[0]?.synthetic
-        ? "Local • teste sintético"
-        : "Local • base importada",
-    };
+    if (context.length !== JSON.parse(t.parents).length)
+      return block("Dependência não verificada");
+    let result: Row,
+      computed: Row = {},
+      provenance: Row | undefined;
+    if (lab) {
+      const total = await stmt(
+        "SELECT sum(coalesce(charge,reserved)) n FROM ledger WHERE month=?",
+        today.slice(0, 7),
+      ).first<number>("n");
+      const tables = profiles[t.actor][2],
+        data = await load([...tables, "Origem"]);
+      provenance = e.lab!.agentContract(
+        t.actor,
+        data.Origem?.[0],
+        (await shopStatus(e))?.at,
+        context,
+      );
+      computed = e.lab!.local(t, data, context, {
+        usd: (total || 0) / 1e6,
+        level: c.level,
+        cap: op.cap / 1e6,
+        paused: c.paused,
+      });
+      result = {
+        ...computed,
+        provenance,
+        sources: tables.map((table) => ({
+          table,
+          confidence: "Base histórica • revisar validade",
+        })),
+        origin: data.Origem?.[0]?.synthetic
+          ? "Local • teste sintético"
+          : "Local • base importada",
+      };
+    } else {
+      if (t.mode !== "Local") return block("Modo legado isolado");
+      const snapshot = await shopStatus(e);
+      const catalog =
+        ["NEXUS", "TITAN", "MERCURY", "APOLLO", "SENTINEL"].includes(t.actor) &&
+        snapshot?.run;
+      const items = catalog
+        ? [
+            {
+              source: "Shopify",
+              at: snapshot.at,
+              status: snapshot.origin,
+              ...snapshot.totals,
+            },
+          ]
+        : [];
+      result = {
+        origin: "Verificação local • D1",
+        observedAt: Date.now(),
+        items,
+        sources: [],
+        answer:
+          t.actor === "APOLLO"
+            ? "Margem N/D. Custos entregues e receita efetiva sem comprovação."
+            : t.actor === "TITAN"
+              ? "Fornecedor não homologado. Frete e prazo N/D."
+              : t.actor === "IRIS"
+                ? "Pedidos não integrados. Atendimento externo indisponível."
+                : catalog
+                  ? "Retrato Shopify disponível para revisão. Quantidade de registros não comprova saldo ou vendas."
+                  : "Sem evidências comerciais verificadas para este perfil. Análise indisponível.",
+      };
+    }
     const writes: D1PreparedStatement[] = [];
     if (t.mode !== "Local") {
       if (
@@ -628,7 +712,9 @@ export async function tick(e: Runtime, cron: boolean) {
       stmt(
         "INSERT INTO memory(actor,body,source,confidence,created,expires) SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id=? AND state='Concluída')",
         actor,
-        (t.goal + " • " + result.answer).slice(0, 1800),
+        lab
+          ? (t.goal + " • " + result.answer).slice(0, 1800)
+          : "Verificação local • sem contexto automático",
         t.id,
         t.mode === "Local" ? "Análise local" : "IA • validar",
         end,
@@ -636,7 +722,7 @@ export async function tick(e: Runtime, cron: boolean) {
         t.id,
       );
     writes.push(remember(t.actor));
-    if (t.kind === "Relatório")
+    if (lab && t.kind === "Relatório")
       writes.push(
         remember("*"),
         stmt(

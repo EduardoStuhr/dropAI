@@ -47,7 +47,9 @@ const show = (s: string) => {
   const r = JSON.parse(s);
   return (
     <div className="delivery">
-      <small>{r.origin} • validar antes de decidir</small>
+      <small>
+        {r.origin} · {when(r.observedAt)} • análise para revisão humana
+      </small>
       <div>{r.answer}</div>
       {r.verdict && (
         <small>Classificação · {r.verdict.replace("_", " ")}</small>
@@ -226,8 +228,10 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
               ].join(" • ")}
           </small>
         </details>
-        {s.connectivity &&
-        ["Assistida", "Proposta", "Sonda", "Pesquisa"].includes(t.mode) ? (
+        {t.archived ? (
+          <small>Somente auditoria · contexto e ações indisponíveis</small>
+        ) : s.connectivity &&
+          ["Assistida", "Proposta", "Sonda", "Pesquisa"].includes(t.mode) ? (
           <Step s={s} t={t} act={act} off={off} />
         ) : (
           <div className="row">
@@ -492,9 +496,9 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
                   >
                     <textarea
                       aria-label="Mensagem"
-                      maxLength={1000}
+                      maxLength={320}
                       required
-                      placeholder="Descreva a tarefa. Use P01 para indicar um produto. Não inclua segredos ou dados pessoais."
+                      placeholder="Descreva o objetivo sem segredos ou dados pessoais."
                       value={text}
                       onChange={(e) => X(e.target.value)}
                     />
@@ -535,7 +539,7 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
                   </form>
                   <p>
                     {mode === "Local"
-                      ? "A análise usa regras e a base importada. Sem busca atual."
+                      ? "Verificação local de disponibilidade das fontes. Sem pesquisa ou consulta externa."
                       : "Envia contexto selecionado ao provedor quando autorizado. Sem integração, a tarefa aguarda liberação."}
                   </p>
                 </>
@@ -619,31 +623,34 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
         <section>
           <h2>Memória e feedback</h2>
           <p>
-            As notas do proprietário ficam disponíveis por 90 dias. Resultados
-            ficam disponíveis no contexto por 30 dias.
+            Somente registros técnicos de tarefas. Notas anteriores e estudos
+            sem validação ficam fora do contexto.
           </p>
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
-              act("remember", { actor: f.get("agent"), body: f.get("body") });
-            }}
-          >
-            <select name="agent">
-              <option value="*">Compartilhada</option>
-              {ops.map((x: Row) => (
-                <option key={x.name}>{x.name}</option>
-              ))}
-            </select>
-            <input
-              name="body"
-              required
-              maxLength={1000}
-              placeholder="Objetivo ou decisão"
-            />
-            <button disabled={off}>Registrar</button>
-          </form>
+          {!s.realOnly && (
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                act("remember", { actor: f.get("agent"), body: f.get("body") });
+              }}
+            >
+              <select name="agent">
+                <option value="*">Compartilhada</option>
+                {ops.map((x: Row) => (
+                  <option key={x.name}>{x.name}</option>
+                ))}
+              </select>
+              <input
+                name="body"
+                required
+                maxLength={1000}
+                placeholder="Objetivo ou decisão"
+              />
+              <button disabled={off}>Registrar</button>
+            </form>
+          )}
+          {!s.mem.length && <p>Nenhum registro técnico disponível.</p>}
           {s.mem.map((m: Row) => (
             <div className="entry" key={m.id}>
               <b>

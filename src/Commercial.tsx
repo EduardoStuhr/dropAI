@@ -1,3 +1,4 @@
+import { demos } from "./marketing/scenarios.ts";
 import React, { useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -9,7 +10,6 @@ import { historical, briefs, dossier, combo, type Dossier } from "./assessment";
 import { checks, roadblocks, consulted, revision, products } from "./research";
 import {
   calculate,
-  demos,
   volumes,
   labels,
   keys,

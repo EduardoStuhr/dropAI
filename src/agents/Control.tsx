@@ -30,10 +30,9 @@ const name: Record<string, string> = {
   mala: "Organizador de mala",
   cabos: "Estojo de cabos",
   rolo: "Rolo tira-pelos",
-  base_demo: "Base sintética • 100 pedidos",
   fila: "Este fluxo",
   retrato: "Último retrato completo",
-  C4: "C4 • estojo de cabos",
+  C4: "C4 • referência em cache",
 };
 export function Connect({ s, off, act, open }: Row) {
   const c = s.connectivity;
@@ -125,6 +124,20 @@ export function Connect({ s, off, act, open }: Row) {
                     · {item.stage || "Sem lote"} · Uma página por confirmação.
                     Sem pedidos.
                   </small>
+                  {item.sync?.messages.map((m: string) => (
+                    <small className="ac-amber" key={m}>
+                      {m}
+                    </small>
+                  ))}
+                  {item.sync?.lastError && (
+                    <p className="neg">
+                      Última falha · {item.sync.lastError}. Confira o lote antes
+                      de autorizar nova leitura.
+                    </p>
+                  )}
+                  {item.sync?.scopeIssue && (
+                    <small>Escopos recusados no último lote.</small>
+                  )}
                   <button
                     disabled={locked || !item.ready}
                     onClick={() =>
@@ -137,7 +150,11 @@ export function Connect({ s, off, act, open }: Row) {
                       })
                     }
                   >
-                    {item.next ? "Continuar leitura" : "Ler primeiro lote"}
+                    {item.sync?.expiredBatch
+                      ? "Encerrar lote expirado"
+                      : item.next
+                        ? "Continuar leitura"
+                        : "Ler primeiro lote"}
                   </button>
                 </>
               )}
@@ -361,7 +378,9 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
       )}
       {list.length > 0 && (
         <label>
-          Referência
+          {["evidence", "economics"].includes(tool) || mode === "Pesquisa"
+            ? "Tema de pesquisa • sem produto confirmado"
+            : "Referência"}
           <select value={subject} onChange={(e) => C(e.target.value)}>
             {list.map((k) => (
               <option value={k} key={k}>
@@ -380,7 +399,7 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
       ) : (
         <textarea
           aria-label="Objetivo da análise"
-          placeholder="Ex. Compare as evidências dos organizadores de mala"
+          placeholder="Descreva o objetivo sem dados pessoais"
           maxLength={320}
           value={goal}
           onChange={(e) => setGoal(e.target.value)}

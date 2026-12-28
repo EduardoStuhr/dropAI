@@ -1,10 +1,13 @@
+import { laboratory, policy, type Lab } from "../policy.ts";
+import { runShop, syncState } from "../shop-sync.ts";
+import { cachedCJ, publicCJ } from "../cj.ts";
 import { C4Failure } from "../cj-variant.ts";
 import type { ownerCJ } from "../cj-auth.ts";
 import { repo } from "../db.ts";
 import { limits, models, type Policy } from "../provider.ts";
 import { clock, people, webActors } from "../team.ts";
-import { batchShop, shopStatus } from "../shop-store.ts";
-import { ready, VERSION, ReadError, type Shop } from "../shopify.ts";
+import { shopStatus } from "../shop-store.ts";
+import { VERSION, ReadError, type Shop } from "../shopify.ts";
 import { readCJ, cjPolicy, CJError, points, type CJ } from "../cj.ts";
 import type { Row } from "../core.ts";
 import {
@@ -29,7 +32,8 @@ import {
   verdicts,
 } from "./responses.ts";
 
-export type Runtime = Policy &
+export type Runtime = Lab &
+  Policy &
   Shop &
   CJ & {
     cjVault?: ReturnType<typeof ownerCJ>;
@@ -42,6 +46,7 @@ export type Runtime = Policy &
     AGENT_ENV?: string;
     LEGACY_AI_ENABLED?: string;
     legacyLocked?: boolean;
+    viewer?: boolean;
     testTransport?: () => boolean;
   };
 const live =
@@ -57,11 +62,6 @@ export const qa = (e: Runtime) =>
   (e.AGENT_ENV === "fixture" &&
     typeof e.testTransport === "function" &&
     e.testTransport() === true);
-export const shopGate = (e: Runtime) =>
-  qa(e) &&
-  e.SHOP_ROTATED === "true" &&
-  e.SHOP_SCOPE_CONFIRMED === "true" &&
-  ready(e);
 export const enabled = (e: Runtime) =>
   qa(e) &&
   e.AI_ROTATED === "true" &&
@@ -98,13 +98,19 @@ export async function readiness(e: Runtime, authorized: boolean) {
       new Date().toISOString().slice(0, 10),
     ).first<number>("n"),
     stmt("SELECT 1 WHERE " + oneShot).first(),
-    stmt(
-      "SELECT summary FROM supplier_reads WHERE state='complete' AND scope='C4:CN-BR:1:variant' ORDER BY started DESC LIMIT 1",
-    ).first<string>("summary"),
+    cachedCJ(e, "variant"),
     stmt(
       "SELECT task,charge,reserved,inputs,outputs,status,model FROM ledger WHERE task LIKE '%:2' ORDER BY created DESC LIMIT 80",
     ).all<Row>(),
   ]);
+  const sync = await syncState(
+    e,
+    authorized,
+    e.viewer ? "Leitura" : "Admin",
+    await repo(e).get("control"),
+    shop,
+    !!(await stmt("SELECT 1 FROM locks WHERE until_ms>?", Date.now()).first()),
+  );
   const l = limits(e);
   const cj = cjPolicy(e);
   const secure =
@@ -124,7 +130,9 @@ export async function readiness(e: Runtime, authorized: boolean) {
     descriptions,
     rates,
     rounds: rounds.results,
-    checks: checks.results,
+    checks: checks.results.filter(
+      (x) => laboratory(e) || x.origin === "Externo • QA",
+    ),
     ai: {
       assisted: e.AI_ASSISTED_ENABLED === "true",
       present: l.key,
@@ -144,7 +152,8 @@ export async function readiness(e: Runtime, authorized: boolean) {
       present: !!(e.SHOP_TOKEN || (e.SHOP_CLIENT_ID && e.SHOP_SECRET)),
       domain: !!e.SHOP_DOMAIN,
       rotated: e.SHOP_ROTATED === "true",
-      ready: shopGate(e),
+      ready: sync.allowed,
+      sync,
       version: VERSION,
       coverage: shop?.last?.policy?.granted ?? shop?.policy?.granted ?? null,
       at: shop?.at ?? null,
@@ -160,9 +169,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
       ...secure,
       points: { variant: points.variant },
       used: cjUsed,
-      latest: latest
-        ? JSON.parse(latest, (key, v) => (key === "vid" ? undefined : v))
-        : null,
+      latest: publicCJ(latest),
     },
   };
 }
@@ -190,6 +197,7 @@ export async function manual(
     return reply({ error: "Exige administrador e titular verificado" }, 403);
   const { stmt, get, limit } = repo(e);
   const { id, op } = b;
+  const source = policy(e);
   const now = Date.now();
   let service = "",
     mode = "";
@@ -203,7 +211,7 @@ export async function manual(
     if (op === "abort") {
       ensure(exact(b, ["op", "id"]));
       const result = await stmt(
-        `UPDATE tasks SET state='Cancelada',owner=NULL,updated=? WHERE id=? AND ${restricted} AND state IN ('Aguardando aprovação','Em execução')`,
+        `UPDATE tasks SET state='Cancelada',owner=NULL,updated=? WHERE id=? AND input_policy='${source}' AND ${restricted} AND state IN ('Aguardando aprovação','Em execução')`,
         now,
         id,
       ).run();
@@ -248,31 +256,8 @@ export async function manual(
         );
       return reply({ value });
     }
-    if (op === "probeShop") {
-      ensure(
-        shopGate(e) &&
-          exact(b, ["id", "op", "page"]) &&
-          uuid.test(id) &&
-          Number.isSafeInteger(b.page) &&
-          b.page >= 0,
-        "Shopify indisponível",
-      );
-      ensure(
-        await limit("shop/" + new Date().toISOString().slice(0, 10), 100),
-        "Limite de lotes",
-      );
-      service = "Shopify";
-      mode = "GraphQL " + VERSION;
-      const value = await batchShop(
-        { ...e, requireVersion: true },
-        id,
-        b.page,
-        send,
-      );
-      if (!value.replayed)
-        await record(e, service, mode, "Lote lido • conferir retrato");
-      return reply({ value });
-    }
+    if (op === "probeShop")
+      return runShop(e, b, true, authorized, "Admin", send);
     if (op === "stage") {
       ensure(
         exact(b, ["op", "actor", "mode", "tool", "subject", "goal", "id"]) &&
@@ -311,8 +296,8 @@ export async function manual(
           : b.goal;
       ensure(await limit("chat/" + day(), 100), "Limite de solicitações");
       const result = await stmt(
-        `INSERT OR IGNORE INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market)
- SELECT ?,?,?, 'Titular',?,?,?,2,'[]',?,?,?,'Aguardando aprovação',?,'Brasil'
+        `INSERT OR IGNORE INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market,input_policy)
+ SELECT ?,?,?, 'Titular',?,?,?,2,'[]',?,?,?,'Aguardando aprovação',?,'Brasil','${source}'
  WHERE ${live} AND NOT EXISTS(SELECT 1 FROM tasks WHERE run=?) AND EXISTS(SELECT 1 FROM operators WHERE name=? AND enabled)`,
         id + ":0",
         id,
@@ -330,7 +315,8 @@ export async function manual(
       if (!result.meta.changes)
         ensure(
           await stmt(
-            "SELECT 1 FROM tasks WHERE id=? AND actor=? AND goal=? AND kind=? AND mode=?",
+            "SELECT 1 FROM tasks WHERE input_policy=? AND id=? AND actor=? AND goal=? AND kind=? AND mode=?",
+            source,
             id + ":0",
             b.actor,
             goal,
@@ -345,7 +331,10 @@ export async function manual(
       `SELECT * FROM tasks WHERE id=? AND ${restricted}`,
       id,
     ).first<Row>();
-    ensure(t && now < t.deadline, "Etapa ausente ou expirada");
+    ensure(
+      t && t.input_policy === source && now < t.deadline,
+      "Etapa ausente ou expirada",
+    );
     const l = limits(e);
     if (op === "distribute") {
       ensure(
@@ -362,8 +351,8 @@ export async function manual(
         parents: x.after.map((p: number) => t.run + ":" + (p + 1)),
       }));
       const result = await stmt(
-        `INSERT INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market)
- SELECT json_extract(j.value,'$.id'),?,json_extract(j.value,'$.actor'),'NEXUS',?,json_extract(j.value,'$.kind'),'Assistida',2,json_extract(j.value,'$.parents'),?,?,?,'Aguardando aprovação',?,'Brasil'
+        `INSERT INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market,input_policy)
+ SELECT json_extract(j.value,'$.id'),?,json_extract(j.value,'$.actor'),'NEXUS',?,json_extract(j.value,'$.kind'),'Assistida',2,json_extract(j.value,'$.parents'),?,?,?,'Aguardando aprovação',?,'Brasil','${source}'
  FROM json_each(?) j WHERE ${live} AND (SELECT count(*) FROM tasks WHERE run=?)=1
  AND NOT EXISTS (SELECT 1 FROM json_each(?) p LEFT JOIN operators o ON o.name=json_extract(p.value,'$.actor') WHERE coalesce(o.enabled,0)=0) RETURNING id`,
         t.run,
@@ -422,9 +411,10 @@ export async function manual(
     const deps: Row[] = [];
     for (const parent of JSON.parse(t.parents)) {
       const p = await stmt(
-        "SELECT actor,kind,result FROM tasks WHERE run=? AND id=? AND state='Concluída'",
+        "SELECT actor,kind,result FROM tasks WHERE run=? AND id=? AND state='Concluída' AND input_policy=?",
         t.run,
         parent,
+        source,
       ).first<Row>();
       ensure(p, "Dependência pendente");
       const { verdict, items } = JSON.parse(p.result);
@@ -432,7 +422,12 @@ export async function manual(
       deps.push({
         actor: p.actor,
         kind: p.kind,
-        verdict,
+        verdict:
+          !laboratory(e) &&
+          (items[0]?.origin === "Sem fonte verificada" ||
+            items[0]?.origin === "desatualizado")
+            ? "sem_prova"
+            : verdict,
         origin: items[0]?.origin,
       });
     }
@@ -441,11 +436,12 @@ export async function manual(
       until = Math.min(t.deadline, now + 45000);
     const claim = await stmt(
       `UPDATE tasks SET state='Em execução',approval=1,owner=?,lease=?,attempts=attempts+1,updated=?
- WHERE id=? AND state='Aguardando aprovação' AND ${live} AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='Em execução') AND NOT EXISTS(SELECT 1 FROM ledger WHERE task=?)`,
+ WHERE id=? AND state='Aguardando aprovação' AND ${live} AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='Em execução' AND (input_policy='${source}' OR lease>?)) AND NOT EXISTS(SELECT 1 FROM ledger WHERE task=?)`,
       token,
       until,
       now,
       id,
+      now,
       id,
     ).run();
     ensure(claim.meta.changes, "Ocupado, já processado ou pausado");
@@ -519,20 +515,32 @@ export async function manual(
       if (result.call) {
         await guard();
         const output = await handle(
-          { DB: e.DB, SHOP_DOMAIN: e.SHOP_DOMAIN },
+          {
+            DB: e.DB,
+            SHOP_DOMAIN: e.SHOP_DOMAIN,
+            AGENT_ENV: e.AGENT_ENV,
+            testTransport: e.testTransport,
+          },
           t,
           result.call,
         );
         await guard();
         items.push(output);
         result = await invoke(
-          continuation(first, result.call, output),
+          continuation(first, result.call, output, t),
           2,
           output,
         );
       }
       await guard();
-      const saved = { ...result, items, origin: origin(e), model, run: t.run };
+      const saved = {
+        ...result,
+        items,
+        origin: origin(e),
+        observedAt: Date.now(),
+        model,
+        run: t.run,
+      };
       const success = await e.DB.batch([
         stmt(
           `UPDATE tasks SET state='Concluída',result=?,owner=NULL,updated=? WHERE id=? AND owner=? AND ${live} AND lease>?`,

@@ -1,16 +1,14 @@
+import { laboratory, activityRow } from "./policy.ts";
+import { syncState, runShop } from "./shop-sync.ts";
 import { ownerCJ, type CJBindings } from "./cj-auth.ts";
-import { simulate } from "./sim/api.ts";
-import { marketing } from "./marketing/api.ts";
-import { designReview } from "./studio/decide.ts";
 import { identity, type IdentityBindings } from "./access.ts";
-import { review } from "./reviews.ts";
 import { repo } from "./db.ts";
 import { engine, tick } from "./engine.ts";
 import { limits } from "./provider.ts";
-import { agents, analyze, validateFeed, type Data, type Row } from "./core.ts";
-import { batchShop, shopRows, shopStatus } from "./shop-store.ts";
-import { verifyWebhook, type Kind, ReadError } from "./shopify.ts";
-import { enabled, shopGate, qa, type Runtime } from "./agents/runtime.ts";
+import { agents, type Row } from "./core.ts";
+import { shopRows, shopStatus } from "./shop-store.ts";
+import { verifyWebhook, type Kind } from "./shopify.ts";
+import { enabled, qa, type Runtime } from "./agents/runtime.ts";
 interface Env extends Runtime, IdentityBindings, CJBindings {
   DB: D1Database;
   ASSETS: Fetcher;
@@ -36,113 +34,6 @@ const fail = (message: string, status = 400) =>
   json({ error: message }, status);
 const maxLevel = (e: Env) => Math.min(3, Math.max(1, Number(e.MAX_LEVEL) || 1));
 const utc = () => new Date().toISOString().slice(0, 10);
-const jobs: Record<string, string> = {
-  ATLAS: "Mapear procura e saturação",
-  MERCURY: "Recalcular ranking e preços",
-  TITAN: "Verificar cotações e saldos",
-  NEXUS: "Coordenar revisão de risco",
-};
-async function processJob(e: Env, name: string, cron = false) {
-  const { get, put, log, load, limit, stmt } = repo(e);
-  const allowed = async () => {
-    const c = await get("control");
-    if (c.paused || (cron && !c.scheduled))
-      throw Error("Execução interrompida");
-    return c;
-  };
-  const c = await allowed(),
-    owner = crypto.randomUUID(),
-    now = Date.now();
-  if (
-    !(await stmt(
-      "INSERT INTO locks VALUES ('work',?,?) ON CONFLICT(k) DO UPDATE SET owner=excluded.owner,until_ms=excluded.until_ms WHERE until_ms<? RETURNING k",
-      owner,
-      now + 180000,
-      now,
-    ).first())
-  )
-    throw Error("Execução em andamento");
-  let actor = name,
-    calls = 0;
-  try {
-    if (!(await limit("runs/" + utc(), 40)))
-      throw Error("Limite diário atingido");
-    const d = await load([
-      "Produtos",
-      "Ofertas",
-      "Concorrentes",
-      "Nichos",
-      "Ranking",
-      "Projeções",
-      "Cotações",
-    ]);
-    const previous = (await get("feed")) || [];
-    let feed: Row[] = [];
-    if (e.FEED_URL) {
-      const url = new URL(e.FEED_URL);
-      if (url.protocol !== "https:") throw Error("Feed requer HTTPS");
-      const response = await fetch(url, {
-        redirect: "error",
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) throw Error("Falha no feed");
-      const txt = await response.text();
-      if (txt.length > 65000) throw Error("Feed acima do limite");
-      feed = validateFeed(JSON.parse(txt));
-      await put("feed", feed).run();
-    }
-    const done: string[] = [];
-    for (actor of name === "NEXUS" ? agents : [name]) {
-      const control = await allowed();
-      if (
-        !(await stmt("select enabled from operators where name=?", actor).first(
-          "enabled",
-        ))
-      )
-        throw Error("Agente desativado");
-      const result = analyze(actor, d, feed, previous, c.market || "Brasil");
-      if (feed.length) result.sources.push("Feed autorizado");
-      if (actor === "NEXUS") Object.assign(result, { tarefas: done });
-      const writes = [
-        log(
-          actor,
-          (cron ? "Agenda • " : "Manual • ") + jobs[actor],
-          "Concluído",
-          result,
-          result.sources,
-        ),
-      ];
-      if (actor === "NEXUS" && Math.min(control.level, maxLevel(e)) >= 2)
-        writes.push(
-          stmt(
-            "INSERT OR IGNORE INTO approvals(title) VALUES(?)",
-            "Revisar riscos • " + result.summary,
-          ),
-        );
-      await e.DB.batch(writes);
-      done.push(actor);
-    }
-  } catch (err) {
-    const message =
-      err instanceof Error &&
-      /^(Limite|Execução|GraphQL|Shopify|Revise|Falha|Importe|Feed|Agente|Sem autorização)/.test(
-        err.message,
-      )
-        ? err.message
-        : "Falha de leitura ou persistência";
-    await log(
-      actor,
-      jobs[actor] || "Sincronizar",
-      "Erro",
-      { summary: message },
-      [],
-      calls,
-    ).run();
-    throw Error(message);
-  } finally {
-    await stmt("DELETE FROM locks WHERE owner=?", owner).run();
-  }
-}
 async function route(r: Request, e: Env) {
   const u = new URL(r.url),
     path = u.pathname,
@@ -286,20 +177,42 @@ async function route(r: Request, e: Env) {
     await stmt("DELETE FROM sessions WHERE hash=?", sid).run();
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
-  if (path === "/api/sim") return simulate(r, e, role, b, titular);
-  if (path === "/api/marketing") return marketing(r, e, role, b, titular);
-  if (path === "/api/design") return designReview(r, e, role, b, titular);
-  if (path === "/api/review") return review(r, e, role, b, titular);
+  const lab = laboratory(e);
+  if (
+    ["/api/sim", "/api/design", "/api/marketing", "/api/review"].includes(path)
+  ) {
+    if (!lab || !e.lab?.[path])
+      return fail("Módulo de laboratório indisponível", 403);
+    return e.lab[path](r, e, role, b, titular);
+  }
+  if (!lab && ["/api/result", "/api/data", "/api/decision"].includes(path))
+    return fail(
+      "Acervo sem proveniência validada • acesso operacional bloqueado",
+      403,
+    );
   if (path === "/api/shop" && r.method === "GET") {
     try {
-      return json(
-        await shopRows(
-          e,
-          u.searchParams.get("kind") as Kind,
-          u.searchParams.get("run") || "",
-          Number(u.searchParams.get("offset")),
-        ),
+      const status = await shopStatus(e);
+      const kind = u.searchParams.get("kind");
+      if (!status?.run || status.run !== u.searchParams.get("run"))
+        return fail(
+          "Retrato indisponível ou substituído. Atualize o painel.",
+          409,
+        );
+      if (
+        !status.policy.locations &&
+        ["levels", "locations"].includes(kind || "")
+      )
+        return fail("Locais não integrados", 403);
+      const rows = await shopRows(
+        e,
+        u.searchParams.get("kind") as Kind,
+        u.searchParams.get("run") || "",
+        Number(u.searchParams.get("offset")),
       );
+      if ((await shopStatus(e))?.run !== status.run)
+        return fail("Retrato substituído. Atualize o painel.", 409);
+      return json({ source: "Shopify", observedAt: status.at, ...rows });
     } catch {
       return fail("Página indisponível");
     }
@@ -322,28 +235,42 @@ async function route(r: Request, e: Env) {
         stmt(
           "SELECT id,actor,task,status,at,calls,tokens,json_extract(result,'$.summary') as summary,sources FROM activity ORDER BY id DESC LIMIT 100",
         ).all(),
-        stmt("SELECT * FROM approvals ORDER BY id DESC LIMIT 50").all(),
+        lab
+          ? stmt("SELECT * FROM approvals ORDER BY id DESC LIMIT 50").all()
+          : { results: [] },
         stmt(
           "SELECT count(*) as n FROM events WHERE synced=0 AND id GLOB ?",
           (e.SHOP_DOMAIN || "") + "|*",
         ).first("n"),
         stmt(
-          "SELECT coalesce(sum(tokens),0) tokens,coalesce(sum(calls),0) calls FROM activity WHERE at>=date('now')",
+          lab
+            ? "SELECT coalesce(sum(tokens),0) tokens,coalesce(sum(calls),0) calls FROM activity WHERE at>=date('now')"
+            : "SELECT sum(inputs+outputs) tokens,count(*) calls FROM ledger WHERE day=date('now')",
         ).first(),
         stmt("SELECT until_ms FROM locks WHERE until_ms>?", Date.now()).first(),
       ]);
+    const sync = await syncState(e, titular, role, control, shop, !!lock);
     return json({
+      sync,
+      realOnly: !lab,
+      allowSchedule: e.AGENT_ENV !== "qa",
       role,
-      control,
+      control: lab
+        ? control
+        : {
+            paused: control.paused,
+            scheduled: control.scheduled,
+            level: control.level,
+          },
       shop,
-      logs: logs.results,
+      logs: lab ? logs.results : logs.results.map(activityRow),
       approvals: approvals.results,
       events,
       usage,
       busy: !!lock,
       level: maxLevel(e),
-      connected: shopGate(e) && titular,
-      feed: !!e.FEED_URL,
+      connected: sync.allowed,
+      feed: lab && !!e.FEED_URL,
       ai: !!(
         enabled(e) &&
         titular &&
@@ -365,6 +292,15 @@ async function route(r: Request, e: Env) {
         ).first<string>("result")) || "{}",
       ),
     );
+  if (
+    post &&
+    ((path === "/api/run" && b.actor === "Shopify") ||
+      (path === "/api/engine" && b.op === "probeShop"))
+  ) {
+    if (!(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
+      return fail("Limite atingido", 429);
+    return runShop(e, b, path === "/api/engine", titular, role);
+  }
   if (path === "/api/engine" && (!post || role === "Admin")) {
     if (post && !(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
@@ -378,7 +314,7 @@ async function route(r: Request, e: Env) {
     const { CJ_API_KEY, CJ_VAULT_KEY, ...rest } = e;
     const cjVault = access && titular ? ownerCJ(e) : undefined;
     return engine(
-      { ...rest, legacyLocked, cjVault },
+      { ...rest, viewer: role !== "Admin", legacyLocked, cjVault },
       post ? b : null,
       u.searchParams,
       titular,
@@ -415,7 +351,7 @@ async function route(r: Request, e: Env) {
       ...(b.key === "paused" && b.value
         ? [
             stmt(
-              "UPDATE tasks SET state='Cancelada',owner=NULL,error='Interrupção de emergência',updated=? WHERE state='Em execução' AND mode IN ('Assistida','Proposta','Sonda','Pesquisa')",
+              "UPDATE tasks SET state='Cancelada',owner=NULL,error='Interrupção de emergência',updated=? WHERE input_policy IS NOT NULL AND state='Em execução' AND mode IN ('Assistida','Proposta','Sonda','Pesquisa')",
               Date.now(),
             ),
           ]
@@ -441,27 +377,11 @@ async function route(r: Request, e: Env) {
       ),
     ]);
     if (!res[0].meta.changes) return fail("Já revisada", 409);
-  } else if (path === "/api/run" && b.actor === "Shopify") {
-    if (!titular || !shopGate(e))
-      return fail(
-        "Shopify exige titular, rotação e escopos confirmados em QA",
-        409,
-      );
-    if (!(await limit("shop/" + utc(), 100)))
-      return fail("Limite diário de lotes", 429);
-    try {
-      return json(
-        await batchShop({ ...e, requireVersion: true }, b.run, b.page),
-      );
-    } catch (err) {
-      return fail(
-        err instanceof ReadError ? err.message : "Sincronização interrompida",
-        409,
-      );
-    }
   } else if (path === "/api/run" && agents.includes(b.actor)) {
     try {
-      await processJob(e, b.actor);
+      if (!lab)
+        return fail("Use a Central de agentes • base antiga isolada", 409);
+      await e.lab!.processJob(e, b.actor);
     } catch {
       return fail("Não foi possível executar. Consulte a auditoria.", 409);
     }
@@ -487,7 +407,7 @@ export default {
   },
   async scheduled(_event: ScheduledController, e: Env) {
     if (e.AGENT_ENV === "qa") return;
-    if (_event.cron !== "15 10 * * *") {
+    if (!laboratory(e) || _event.cron !== "15 10 * * *") {
       await tick({ ...e, legacyLocked: true }, true);
       return;
     }
@@ -505,6 +425,6 @@ export default {
       ),
     ]);
     if (c.paused || !c.scheduled) return;
-    await processJob(e, "NEXUS", true);
+    if (laboratory(e)) await e.lab!.processJob(e, "NEXUS", true);
   },
 };

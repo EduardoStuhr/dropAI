@@ -1,4 +1,5 @@
-import { calculate, demos, keys, type Inputs } from "../economics.ts";
+import { demos } from "./scenarios.ts";
+import { calculate, keys, type Inputs } from "../economics.ts";
 export const budgets = [30000, 50000, 100000, 200000, 500000];
 export const scenarios = ["Pessimista", "Base", "Otimista"];
 export type Simulation = Omit<Inputs, "ads" | "investment" | "days"> & {

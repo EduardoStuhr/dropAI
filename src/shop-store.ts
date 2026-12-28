@@ -1,5 +1,7 @@
+import { laboratory, type Lab } from "./policy.ts";
 import { repo } from "./db.ts";
 import {
+  access,
   ReadError,
   VERSION,
   ready,
@@ -9,7 +11,7 @@ import {
   type Kind,
 } from "./shopify.ts";
 import type { Row } from "./core.ts";
-type Env = Shop & { DB: D1Database };
+type Env = Shop & Lab & { DB: D1Database };
 const live =
   "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 const fence =
@@ -20,21 +22,114 @@ export async function shopStatus(e: Env) {
   if (!e.SHOP_DOMAIN) return null;
   const { stmt } = repo(e),
     s = e.SHOP_DOMAIN;
-  const current = await stmt(
-    "SELECT r.run,finished,policy,pages FROM shop_active a JOIN shop_runs r USING(store,run) WHERE a.store=? AND state='complete'",
+  let current = await stmt(
+    "SELECT r.run,finished,policy,pages,r.version,r.started,r.points,r.stage FROM shop_active a JOIN shop_runs r USING(store,run) WHERE a.store=? AND state='complete'",
     s,
   ).first<Row>();
   const last = await stmt(
-    "SELECT run,stage,pages,state,resume,error,policy,points FROM shop_runs WHERE store=? ORDER BY rowid DESC LIMIT 1",
+    "SELECT run,stage,pages,state,resume,error,policy,points,started,lease FROM shop_runs WHERE store=? ORDER BY rowid DESC LIMIT 1",
     s,
   ).first<Row>();
   if (!current && !last) return null;
-  const policy = JSON.parse(current?.policy || "null");
+  function checked(raw: string) {
+    try {
+      const p = JSON.parse(raw);
+      if (laboratory(e)) return p;
+      if (
+        !Array.isArray(p?.granted) ||
+        !p.granted.every((v: unknown) => typeof v === "string")
+      )
+        return null;
+      const checked = access(p.granted);
+      if (
+        Object.keys(p).some((k) => !Object.hasOwn(checked, k)) ||
+        ["extra", "missing"].some(
+          (k) =>
+            Object.hasOwn(p, k) &&
+            JSON.stringify(p[k]) !== JSON.stringify((checked as Row)[k]),
+        )
+      )
+        return null;
+      if (p.allowed !== checked.allowed || p.locations !== checked.locations)
+        return null;
+      return {
+        ...checked,
+        extra: checked.extra.length ? ["escopo adicional"] : [],
+        granted: checked.granted.filter((x) =>
+          ["read_products", "read_inventory", "read_locations"].includes(x),
+        ),
+      };
+    } catch {
+      return null;
+    }
+  }
+  const policy = checked(current?.policy);
+  if (
+    current &&
+    !laboratory(e) &&
+    (!policy?.allowed ||
+      current.stage !== "verify" ||
+      current.version !== VERSION ||
+      !Number.isSafeInteger(current.started) ||
+      current.started <= 0 ||
+      !Number.isSafeInteger(current.finished) ||
+      current.finished > Date.now() ||
+      current.started > current.finished ||
+      current.pages < 2 ||
+      current.points <= 0 ||
+      !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(current.run))
+  )
+    current = null;
+  if (
+    last?.error &&
+    !/^(?:Shopify HTTP [45]\d\d|GraphQL incompleto(?: ou inválido)?|Shopify • (?:limite de consultas|versão divergente|lote ou validade esgotada|limite de custo do lote|paginação inválida|paginação duplicada)|Revise os escopos de leitura|Execução interrompida|Lote expirado ou limite atingido|Sem autorização Shopify|Shopify indisponível ou resposta inválida|Falha de persistência|Relacionamento incompleto no retrato|Página excede o limite local)$/.test(
+      last.error,
+    )
+  )
+    last.error = "Falha de leitura • revisar lote";
+  const totals = current
+    ? (
+        await stmt(
+          "SELECT kind,count(*) n FROM shop_rows WHERE store=? AND run=? GROUP BY kind",
+          s,
+          current.run,
+        ).all<Row>()
+      ).results
+    : [];
+  // Only projected fields from the four read contracts may leave the store.
+  if (current && !laboratory(e)) {
+    const bad = await stmt(
+      `SELECT 1 FROM shop_rows r WHERE store=? AND run=? AND (
+       r.kind NOT IN ('products','variants','levels','locations')
+       OR r.id IS NOT json_extract(body,'$.id') OR upper(r.id) GLOB 'DEMO-*'
+       OR (?=0 AND r.kind IN ('levels','locations'))
+       OR EXISTS(SELECT 1 FROM json_each(r.body) j WHERE j.key NOT IN ('id') AND NOT (
+          (r.kind='locations' AND j.key IN ('name','isActive'))
+          OR (r.kind='products' AND j.key IN ('title','description','status','productType','vendor','tags','image','updatedAt'))
+          OR (r.kind='variants' AND j.key IN ('title','sku','price','compareAtPrice','updatedAt','product','item','tracked','inventoryQuantity'))
+          OR (r.kind='levels' AND j.key IN ('updatedAt','item','location','available','committed','tracked','variant'))
+       ))) LIMIT 1`,
+      s,
+      current.run,
+      Number(policy.locations),
+    ).first();
+    if (bad) current = null;
+  }
+  const count = (k: string) => totals.find((v) => v.kind === k)?.n ?? 0;
+
   return {
     run: current?.run,
     at: current?.finished,
-    policy,
-    last: last ? { ...last, policy: JSON.parse(last.policy || "null") } : null,
+    policy: current ? policy : null,
+    totals: current
+      ? {
+          products: count("products"),
+          variants: count("variants"),
+          levels: policy.locations ? count("levels") : null,
+          locations: policy.locations ? count("locations") : null,
+        }
+      : null,
+    last: last ? { ...last, policy: checked(last.policy) } : null,
     origin: current
       ? Date.now() - current.finished > 86400000
         ? "desatualizado"
