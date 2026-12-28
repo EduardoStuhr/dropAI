@@ -6,6 +6,8 @@ import { readCJ, cjPolicy, points } from "../src/cj.ts";
 import { engine, tick } from "../src/engine.ts";
 import {
   planSchema,
+  choices,
+  decodePlan,
   grants,
   validatePlan,
   argumentsFor,
@@ -64,8 +66,23 @@ test("05B.1 • DAG fechado, sem privilégio de ferramenta ou transferência", (
     assert.throws(() => validatePlan({ steps: [{ ...first, ...bad }] }));
   for (const steps of [[], [first, first], Array(5).fill(first)])
     assert.throws(() => validatePlan({ steps }));
-  const subjects = planSchema.properties.steps.items.properties.subject.enum;
-  assert.equal(subjects.length, new Set(subjects).size);
+  const item = planSchema.properties.steps.items;
+  assert.deepEqual(item.required, ["route", "after"]);
+  assert.equal(item.additionalProperties, false);
+  const routes = item.properties.route.enum;
+  assert.equal(routes.length, 35);
+  assert.equal(routes.length, new Set(routes).size);
+  for (const [actor, allowed] of Object.entries(grants))
+    for (const [tool, subjects] of Object.entries(choices))
+      for (const subject of new Set(Object.values(choices).flat())) {
+        const route = `${actor}:${tool}:${subject}`;
+        const granted = allowed.includes(tool) && subjects.includes(subject);
+        assert.equal(routes.includes(route), granted);
+        const decode = () => decodePlan({ steps: [{ route, after: [] }] });
+        if (granted)
+          assert.deepEqual(decode(), [{ actor, tool, subject, after: [] }]);
+        else assert.throws(decode, /Rota fora do escopo/);
+      }
   assert.equal(Object.keys(grants).length, 10);
   for (const args of [
     '{"subject":"mala","url":"https://example.invalid"}',
@@ -398,4 +415,69 @@ test("05B.1 • negar versão Shopify sem cabeçalho em leitura guiada", async (
     ),
     /versão divergente/,
   );
+});
+
+test("05B.9 • proposta salva no formato anterior, revalidação e fila sem execução", async (t) => {
+  const { db, env } = sandbox();
+  t.after(() => db.close());
+  const run = (b: any) => engine(env, b, new URLSearchParams(), true);
+  const id = randomUUID();
+  const root = id + ":0";
+  const request = { op: "distribute", id: root };
+  assert.equal(
+    (
+      await run({
+        op: "stage",
+        actor: "NEXUS",
+        mode: "Proposta",
+        id,
+        tool: "",
+        subject: "",
+        goal: "Revise as referências do estojo",
+      })
+    ).status,
+    200,
+  );
+  await tick(env, false);
+  assert.equal(
+    db.prepare("SELECT state FROM tasks").get()?.state,
+    "Aguardando aprovação",
+  );
+  const saved = (plan: unknown) =>
+    db
+      .prepare("UPDATE tasks SET state='Concluída',result=? WHERE id=?")
+      .run(JSON.stringify({ plan }), root);
+  const first = {
+    actor: "ATLAS",
+    tool: "evidence",
+    subject: "cabos",
+    after: [],
+  };
+  saved([{ ...first, tool: "supplier", subject: "C4" }]);
+  assert.equal((await run(request)).status, 409);
+  saved([
+    first,
+    { actor: "APOLLO", tool: "economics", subject: "cabos", after: [0] },
+  ]);
+  db.exec(
+    "UPDATE records SET value=json_set(value,'$.paused',1) WHERE name='control'",
+  );
+  assert.equal((await run(request)).status, 409);
+  db.exec(
+    "UPDATE records SET value=json_set(value,'$.paused',0) WHERE name='control'",
+  );
+  assert.equal((await run(request)).status, 200);
+  assert.equal((await run(request)).status, 409);
+  await tick(env, false);
+  assert.deepEqual(
+    db
+      .prepare("SELECT * FROM tasks WHERE mode='Assistida' ORDER BY id")
+      .all()
+      .map((r) => [r.state, r.kind, JSON.parse(String(r.parents))]),
+    [
+      ["Aguardando aprovação", "evidence:cabos", []],
+      ["Aguardando aprovação", "economics:cabos", [id + ":1"]],
+    ],
+  );
+  assert.equal(db.prepare("SELECT count(*) n FROM ledger").get()?.n, 0);
 });

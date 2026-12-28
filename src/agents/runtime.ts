@@ -351,6 +351,7 @@ export async function manual(
       ensure(
         exact(b, ["op", "id"]) &&
           t.mode === "Proposta" &&
+          t.actor === "NEXUS" &&
           t.state === "Concluída",
       );
       const steps = validatePlan({ steps: JSON.parse(t.result).plan });
@@ -435,12 +436,7 @@ export async function manual(
         origin: items[0]?.origin,
       });
     }
-    const first = payload(
-      { ...t, menu: JSON.stringify({ grants, choices }) },
-      model,
-      l.output,
-      deps,
-    );
+    const first = payload(t, model, l.output, deps);
     const token = crypto.randomUUID(),
       until = Math.min(t.deadline, now + 45000);
     const claim = await stmt(

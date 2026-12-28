@@ -27,13 +27,34 @@ export function responseFixture(url, opts) {
         content: [{ type: "output_text", text: JSON.stringify(x) }],
       },
     ]);
-  if (body.text.format.name === "plano")
+  if (body.text.format.name === "plano") {
+    const item = body.text.format.schema.properties.steps.items;
+    if (
+      body.tools ||
+      item.additionalProperties !== false ||
+      item.required.join(",") !== "route,after" ||
+      item.properties.route.enum.length !== 35
+    )
+      throw Error("plan schema");
+    const { objective } = JSON.parse(body.input[0].content);
+    if (objective === "Teste de rota inválida")
+      return answer({ steps: [{ route: "ATLAS:supplier:C4", after: [] }] });
+    if (objective.includes("estojo de cabos"))
+      return answer({
+        steps: [
+          { route: "ATLAS:evidence:cabos", after: [] },
+          { route: "TITAN:supplier:C4", after: [] },
+          { route: "MERCURY:catalog:retrato", after: [] },
+          { route: "APOLLO:economics:cabos", after: [0, 1, 2] },
+        ],
+      });
     return answer({
       steps: [
-        { actor: "ATLAS", tool: "evidence", subject: "mala", after: [] },
-        { actor: "APOLLO", tool: "economics", subject: "mala", after: [0] },
+        { route: "ATLAS:evidence:mala", after: [] },
+        { route: "APOLLO:economics:mala", after: [0] },
       ],
     });
+  }
   if (body.tools?.[0]?.type === "function") {
     const tool = body.tools[0];
     if (
@@ -252,6 +273,51 @@ export async function activationHTTP(t, DB, post, a, v, local, host) {
         200,
       );
       assert.equal((await call(exec(item.id + ":0"))).status, 409);
+    },
+  );
+  await t.test(
+    "05B.9 • HTTP/D1, cabos em quatro etapas só para revisão",
+    async () => {
+      const p = {
+        ...stage("NEXUS", "Proposta"),
+        goal: "Proponha um plano de pesquisa do estojo de cabos com evidências de mercado, referência de fornecedor, retrato do catálogo e análise de margem. Separe leituras e lacunas.",
+      };
+      const id = p.id + ":0",
+        approve = { op: "distribute", id },
+        req = exec(id, p.mode);
+      const n = await count();
+      assert.equal((await call(p)).status, 200);
+      assert.equal((await call(approve)).status, 409);
+      const pair = await Promise.all([call(req), call(req)]);
+      assert.deepEqual(pair.map((r) => r.status).sort(), [200, 409]);
+      const parent = await task(id);
+      assert.equal(parent.state, "Concluída");
+      const saved = JSON.parse(parent.result);
+      assert.deepEqual(saved.plan, [
+        { actor: "ATLAS", tool: "evidence", subject: "cabos", after: [] },
+        { actor: "TITAN", tool: "supplier", subject: "C4", after: [] },
+        { actor: "MERCURY", tool: "catalog", subject: "retrato", after: [] },
+        {
+          actor: "APOLLO",
+          tool: "economics",
+          subject: "cabos",
+          after: [0, 1, 2],
+        },
+      ]);
+      assert.deepEqual(saved.items, []);
+      assert.equal((await send(approve, a, "wrong")).status, 403);
+      assert.equal((await send(approve, v)).status, 403);
+      assert.equal((await call(req)).status, 409);
+      assert.equal(
+        (await sql("SELECT count(*) n FROM tasks WHERE run=?", p.id).first()).n,
+        1,
+      );
+      assert.equal(await count(), n + 1);
+      assert.equal(
+        (await sql("SELECT status FROM ledger WHERE task=?", id).first())
+          .status,
+        "Resposta validada",
+      );
     },
   );
   await t.test("05B.1 • sonda textual única e limite cumulativo", async () => {
