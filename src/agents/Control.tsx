@@ -15,6 +15,10 @@ const usd = (n: number) =>
   !Number.isSafeInteger(n) ? "N/D" : "US$ " + (n / 1e6).toFixed(6);
 const date = (n: number) =>
   new Date(n).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
+const diagnosis = (s: string) =>
+  s === "Contrato recusado"
+    ? "Contrato recusado · categoria anterior indisponível"
+    : s;
 const providers = ["OpenAI", "Shopify", "CJ"];
 const glyph = [Activity, ShoppingBag, Boxes];
 const summary = [
@@ -77,7 +81,7 @@ export function Connect({ s, off, act, open }: Row) {
                           : last.status}
                       </span>
                     ) : (
-                      last.status
+                      diagnosis(last.status)
                     )}
                     <small>
                       {last.origin} · {last.mode} · {date(last.checked)}
@@ -431,6 +435,7 @@ export function Step({ s, t, act, off }: Row) {
           {t.charge == null
             ? "uso N/D"
             : t.inputs + " / " + t.outputs + " tokens"}
+          <small>{diagnosis(t.status)}</small>
           {next && (
             <>
               <br />
@@ -439,6 +444,7 @@ export function Step({ s, t, act, off }: Row) {
               {next.charge == null
                 ? "uso N/D"
                 : next.inputs + " / " + next.outputs + " tokens"}
+              <small>{diagnosis(next.status)}</small>
             </>
           )}
         </p>

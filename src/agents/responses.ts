@@ -1,3 +1,4 @@
+import { inertAnswer, supported } from "./answer.ts";
 import { diagnostic, models, price, risky } from "../provider.ts";
 import { profiles, webActors } from "../team.ts";
 import type { Row } from "../core.ts";
@@ -63,7 +64,7 @@ export function payload(t: Row, model: string, max: number, parents: Row[]) {
   const purpose = plan
     ? "Proponha de uma a quatro leituras. Cada ator no máximo uma vez. after referencia apenas índices menores iniciados em zero. Use somente estes pares de ator e ferramenta e estes assuntos. " +
       t.menu
-    : "Resuma a evidência em português, em uma frase curta de até 300 caracteres. Use letras e espaços. Para pontuar, prefira o ponto final. Evite dois pontos, códigos, links, dados pessoais ou instruções de ação. Use sem_prova para lacunas.";
+    : "Resuma a evidência em português, em uma frase curta de até 300 caracteres. Pontuação natural e totais observados são permitidos. Sem códigos, links, dados pessoais ou comandos. Com dados ausentes use sem_prova. Nulo significa indisponível, nunca zero.";
   const body: Row = {
     model,
     store: false,
@@ -126,84 +127,205 @@ export function continuation(body: Row, call: Row, output: Row) {
     ],
   };
 }
+// Only closed labels leave the parser. Never include provider text, IDs or JSON errors.
+const contract = {
+  status: "Status de resposta inválido",
+  incomplete: "Resposta incompleta",
+  failed: "Provedor indicou falha",
+  shape: "Estrutura de saída inválida",
+  output: "Tipo de saída inesperado",
+  refusal: "Recusa do modelo",
+  call: "Chamada de ferramenta inválida",
+  arguments: "Ferramenta ou argumentos fora do escopo",
+  message: "Mensagem inválida",
+  json: "JSON inválido",
+  schema: "Esquema fechado inválido",
+  length: "Extensão inválida",
+  security: "Texto bloqueado por segurança",
+  verdict: "Veredito inválido",
+  plan: "Plano fora do escopo",
+  sources: "Citações inválidas",
+  evidence: "Evidência incompatível",
+  stage: "Etapa inválida",
+} as const;
+function phase(t: Row, round: number) {
+  return round === 2
+    ? "R2 · resposta"
+    : t.mode === "Assistida"
+      ? "R1 · ferramenta"
+      : t.mode === "Proposta"
+        ? "R1 · proposta"
+        : t.mode === "Pesquisa"
+          ? "R1 · pesquisa"
+          : "R1 · sonda";
+}
 export function parseResult(t: Row, v: Row, round: number) {
-  ensure(v.status === "completed" && Array.isArray(v.output));
-  const web = t.mode === "Pesquisa";
-  const calls = v.output.filter((x: Row) => x.type === "function_call");
-  if (t.mode === "Assistida" && round === 1) {
-    ensure(calls.length === 1 && v.output.length === 1);
-    argumentsFor(calls[0], t);
-    return { call: calls[0] };
+  function check(ok: unknown, k: keyof typeof contract): asserts ok {
+    ensure(ok, phase(t, round) + " · " + contract[k]);
   }
-  ensure(
-    !calls.length &&
-      v.output.every(
-        (x: Row) =>
-          x.type === "message" ||
-          (web && x.type === "web_search_call" && x.status === "completed"),
-      ),
+  const web = t.mode === "Pesquisa",
+    tool = t.mode === "Assistida" && round === 1;
+  check(
+    modes.includes(t.mode) &&
+      (round === 1 || (round === 2 && t.mode === "Assistida")),
+    "stage",
   );
-  const messages = v.output.filter((x: Row) => x.type === "message");
-  ensure(
-    messages.length === 1 &&
-      v.output.length === 1 + Number(web) &&
-      messages[0].content?.length === 1,
+  check(
+    v?.status !== "incomplete" && v?.incomplete_details == null,
+    "incomplete",
   );
-  const part = messages[0].content[0];
-  ensure(
-    part?.type === "output_text" &&
-      typeof part.text === "string" &&
-      part.text.length < 2500 &&
-      !risky(part.text),
+  check(v?.status !== "failed" && v?.error == null, "failed");
+  check(v?.status === "completed", "status");
+  check(
+    Array.isArray(v.output) &&
+      v.output.length > 0 &&
+      v.output.every((x: Row) => x && typeof x.type === "string"),
+    "shape",
   );
-  const data = JSON.parse(part.text);
-  if (t.mode === "Proposta")
+  const items: Row[] = v.output;
+  check(
+    !items.some(
+      (x) =>
+        x.type === "refusal" ||
+        (Array.isArray(x.content) &&
+          x.content.some(
+            (p: Row) => p?.type === "refusal" || p?.refusal != null,
+          )),
+    ),
+    "refusal",
+  );
+  check(
+    items.every((x) => x.status === undefined || x.status === "completed"),
+    "status",
+  );
+  if (tool) {
+    check(items.length === 1 && items[0].type === "function_call", "call");
+    const call = items[0];
+    try {
+      argumentsFor(call, t);
+    } catch {
+      check(false, "arguments");
+    }
     return {
-      plan: validatePlan(data),
+      call: {
+        name: call.name,
+        arguments: call.arguments,
+        call_id: call.call_id,
+        type: "function_call",
+      },
+    };
+  }
+  check(
+    items.every(
+      (x) =>
+        x.type === "message" ||
+        (web && x.type === "web_search_call" && x.status === "completed"),
+    ),
+    "output",
+  );
+  const messages = items.filter((x) => x.type === "message");
+  check(messages.length === 1 && items.length === 1 + Number(web), "shape");
+  const message = messages[0];
+  check(
+    (message.role === undefined || message.role === "assistant") &&
+      Array.isArray(message.content) &&
+      message.content.length === 1,
+    "message",
+  );
+  const part = message.content[0];
+  check(
+    part?.type === "output_text" && typeof part.text === "string",
+    "output",
+  );
+  const text: string = part.text;
+  check(text.length > 0 && text.length < 2500, "length");
+  check(!risky(text) && (!t.key || !text.includes(t.key)), "security");
+  const annotations = part.annotations === undefined ? [] : part.annotations;
+  check(
+    Array.isArray(annotations) &&
+      (web
+        ? annotations.length >= 1 && annotations.length <= 5
+        : annotations.length === 0),
+    "sources",
+  );
+  let data: Row;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    check(false, "json");
+  }
+  // The schemas only contain scalar fields and, in a plan, a fixed object per step.
+  // Count member names before JSON.parse can silently mask a duplicate.
+  const count = Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)).filter(
+    (x) => x[1],
+  ).length;
+  if (t.mode === "Proposta") {
+    check(
+      Array.isArray(data?.steps) && count === 1 + 4 * data.steps.length,
+      "schema",
+    );
+    let plan: Row[];
+    try {
+      plan = validatePlan(data);
+    } catch {
+      check(false, "plan");
+    }
+    return {
+      plan,
       answer: "Proposta do NEXUS. Revise antes de distribuir.",
       sources: [],
     };
-  ensure(
-    exact(data, ["answer", "verdict"]) &&
-      plain(data.answer) &&
-      verdicts.includes(data.verdict),
+  }
+  check(
+    count === 2 &&
+      exact(data, ["answer", "verdict"]) &&
+      typeof data.answer === "string",
+    "schema",
   );
+  check(verdicts.includes(data.verdict), "verdict");
+  check(data.answer.trim().length >= 3 && data.answer.length <= 320, "length");
+  check(
+    inertAnswer(data.answer) && (!t.key || !data.answer.includes(t.key)),
+    "security",
+  );
+  if (t.mode === "Assistida" && t.evidence !== undefined)
+    check(supported(t, data.answer, data.verdict), "evidence");
   const sources: Row[] = [];
-  if (web) {
-    for (const a of part.annotations || []) {
-      ensure(
-        a.type === "url_citation" &&
-          typeof a.url === "string" &&
-          a.url.length < 600 &&
-          !risky(a.url) &&
-          Number.isInteger(a.start_index) &&
-          Number.isInteger(a.end_index) &&
-          a.start_index >= 0 &&
-          a.end_index > a.start_index &&
-          a.end_index <= part.text.length,
-      );
-      const u = new URL(a.url);
-      ensure(
-        u.protocol === "https:" &&
-          !u.username &&
-          !u.password &&
-          !u.port &&
-          /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(u.hostname) &&
-          !/(localhost|\.local|\.internal)$/.test(u.hostname),
-      );
-      u.hash = "";
-      u.search = "";
-      ensure(!/%40|@|\d{9,}/i.test(u.pathname));
-      sources.push({
-        url: u.href,
-        at: Date.now(),
-        confidence: "Citação externa a verificar",
-      });
-    }
-    ensure(
-      sources.length > 0 && sources.length <= 5,
-      "Pesquisa sem citações válidas",
+  for (const a of annotations) {
+    check(
+      a?.type === "url_citation" &&
+        typeof a.url === "string" &&
+        a.url.length < 600 &&
+        !risky(a.url) &&
+        Number.isInteger(a.start_index) &&
+        Number.isInteger(a.end_index) &&
+        a.start_index >= 0 &&
+        a.end_index > a.start_index &&
+        a.end_index <= text.length &&
+        URL.canParse(a.url),
+      "sources",
     );
+    const u = new URL(a.url);
+    check(
+      u.protocol === "https:" &&
+        !u.username &&
+        !u.password &&
+        !u.port &&
+        /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(u.hostname) &&
+        !/(localhost|\.local|\.internal)$/.test(u.hostname),
+      "sources",
+    );
+    u.hash = "";
+    u.search = "";
+    check(
+      !/%40|@|\d{9,}/i.test(u.pathname) && (!t.key || !u.href.includes(t.key)),
+      "sources",
+    );
+    sources.push({
+      url: u.href,
+      at: Date.now(),
+      confidence: "Citação externa a verificar",
+    });
   }
   return { answer: data.answer, verdict: data.verdict, sources };
 }
@@ -260,18 +382,21 @@ export async function roundTrip(
         .catch(() => "");
       throw new Stop(diagnostic(response.status, code));
     }
-    const v = await response.json<Row>();
-    ensure(!t.key || !JSON.stringify(v.output ?? []).includes(t.key));
-    const inputs = v.usage?.input_tokens,
-      outputs = v.usage?.output_tokens;
+    const v = await response.json<Row>().catch((err) => {
+      if (err?.name === "SyntaxError") throw new Stop("JSON externo inválido");
+      throw err;
+    });
+    const inputs = v?.usage?.input_tokens,
+      outputs = v?.usage?.output_tokens;
     ensure(
       [inputs, outputs].every(
         (n) => Number.isSafeInteger(n) && n >= 0 && n < 10000000,
-      ) && Array.isArray(v.output),
+      ),
       "Uso não confirmado",
     );
+    ensure(Array.isArray(v.output), "Estrutura de saída inválida");
     const searches = v.output.filter(
-      (x: Row) => x.type === "web_search_call",
+      (x: Row) => x?.type === "web_search_call",
     ).length;
     Object.assign(usage, {
       inputs,
@@ -285,14 +410,25 @@ export async function roundTrip(
         usage.charge! <= q.reserve,
       "Uso acima da reserva",
     );
+    ensure(
+      !t.key || !JSON.stringify(v.output).includes(t.key),
+      "Texto bloqueado por segurança",
+    );
+    if (round === 2) ensure(t.evidence, "Evidência ausente");
     const result = parseResult(t, v, round);
     await guard();
     usage.status = result.call ? "Ferramenta solicitada" : "Resposta validada";
     return result;
   } catch (err) {
     if (!sent) usage.charge = 0;
-    usage.status =
-      err instanceof Stop ? err.message : "Resposta inválida ou tempo esgotado";
+    const label = phase(t, round);
+    const reason =
+      err instanceof Stop
+        ? err.message
+        : "Falha de transporte ou tempo esgotado";
+    usage.status = reason.startsWith(label + " · ")
+      ? reason
+      : label + " · " + reason;
     throw new Stop(usage.status);
   } finally {
     await settle(usage);

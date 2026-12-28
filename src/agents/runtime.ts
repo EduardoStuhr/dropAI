@@ -467,11 +467,11 @@ export async function manual(
         "Interrompida ou prazo esgotado",
       );
     };
-    const invoke = async (body: Row, n: number) => {
+    const invoke = async (body: Row, n: number, evidence?: Row) => {
       const key = n === 1 ? id : id + ":2";
       return roundTrip(
         body,
-        { ...t, key: e.OPENAI_API_KEY },
+        { ...t, key: e.OPENAI_API_KEY, evidence },
         n,
         until,
         send,
@@ -529,7 +529,11 @@ export async function manual(
         );
         await guard();
         items.push(output);
-        result = await invoke(continuation(first, result.call, output), 2);
+        result = await invoke(
+          continuation(first, result.call, output),
+          2,
+          output,
+        );
       }
       await guard();
       const saved = { ...result, items, origin: origin(e), model, run: t.run };

@@ -2,7 +2,37 @@
 
 28/12/2026 · [base auditada](https://github.com/EduardoStuhr/dropAI/commit/f0a398de0f318f3e1ee4eb95c0e3105ddef016bc) · destino main · sem ativação automática
 
-**Decisão atual — manter conexões desligadas.** A versão implementa os transportes externos e o encadeamento das ferramentas. A verificação desta entrega ocorreu em laboratório, com interceptação de rede. Acesso à API, saldo, rotação, identidade e resultados comerciais continuam sem homologação. Nenhum gasto novo, deploy, login em loja, emissão de credencial, ajuste de conta ou migração remota nesta entrega.
+**Registro histórico da 05B.1.** A versão implementa os transportes externos e o encadeamento das ferramentas. A verificação desta entrega ocorreu em laboratório, com interceptação de rede. Acesso à API, saldo, rotação, identidade e resultados comerciais continuam sem homologação. Nenhum gasto novo, deploy, login em loja, emissão de credencial, ajuste de conta ou migração remota nesta entrega.
+
+## Contrato de texto 05B.7
+
+**28/12/2026 · Base [#14](https://github.com/EduardoStuhr/dropAI/pull/14) em `8ab2f1ec86776e7e37d09d3377a498a2b70ab2f7`.** A coordenação informou que o QA completou o retrato Shopify e a autenticação CJ. A variante C4 continua pendente. No MERCURY, a ferramenta foi solicitada e a segunda rodada falhou com o diagnóstico antigo. Sem a saída original, a causa exata permanece indeterminada. No #14, o laboratório reproduziu a rejeição de frases válidas com dois-pontos, travessão, N/D e a palavra “nome”. Os testes desta revisão são sintéticos, sem conexão a provedores.
+
+O objetivo passa pelo filtro original de entrada. A [resposta](src/agents/answer.ts) passa por uma política própria de texto inerte. O [contrato](src/agents/responses.ts) mantém JSON fechado, chaves únicas, veredito enumerado, texto de 3 a 320 caracteres e envelope textual abaixo de 2.500 caracteres. O painel renderiza a resposta validada como texto React. Não transforma o conteúdo em HTML, nova tarefa ou instrução de ferramenta. Identificadores do provedor, conteúdo recusado e corpo bruto não entram no histórico. Os filtros identificam padrões conhecidos de comandos, links, injeção e dados sensíveis. A comparação de totais explícitos cobre formatos comuns e não garante correção semântica nem detecção universal de dados pessoais.
+
+### Matriz de aceite de texto
+
+Cada linha corresponde a [um teste com duas rodadas interceptadas](test/agent-contract.test.ts) e [dados sintéticos](test/profile-fixtures.ts). Em Equipe e chat, o modo correspondente é Assistida. Para revisão posterior do Dot, usar uma tarefa nova por vez, conferir o custo e o resultado da ferramenta em cada etapa. Esta matriz não concede autorização de execução.
+
+| Perfil | Ferramenta local | Objetivo de teste | Critério observável |
+|---|---|---|---|
+| NEXUS | `trace:fila` | Resuma o estado do fluxo | Contagem local e revisão pendente. Em Proposta, somente plano aguardando distribuição humana |
+| ATLAS | `evidence:mala` | Diferencie varejo e demanda | Referências documentais, sem web ou inferência de vendas |
+| MERCURY | `catalog:retrato` | Resuma os totais do retrato da loja | Retrato completo, 0 produtos, 0 variantes, 0 níveis de estoque e 1 local. Disponibilidade e preços desconhecidos |
+| TITAN | `supplier:C4` | Informe as lacunas da referência em cache | Se não houver cache, exigir sem_prova. Sucesso textual não valida C4. Nenhuma leitura externa |
+| APOLLO | `economics:mala` | Indique as lacunas do cálculo | Margem desconhecida enquanto faltarem custos |
+| ORION | `evidence:cabos` | Descreva uma hipótese de comunicação | Hipótese A/B, sem campanha |
+| PIXEL | `evidence:rolo` | Proponha uma direção de arte | Texto de composição, sem imagem renderizada |
+| VISION | `evidence:cabos` | Descreva um roteiro curto | Texto com cenas e tempos, sem vídeo ou áudio |
+| IRIS | `trace:fila` | Resuma a triagem deste fluxo | Estado local, sem comunicação externa |
+| SENTINEL | `evidence:mala` | Identifique um risco de evidência | Distinção entre oferta de varejo e custo confirmado |
+
+### Diagnóstico e reprodução
+
+- R1 identifica ferramenta, sonda, proposta ou pesquisa. R2 identifica a resposta final. O painel mostra estado e estimativa por rodada. Causas incluem status, estrutura, recusa, ferramenta, JSON, esquema, veredito, extensão, segurança, evidência e citações. Registros antigos continuam sem categoria. Não inferir a causa passada pelo novo código.
+- Nas duas rodadas sintéticas, 318/18 e 302/57 tokens reproduzem 78 e 104 micros de USD pelo cálculo do motor. A soma de 182 micros é um oráculo de teste, sem cobrança. Falha final mantém o uso conhecido e não grava entrega ou memória. Uso incerto mantém a reserva. Nenhuma repetição automática.
+- Com Node 24 e Python 3.11+, usar `npm ci --no-audit --no-fund`, `node --experimental-strip-types --test test/agent-contract.test.ts` e `WRANGLER_SEND_METRICS=false STUDY='' npm run check`. Com Playwright Python e Chromium locais, usar `CHROMIUM=/caminho/do/chromium python3 test/agents-ui.py`. O navegador testa aceitação e recusa do MERCURY em 390 e 1440 px. Sonda e Proposta usam fixtures separadas. Pesquisa permanece bloqueada no teste de execução.
+- Nenhuma migração. Reversão mediante autorização pelo bundle anterior com configuração preservada e execução pausada. Preservar tarefas, ledger, chaves e cofre. Não repetir sonda, C4 ou tarefa já cobrada. A homologação pós-patch dos dez perfis permanece a cargo da coordenação.
 
 ## O que já existia e o que mudou
 

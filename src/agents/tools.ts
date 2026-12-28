@@ -232,6 +232,7 @@ export async function handle(e: Shop & { DB: D1Database }, t: Row, call: Row) {
         partial: [p, v, i, l].some((x) => x.more),
         products: p.items.length,
         variants: v.items.length,
+        levels: status.policy.locations ? i.items.length : null,
         minPrice: prices.length ? Math.min(...prices) : null,
         maxPrice: prices.length ? Math.max(...prices) : null,
         currency: "Moeda da loja não confirmada",
