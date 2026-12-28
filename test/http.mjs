@@ -12,11 +12,21 @@ const post = (path, body = {}, cookie = "", Origin = url) =>
 const login = async (password) => {
   const r = await post("login", { password });
   assert.equal(r.status, 200);
-  return r.headers.get("set-cookie").split(";")[0];
+  const cookie = r.headers.get("set-cookie");
+  for (const attr of ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"])
+    assert.ok(cookie.includes(attr));
+  return cookie.split(";")[0];
 };
 const get = (path, cookie = "") =>
   fetch(url + "/api/" + path, { headers: { cookie } });
-assert.equal((await get("data?k=Produtos")).status, 401);
+for (const route of ["state", "engine", "data?k=Produtos", "result?id=1"]) {
+  const response = await get(route);
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(Object.keys(await response.json()), ["error"]);
+}
+assert.equal((await post("login", { password: [] })).status, 401);
+assert.equal((await post("engine", { op: "tick" })).status, 401);
 assert.equal((await post("login", { password: "wrong" })).status, 401);
 const c = await login(readFileSync("private/access.txt", "utf8").trim());
 assert.equal(
@@ -32,6 +42,19 @@ if (process.env.LOCAL_READER) {
   const v = await login(process.env.LOCAL_READER);
   assert.equal((await get("state", v)).status, 200);
   assert.equal((await post("run", { actor: "ATLAS" }, v)).status, 403);
+  for (const op of [
+    "revoke",
+    "operator",
+    "remember",
+    "create",
+    "approve",
+    "budget",
+  ])
+    assert.equal((await post("engine", { op }, v)).status, 403);
+  assert.equal(
+    (await post("control", { key: "scheduled", value: true }, v)).status,
+    403,
+  );
 }
 if (process.env.LOCAL_HOOK) {
   const body = "{}",
@@ -128,6 +151,24 @@ const create = (
 await job("remember", { actor: "*", body: "Validar fontes e hipóteses" });
 const { run } = await create("NEXUS", "Local", true);
 await create("NEXUS", "Local", true, run);
+assert.equal(
+  (
+    await post(
+      "engine",
+      {
+        op: "create",
+        goal: "Outro objetivo",
+        actor: "NEXUS",
+        id: run,
+        priority: 3,
+        mode: "Local",
+        flow: true,
+      },
+      admin,
+    )
+  ).status,
+  409,
+);
 const chain = async () => (await status()).tasks.filter((t) => t.run === run);
 assert.equal((await chain()).length, 7);
 await job("pause", { id: run + "-0" });
@@ -136,7 +177,26 @@ await job("resume", { id: run + "-0" });
 await Promise.all([job("tick"), job("tick")]);
 for (let i = 0; i < 6; i++) await job("tick");
 const done = await chain();
-console.log(done.map((t) => [t.actor, t.state, t.attempts, t.error]));
+assert.equal(done.length, 7);
+const ordered = done.slice().reverse();
+assert.deepEqual(
+  ordered.map((t) => t.actor),
+  ["NEXUS", "ATLAS", "MERCURY", "TITAN", "APOLLO", "SENTINEL", "NEXUS"],
+);
+for (const [i, task] of ordered.entries()) {
+  assert.deepEqual(
+    JSON.parse(task.parents),
+    ordered.slice(0, i).map((t) => t.id),
+  );
+  assert.equal(task.sender, i ? "NEXUS" : "Admin");
+  assert.equal(task.mode, "Local");
+}
+assert.ok(JSON.parse(ordered[1].result).items.length > 0);
+assert.equal(JSON.parse(ordered[4].result).items.length, 3);
+assert.equal(JSON.parse(ordered[6].result).items.length, 6);
+console.log(
+  "OK • fluxo determinístico, pais, remetentes, cenários e consolidação",
+);
 assert.ok(done.every((t) => t.state === "Concluída" && t.attempts === 1));
 assert.ok(
   (await status()).mem.some((m) => m.actor === "*" && m.source === run + "-6"),
@@ -168,9 +228,29 @@ assert.equal(
   (await post("decision", { value: "Aprovada", id: ap.id }, admin)).status,
   409,
 );
+const testTask = await create("APOLLO");
+const pending = async () =>
+  (await status()).tasks.find((t) => t.run === testTask.run);
+const cron = async () =>
+  assert.equal(
+    (
+      await fetch(
+        url + "/__scheduled?cron=" + encodeURIComponent("*/5 * * * *"),
+      )
+    ).status,
+    200,
+  );
 await post("control", { key: "paused", value: true }, admin);
+await cron();
+assert.equal((await pending()).attempts, 0);
+assert.equal((await pending()).state, "Pendente");
 assert.equal((await post("engine", { op: "tick" }, admin)).status, 409);
 await post("control", { key: "paused", value: false }, admin);
+await cron();
+await cron();
+assert.equal((await pending()).attempts, 1);
+assert.equal((await pending()).state, "Concluída");
+console.log("OK • emergência, Cron local de 5 min, retomada única");
 await job("revoke");
 assert.equal((await get("engine", admin)).status, 401);
 console.log(
