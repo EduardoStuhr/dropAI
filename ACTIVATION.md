@@ -4,7 +4,35 @@
 
 **Registro histórico da 05B.1.** A versão implementa os transportes externos e o encadeamento das ferramentas. A verificação desta entrega ocorreu em laboratório, com interceptação de rede. Acesso à API, saldo, rotação, identidade e resultados comerciais continuam sem homologação. Nenhum gasto novo, deploy, login em loja, emissão de credencial, ajuste de conta ou migração remota nesta entrega.
 
-## Proposta NEXUS 05B.9
+## NEXUS 05B.10 — seleção de planos e dependências no servidor
+
+**28/12/2026 · Base [#17](https://github.com/EduardoStuhr/dropAI/pull/17) em `1a018c04d86a8d241af11b2359f8eaf91e179423`.** Segundo a coordenação, o QA recusou uma proposta por ator repetido. A categoria identifica a violação. Os atores e o texto original são desconhecidos. Esta seção substitui as instruções da 05B.9 para novas propostas.
+
+### Escolha e limites
+
+A IA escolhe uma composição completa pelo objetivo. O [servidor](src/agents/tools.ts) gera todas as leituras individuais permitidas e os subconjuntos não vazios das equipes abaixo, na ordem indicada. Receitas sobrepostas compartilham a mesma opção. São 124 opções distintas (35 individuais, 51 duplas, 31 trios e 7 quartetos). Cada opção passa pela validação de permissões, tamanho, unicidade e dependências antes de entrar no esquema.
+
+| Família | Ordem das leituras possíveis | Regra para as etapas selecionadas |
+|---|---|---|
+| Pesquisa comercial | ATLAS evidências, TITAN cache C4 só para cabos, MERCURY retrato, APOLLO economia | APOLLO depende de todas as anteriores. As outras são independentes. |
+| Criação | ATLAS, ORION, PIXEL, VISION com evidências do mesmo produto | ORION depende de ATLAS se presente. PIXEL e VISION dependem de ATLAS e ORION quando presentes, sem depender um do outro. |
+| Revisão de risco | MERCURY e TITAN evidências, APOLLO economia, SENTINEL evidências | APOLLO e SENTINEL dependem de todas as suas antecessoras. |
+| Fila | IRIS, SENTINEL, NEXUS com contagens do fluxo | SENTINEL e NEXUS dependem de todas as suas antecessoras. |
+
+As famílias de produto cobrem mala, cabos e rolo. Evidência documental de varejo não comprova fornecedor. A referência C4 é uma leitura de cache, possivelmente indisponível. A base financeira sintética é uma opção individual. O modelo não pode combinar produtos diferentes, impor outras equipes ou enviar uma ordem arbitrária. Um plano válido ainda pode deixar parte do objetivo sem cobertura. Conferir assunto, leituras e lacunas no painel e não distribuir se a escolha for inadequada.
+
+O [contrato](src/agents/responses.ts) aceita apenas um objeto fechado com o campo obrigatório `selection`, uma string enumerada. O servidor procura a chave inteira por igualdade, sem interpretar o sinal de soma, corrigir, truncar ou aproveitar partes de uma seleção inválida. O compilador gera índices anteriores distintos desde zero. Cada seleção produz uma nova cópia do plano. A resposta da rede não pode fornecer `steps`, `after`, permissões ou valores monetários. Uma recusa mantém categoria fixa, métricas e reconciliação, sem persistir a resposta bruta. O formato salvo continua `actor/tool/subject/after`. Na distribuição, planos novos e antigos passam pela validação do grafo e das permissões. O histórico anterior não precisa pertencer ao novo menu.
+
+Referência documental consultada em 28/12/2026 — [Structured Outputs, Responses](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses). Um objeto, uma propriedade, 124 valores de enum, abaixo de 1.000 por esquema e do limiar de 250 por enum. O JSON do esquema mede 5.854 bytes. Os testes limitam o crescimento a 200 opções e 8.192 bytes. Com objetivo de 320 caracteres de três bytes, os corpos mediram 7.808 e 7.811 bytes frente ao teto local de 14.336. O menu maior pode consumir mais tokens. Bytes não medem tokens, preço ou aceitação real. Mesmas reservas, limites e uma rodada por Proposta.
+
+### Evidências e revisão
+
+- Usar Node 24, `npm ci --no-audit --no-fund` e `WRANGLER_SEND_METRICS=false STUDY='' npm run check`. Com Chromium e Playwright Python instalados, executar `CHROMIUM=/caminho/do/chromium python3 test/agents-ui.py`. Worker, banco e transportes de teste são locais. [Testes do menu](test/activation.test.ts), [recusas](test/agent-contract.test.ts) e [HTTP/D1](test/activation.mjs).
+- As respostas sintéticas cobrem cabos com quatro leituras, margem de mala após ATLAS e criação de rolo com ORION antes de PIXEL e VISION. Só o caso de mala ensaia a distribuição e a execução com confirmações separadas. O caso adversarial reutiliza contadores informados de 557/72 tokens e 166 micros USD apenas para conferir o razão. O ator do teste é fictício. Nenhum gasto real.
+- **Dot, somente após auditoria e aprovação de QA.** Conferir versão, titular, limites e agenda desligada. Repetir o objetivo “Proponha um plano de pesquisa do estojo de cabos com evidências de mercado, referência de fornecedor, retrato do catálogo e análise de margem. Separe leituras e lacunas.” em uma única Proposta. Conferir uma rodada e uma reserva reconciliada. Verificar as quatro leituras e a dependência de APOLLO. Registrar cobertura parcial se faltar alguma. Parar sem distribuição, execução de filhos ou nova tentativa. Restabelecer a pausa. C4 externo segue fora deste teste e exige autorização específica após 21h BRT.
+- Reversão para o bundle do #17 em pausa, sem migração ou exclusão de tarefas, memória ou lançamentos. Nenhum ajuste de orçamento, credenciais ou permissões.
+
+## Histórico da Proposta NEXUS 05B.9
 
 **28/12/2026 · Base [#16](https://github.com/EduardoStuhr/dropAI/pull/16) em `ac14b987aba11395667eb293d42ca7fe63f39df3`.** A coordenação relatou sucesso nos dez perfis em Assistida e uma recusa em Proposta. Sem a saída bruta, o motivo específico daquela recusa permanece desconhecido. O objetivo informado passou no filtro local da base. A versão anterior admitia 350 combinações no esquema (10 atores × 5 ferramentas × 7 assuntos), das quais apenas 35 passavam na autorização do servidor.
 

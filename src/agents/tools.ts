@@ -88,35 +88,11 @@ export function definition(name: string, subject: string) {
     parameters: closed({ subject: select([subject]) }),
   };
 }
-// Wire format only. A route is an exact server-issued choice, never split or executed.
-const routes = new Map<
-  string,
-  { actor: string; tool: string; subject: string }
->();
-for (const actor of people)
-  for (const tool of grants[actor])
-    for (const subject of choices[tool])
-      routes.set(`${actor}:${tool}:${subject}`, { actor, tool, subject });
-
-export const planSchema = closed({
-  steps: {
-    type: "array",
-    minItems: 1,
-    maxItems: 4,
-    items: closed({
-      route: select([...routes.keys()]),
-      after: {
-        type: "array",
-        items: { type: "integer", minimum: 0, maximum: 2 },
-        maxItems: 3,
-      },
-    }),
-  },
-});
 const issues = {
   shape: "Estrutura do plano inválida",
   count: "Quantidade de etapas inválida",
   scope: "Rota fora do escopo",
+  selection: "Composição fora do menu",
   actor: "Ator repetido",
   dependencies: "Dependências inválidas",
   duplicate: "Dependência repetida",
@@ -133,15 +109,6 @@ function stepsOf(value: Row): Row[] {
   if (value.steps.length < 1 || value.steps.length > 4)
     throw new PlanError("count");
   return value.steps;
-}
-export function decodePlan(value: Row) {
-  const steps = stepsOf(value).map((x) => {
-    if (!exact(x, ["route", "after"])) throw new PlanError("shape");
-    const granted = routes.get(x.route);
-    if (!granted) throw new PlanError("scope");
-    return { ...granted, after: x.after };
-  });
-  return validatePlan({ steps });
 }
 // Canonical storage format, rechecked at distribution even for pre-existing proposals.
 export function validatePlan(value: Row) {
@@ -165,6 +132,82 @@ export function validatePlan(value: Row) {
   }
   return steps;
 }
+// Only server-authored recipes are expanded. No parsing, repair or deduplication
+// of provider steps. A selection identifies an entire ordered composition.
+type Reading = { actor: string; tool: string; subject: string };
+function compile(readings: readonly Reading[]) {
+  const steps = readings.map((r, i) => {
+    const after: number[] = [];
+    for (let j = 0; j < i; j++) {
+      if (
+        r.tool === "economics" ||
+        r.actor === "SENTINEL" ||
+        r.actor === "NEXUS" ||
+        (["ORION", "PIXEL", "VISION"].includes(r.actor) &&
+          ["ATLAS", "ORION"].includes(readings[j].actor))
+      )
+        after.push(j);
+    }
+    return { ...r, after };
+  });
+  return validatePlan({ steps });
+}
+
+function menu() {
+  const plans = new Map<string, Reading[]>();
+  function offer(...team: Reading[]) {
+    ensure(team.length >= 1 && team.length <= 4);
+    // Enumerate nonempty subsets, keeping recipe order and validating each
+    // option before it can enter the schema. Overlapping recipes share keys.
+    for (let mask = 1; mask < 2 ** team.length; mask++) {
+      const readings = team.filter((_, i) => mask & (1 << i));
+      compile(readings);
+      const key = readings
+        .map((r) => `${r.actor}:${r.tool}:${r.subject}`)
+        .join("+");
+      plans.set(key, readings);
+    }
+  }
+  for (const actor of people)
+    for (const tool of grants[actor])
+      for (const subject of choices[tool]) offer({ actor, tool, subject });
+
+  for (const subject of choices.evidence) {
+    const evidence = (actor: string) => ({ actor, tool: "evidence", subject });
+    const margin = { actor: "APOLLO", tool: "economics", subject };
+    const supplier = { actor: "TITAN", tool: "supplier", subject: "C4" };
+    offer(
+      evidence("ATLAS"),
+      ...(subject === "cabos" ? [supplier] : []),
+      { actor: "MERCURY", tool: "catalog", subject: "retrato" },
+      margin,
+    );
+    offer(
+      evidence("ATLAS"),
+      evidence("ORION"),
+      evidence("PIXEL"),
+      evidence("VISION"),
+    );
+    offer(evidence("MERCURY"), evidence("TITAN"), margin, evidence("SENTINEL"));
+  }
+  offer(
+    ...["IRIS", "SENTINEL", "NEXUS"].map((actor) => ({
+      actor,
+      tool: "trace",
+      subject: "fila",
+    })),
+  );
+  return plans;
+}
+const plans = menu();
+export const planSchema = closed({ selection: select([...plans.keys()]) });
+export function decodePlan(value: Row) {
+  if (!exact(value, ["selection"])) throw new PlanError("shape");
+  const readings = plans.get(value.selection);
+  if (!readings) throw new PlanError("selection");
+  return compile(readings);
+}
+
 export function argumentsFor(call: Row, t: Row) {
   const [name, subject] = t.kind.split(":");
   ensure(

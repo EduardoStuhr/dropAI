@@ -66,23 +66,6 @@ test("05B.1 • DAG fechado, sem privilégio de ferramenta ou transferência", (
     assert.throws(() => validatePlan({ steps: [{ ...first, ...bad }] }));
   for (const steps of [[], [first, first], Array(5).fill(first)])
     assert.throws(() => validatePlan({ steps }));
-  const item = planSchema.properties.steps.items;
-  assert.deepEqual(item.required, ["route", "after"]);
-  assert.equal(item.additionalProperties, false);
-  const routes = item.properties.route.enum;
-  assert.equal(routes.length, 35);
-  assert.equal(routes.length, new Set(routes).size);
-  for (const [actor, allowed] of Object.entries(grants))
-    for (const [tool, subjects] of Object.entries(choices))
-      for (const subject of new Set(Object.values(choices).flat())) {
-        const route = `${actor}:${tool}:${subject}`;
-        const granted = allowed.includes(tool) && subjects.includes(subject);
-        assert.equal(routes.includes(route), granted);
-        const decode = () => decodePlan({ steps: [{ route, after: [] }] });
-        if (granted)
-          assert.deepEqual(decode(), [{ actor, tool, subject, after: [] }]);
-        else assert.throws(decode, /Rota fora do escopo/);
-      }
   assert.equal(Object.keys(grants).length, 10);
   for (const args of [
     '{"subject":"mala","url":"https://example.invalid"}',
@@ -417,6 +400,127 @@ test("05B.1 • negar versão Shopify sem cabeçalho em leitura guiada", async (
   );
 });
 
+test("05B.10 • esquema estrito e 35 leituras entre as 350 combinações", () => {
+  const routes: string[] = planSchema.properties.selection.enum;
+  assert.deepEqual(planSchema, {
+    type: "object",
+    properties: { selection: { type: "string", enum: routes } },
+    required: ["selection"],
+    additionalProperties: false,
+  });
+  assert.equal(routes.length, new Set(routes).size);
+  assert.ok(
+    routes.length <= 200 &&
+      Buffer.byteLength(JSON.stringify(planSchema)) <= 8192,
+  );
+  for (const model of models) {
+    const t = {
+      actor: "NEXUS",
+      kind: "Proposta",
+      mode: "Proposta",
+      goal: "界".repeat(320),
+    };
+    const body = payload(t, model, 800, []);
+    assert.equal(body.tools, undefined);
+    assert.equal(body.text.format.strict, true);
+    assert.deepEqual(body.text.format.schema, planSchema);
+    assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 14336);
+  }
+  assert.equal(routes.filter((x) => !x.includes("+")).length, 35);
+  for (const [actor, allowed] of Object.entries(grants))
+    for (const [tool, subjects] of Object.entries(choices))
+      for (const subject of new Set(Object.values(choices).flat())) {
+        const route = `${actor}:${tool}:${subject}`;
+        const granted = allowed.includes(tool) && subjects.includes(subject);
+        assert.equal(routes.includes(route), granted);
+        const decode = () => decodePlan({ selection: route });
+        if (granted)
+          assert.deepEqual(decode(), [{ actor, tool, subject, after: [] }]);
+        else assert.throws(decode, /Composição fora do menu/);
+      }
+});
+
+test("05B.10 • todo seletor é integral, determinístico e acíclico", () => {
+  const counts = [0, 0, 0, 0];
+  for (const selection of planSchema.properties.selection.enum) {
+    const steps = decodePlan({ selection });
+    const parsed = parseResult(
+      { actor: "NEXUS", mode: "Proposta" },
+      {
+        status: "completed",
+        output: [
+          {
+            type: "message",
+            content: [
+              { type: "output_text", text: JSON.stringify({ selection }) },
+            ],
+          },
+        ],
+      },
+      1,
+    );
+    assert.deepEqual(parsed.plan, steps);
+    assert.equal(Object.hasOwn(parsed, "selection"), false);
+    assert.ok(steps.length >= 1 && steps.length <= 4);
+    counts[steps.length - 1]++;
+    assert.equal(new Set(steps.map((x) => x.actor)).size, steps.length);
+    assert.equal(
+      steps.map((x) => [x.actor, x.tool, x.subject].join(":")).join("+"),
+      selection,
+    );
+    const subjects = new Set<string>();
+    for (const [i, x] of steps.entries()) {
+      assert.ok(
+        grants[x.actor].includes(x.tool) && choices[x.tool].includes(x.subject),
+      );
+      if (["economics", "evidence"].includes(x.tool)) subjects.add(x.subject);
+      if (x.tool === "supplier") subjects.add("cabos");
+      assert.equal(new Set(x.after).size, x.after.length);
+      assert.ok(
+        x.after.every((j: number) => Number.isInteger(j) && j >= 0 && j < i),
+      );
+    }
+    assert.ok(subjects.size <= 1);
+    const original = structuredClone(steps);
+    steps[0].after.push(0);
+    steps[0].actor = "ADMIN";
+    assert.deepEqual(decodePlan({ selection }), original);
+  }
+  assert.deepEqual(counts, [35, 51, 31, 7]);
+});
+
+test("05B.10 • persistência recusa ator duplicado, ciclo, referência futura e pais inválidos", () => {
+  const a = { actor: "ATLAS", tool: "evidence", subject: "cabos", after: [] };
+  const b = {
+    actor: "MERCURY",
+    tool: "catalog",
+    subject: "retrato",
+    after: [0],
+  };
+  const invalid = (steps: any[], reason: RegExp) =>
+    assert.throws(() => validatePlan({ steps }), reason);
+  invalid([a, { ...a, subject: "rolo" }], /Ator repetido/);
+  invalid([{ ...a, after: [1] }, b], /não anterior/);
+  invalid([a, { ...b, after: [2] }], /não anterior/);
+  invalid([a, { ...b, after: [0, 0] }], /repetida/);
+  for (const after of [
+    [-1],
+    [0.2],
+    ["0"],
+    [null],
+    [[]],
+    [true],
+    [{}],
+    null,
+    "0",
+    [0, 0, 0, 0],
+  ])
+    invalid([a, { ...b, after }], /Dependências inválidas/);
+  for (const steps of [[], Array(5).fill(a)]) invalid(steps, /Quantidade/);
+  invalid([{ ...a, selection: "ATLAS:evidence:cabos" }], /Estrutura/);
+  invalid([{ route: "ATLAS:evidence:cabos", after: [] }], /Estrutura/);
+});
+
 test("05B.9 • proposta salva no formato anterior, revalidação e fila sem execução", async (t) => {
   const { db, env } = sandbox();
   t.after(() => db.close());
@@ -453,8 +557,19 @@ test("05B.9 • proposta salva no formato anterior, revalidação e fila sem exe
     subject: "cabos",
     after: [],
   };
-  saved([{ ...first, tool: "supplier", subject: "C4" }]);
-  assert.equal((await run(request)).status, 409);
+  for (const invalid of [
+    [{ ...first, tool: "supplier", subject: "C4" }],
+    [first, { ...first, subject: "mala" }],
+    [
+      { ...first, after: [1] },
+      { actor: "APOLLO", tool: "economics", subject: "cabos", after: [0] },
+    ],
+    [{ selection: "ATLAS:evidence:cabos" }],
+  ]) {
+    saved(invalid);
+    assert.equal((await run(request)).status, 409);
+    assert.equal(db.prepare("SELECT count(*) n FROM tasks").get()?.n, 1);
+  }
   saved([
     first,
     { actor: "APOLLO", tool: "economics", subject: "cabos", after: [0] },

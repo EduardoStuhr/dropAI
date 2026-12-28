@@ -118,23 +118,29 @@ def exercise(browser, width):
         button("Preparar teste de texto").click()
         assert p.get_by_label("Modo de análise").input_value() == "Sonda"
         p.get_by_label("Modo de análise").select_option("Proposta")
-        for goal in ["Teste de rota inválida", "Proponha um plano de pesquisa do estojo de cabos com evidências de mercado, referência de fornecedor, retrato do catálogo e análise de margem. Separe leituras e lacunas."]:
+        p.get_by_text("O NEXUS escolhe uma combinação", exact=False).wait_for()
+        for goal in ["Teste de rota inválida", "Proponha estratégia, direção visual e roteiro para o rolo tira-pelos.", "Proponha um plano de pesquisa do estojo de cabos com evidências de mercado, referência de fornecedor, retrato do catálogo e análise de margem. Separe leituras e lacunas."]:
             p.get_by_label("Objetivo da análise").fill(goal)
             button("Preparar para revisão").click()
             button("Confirmar e executar").click()
             entry = p.locator(".entry").filter(has_text=goal)
             distribute = entry.get_by_role("button", name="Distribuir sem executar")
             if goal == "Teste de rota inválida":
-                entry.locator(".neg").filter(has_text="R1 · proposta · Rota fora do escopo").wait_for()
+                entry.locator(".neg").filter(has_text="R1 · proposta · Composição fora do menu").wait_for()
                 assert distribute.count() == 0 and "ATLAS:supplier:C4" not in p.locator("body").inner_text()
                 verify("rota")
+            elif "rolo tira-pelos" in goal:
+                distribute.wait_for()
+                assert "3 de 4 etapas" in entry.inner_text()
+                assert entry.inner_text().count("Após 1 ·") == 2
+                verify("rolo")
             else:
                 distribute.wait_for()
-                assert entry.count() == 1
+                assert entry.count() == 1 and "4 de 4 etapas" in entry.inner_text()
                 for label in ["1. ATLAS · evidence · Estojo de cabos", "2. TITAN · supplier · C4", "3. MERCURY · catalog · Último retrato completo", "4. APOLLO · economics · Estojo de cabos", "Após 1, 2, 3"]:
                     assert label in entry.inner_text()
                 verify("cabos")
-        print(width, "OK • 10 perfis, cabos em revisão, rota recusada, plano, distribuição, PIXEL, VISION, MERCURY válido e recusado, conectividade, emissão e C4 interceptadas, zero rede")
+        print(width, "OK • 10 perfis, cabos e rolo em revisão, rota recusada, plano, distribuição, PIXEL, VISION, MERCURY válido e recusado, conectividade, emissão e C4 interceptadas, zero rede")
     except Exception:
         print(errors, external, p.locator("body").inner_text()[-700:])
         raise

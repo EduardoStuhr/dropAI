@@ -74,7 +74,7 @@ export function payload(t: Row, model: string, max: number, parents: Row[]) {
   const purpose = creative
     ? "O campo answer contém uma descrição declarativa em português, em terceira pessoa e no presente. Uma ou duas frases em uma linha, até 240 caracteres. A primeira descreve a ideia e a segunda indica uma limitação das evidências. Apenas palavras, espaços, vírgulas e pontos. Vocabulário preferido: composição, iluminação, cena e roteiro. Sem imperativos, instruções, listas, marcações, links, dados pessoais, venda ou promessa de resultado. Apenas conceito, sem afirmar produção de mídia. Para lacunas, sem_prova somente no campo verdict."
     : plan
-      ? "Proponha de uma a quatro leituras locais, sem executar. Em route copie uma opção exata do esquema (ATOR:ferramenta:assunto). Cada ator aparece uma só vez. evidence indica referências, supplier apenas cache C4, catalog o retrato salvo, economics a análise de margem e trace a fila. Use o assunto do objetivo. Em after use [] para a primeira etapa e leituras independentes. Para dependências indique somente índices anteriores, sem repetição, contando a partir de zero."
+      ? "Escolha em selection uma composição completa do menu que cubra as leituras do objetivo com o mínimo de etapas. O sinal + reúne as leituras. Para mercado priorize ATLAS evidence, fornecedor TITAN supplier (C4 é só cache de cabos), catálogo MERCURY catalog e margem APOLLO economics. Para criação use ORION, PIXEL e VISION conforme o pedido. trace é a fila. base_demo é só simulação explícita. Não invente dados. O servidor define as dependências. Não execute."
       : "Resuma a evidência em português, em uma frase curta de até 300 caracteres. Pontuação natural e totais observados são permitidos. Sem códigos, links, dados pessoais ou comandos. Com dados ausentes use sem_prova. Nulo significa indisponível, nunca zero.";
   const body: Row = {
     model,
@@ -270,8 +270,8 @@ export function parseResult(t: Row, v: Row, round: number) {
   } catch {
     check(false, "json");
   }
-  // The schemas only contain scalar fields and, in a plan, a fixed object per step.
-  // Count member names before JSON.parse can silently mask a duplicate.
+  // Both schemas are flat. Count keys in the original JSON to reject duplicate
+  // members, including escaped spellings overwritten by JSON.parse.
   const count = Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)).filter(
     (x) => x[1],
   ).length;
@@ -285,7 +285,7 @@ export function parseResult(t: Row, v: Row, round: number) {
         throw new Stop(phase(t, round) + " · " + err.message);
       check(false, "plan");
     }
-    check(count === 1 + 2 * plan.length, "schema");
+    check(count === 1, "schema");
     return {
       plan,
       answer: "Proposta do NEXUS. Revise antes de distribuir.",
