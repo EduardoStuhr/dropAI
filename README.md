@@ -55,3 +55,7 @@ Consulte [Operação, integrações e segurança](OPERATIONS.md).
 ## Estúdio de marca • 007A
 
 [Comparação dos três conceitos, prévia local, limites da revisão e testes](STUDIO.md). Demonstração sem comércio ou publicação.
+
+## Estúdio de marketing · 008A
+
+[Prévia local, calendário, roteiros, simulações, revisão e testes](MARKETING.md). Rascunhos sem veiculação ou gasto.

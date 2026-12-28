@@ -32,20 +32,9 @@ import {
   route,
   type Concept,
 } from "./model";
-import { fonts } from "./fonts";
+import "./typefaces";
 import { observations, consulted } from "../research";
 import "./studio.css";
-for (const [name, weight, style, content] of fonts) {
-  const face = new FontFace(
-    name,
-    Uint8Array.from(atob(content), (ch) => ch.charCodeAt(0)),
-    { weight, style },
-  );
-  document.fonts.add(face);
-  face
-    .load()
-    .catch(() => (document.documentElement.dataset.typeFallback = "true"));
-}
 type Draft = (typeof drafts)[number];
 type Api = (path: string, b?: Record<string, unknown>) => Promise<any>;
 type Props = { api?: Api; paused?: boolean; onUnauthorized?: () => void };

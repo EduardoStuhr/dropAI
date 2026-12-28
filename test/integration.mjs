@@ -716,6 +716,157 @@ try {
         assert.deepEqual(totals, await tables());
       },
     );
+    await t.test(
+      "008A • equipe local, isolamento, pausa e revisão concorrente",
+      async () => {
+        const campaign = "M8-A-01",
+          revision = "008A.1",
+          path = "marketing?campaign=" + campaign;
+        const totals = () =>
+          Promise.all(
+            [
+              "ledger",
+              "design_reviews",
+              "product_decisions",
+              "shop_active",
+              "shop_pages",
+              "events",
+              "approvals",
+            ].map(count),
+          );
+        const start = await totals();
+        const read = async (cert = "valid") =>
+          (
+            await local(host + "/api/" + path, {
+              headers: { cookie: a, "x-fixture-cert": cert },
+            })
+          ).json();
+        const write = (data) => post(path, data, a, "valid");
+        const plan = { op: "analyze", revision };
+        const choice = {
+          op: "decide",
+          revision,
+          expected: 0,
+          request: randomUUID(),
+          decision: "Solicitar alteração",
+          reason: "Legibilidade",
+          comment: "Rever contraste",
+        };
+        assert.equal((await local(host + "/api/" + path)).status, 401);
+        assert.equal((await post(path, plan, v)).status, 403);
+        assert.equal((await post(path, choice, v, "valid")).status, 403);
+        assert.equal(
+          (await post(path, plan, a, "", "https://example.invalid")).status,
+          403,
+        );
+        assert.equal(
+          (await post("marketing?campaign=inválida", plan, a)).status,
+          400,
+        );
+        assert.equal((await write(choice)).status, 409);
+        assert.equal((await write({ ...plan, op: "publish" })).status, 400);
+        await post("control", { key: "paused", value: true }, a);
+        assert.equal((await write(plan)).status, 409);
+        await post("control", { key: "paused", value: false }, a);
+        await DB.prepare(
+          "UPDATE operators SET enabled=0 WHERE name='PIXEL'",
+        ).run();
+        assert.equal((await write(plan)).status, 409);
+        await DB.prepare(
+          "UPDATE operators SET enabled=1 WHERE name='PIXEL'",
+        ).run();
+        const pair = await Promise.all([write(plan), write(plan)]);
+        const output = await Promise.all(pair.map((x) => x.json()));
+        assert.equal(output.filter((x) => x.replayed).length, 1);
+        const run = output[0].run;
+        assert.equal(run, "marketing-008A.1-M8-A-01");
+        const jobs = (
+          await DB.prepare("SELECT * FROM tasks WHERE run=? ORDER BY rowid")
+            .bind(run)
+            .all()
+        ).results;
+        assert.equal(jobs.length, 7);
+        for (const [i, t] of jobs.entries()) {
+          assert.equal(t.mode, "Local");
+          assert.equal(t.state, "Concluída");
+          assert.equal(JSON.parse(t.result).provenance.revision, revision);
+          assert.equal(JSON.parse(t.parents).length, i);
+        }
+        assert.equal(
+          await count("memory WHERE source LIKE 'marketing-008A.1-M8-A-01-%'"),
+          7,
+        );
+        assert.equal((await read()).analyzed, true);
+        for (const cert of ["", "wrong", "revoked"]) {
+          assert.equal((await read(cert)).authorized, false);
+          assert.equal((await post(path, choice, a, cert)).status, 403);
+        }
+        for (const invalid of [
+          { expected: -1 },
+          { revision: "008A.0" },
+          { comment: "texto livre" },
+          { decision: "Publicar" },
+          { canPublish: true },
+          { budget: 1 },
+          { reviewer: "admin" },
+          { reason: "" },
+        ])
+          assert.equal((await write({ ...choice, ...invalid })).status, 400);
+        await post("control", { key: "paused", value: true }, a);
+        assert.equal((await write(choice)).status, 409);
+        await post("control", { key: "paused", value: false }, a);
+        const requests = [choice, { ...choice, request: randomUUID() }];
+        const race = await Promise.all(requests.map(write));
+        assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+        const winner = requests[race.findIndex((x) => x.ok)];
+        assert.equal((await (await write(winner)).json()).replayed, true);
+        assert.equal(
+          (await write({ ...winner, comment: "Rever gancho" })).status,
+          409,
+        );
+        const accept = {
+          ...choice,
+          decision: "Aprovar rascunho",
+          comment: "Manter esta versão",
+          expected: 1,
+          request: randomUUID(),
+        };
+        assert.equal((await (await write(accept)).json()).canPublish, false);
+        assert.equal(
+          (await write({ ...accept, request: randomUUID(), expected: 2 }))
+            .status,
+          409,
+        );
+        const state = await read();
+        assert.equal(state.history.length, 2);
+        assert.equal(state.history[0].reviewer, "Titular 01");
+        assert.equal(state.states[campaign], "Aprovar rascunho");
+        assert.equal(state.canPublish, false);
+        const other = "marketing?campaign=M8-C-19";
+        assert.equal((await post(other, plan, a)).status, 200);
+        assert.equal(
+          (
+            await post(
+              other,
+              {
+                ...choice,
+                request: randomUUID(),
+                decision: "Rejeitar rascunho",
+              },
+              a,
+              "valid",
+            )
+          ).status,
+          200,
+        );
+        assert.equal((await read()).history.length, 2);
+        assert.equal(
+          await count("activity WHERE task LIKE 'Marketing • M8-%'"),
+          3,
+        );
+        assert.deepEqual(start, await totals());
+      },
+    );
     assert.deepEqual(before, await untouched());
     assert.equal(outbound, 0);
   });
@@ -723,7 +874,7 @@ try {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 15 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 16 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],

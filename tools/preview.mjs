@@ -2,12 +2,13 @@
 import { build } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+const marketing = process.argv.includes("--marketing");
 const result = await build({
   stdin: {
     contents: `
 import React from 'react'
 import {createRoot} from 'react-dom/client'
-import Studio from './src/studio/Studio'
+import Studio from './src/${marketing ? "marketing/Marketing" : "studio/Studio"}'
 createRoot(document.getElementById('root')).render(<Studio/>)
 `,
     loader: "tsx",
@@ -26,5 +27,11 @@ const notices =
   ["react", "react-dom", "scheduler", "lucide-react"]
     .map((x) => readFileSync("node_modules/" + x + "/LICENSE", "utf8"))
     .join("\n");
-const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>dropAI • Estúdio de marca • demonstração</title><style>body{margin:0;background:#10171f}*{box-sizing:border-box} ${asset(".css")}</style><div id="root"></div><script>${asset(".js").replaceAll("</script", "<\\/script")}</script><template>${notices.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</template></html>`;
-writeFileSync(resolve(process.argv[2] || "dropAI-007A.html"), html);
+const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>dropAI • ${marketing ? "Marketing" : "Estúdio de marca"} • demonstração</title><style>body{margin:0;background:#10171f}*{box-sizing:border-box} ${asset(".css")}</style><div id="root"></div><script>${asset(".js").replaceAll("</script", "<\\/script")}</script><template>${notices.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</template></html>`;
+writeFileSync(
+  resolve(
+    process.argv.slice(2).find((x) => x !== "--marketing") ||
+      (marketing ? "dropAI-008A.html" : "dropAI-007A.html"),
+  ),
+  html,
+);

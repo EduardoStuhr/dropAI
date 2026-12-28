@@ -1,3 +1,4 @@
+import { marketing } from "./marketing/api.ts";
 import { designReview } from "./studio/decide.ts";
 import { review } from "./reviews.ts";
 import { repo } from "./db.ts";
@@ -253,6 +254,7 @@ async function route(r: Request, e: Env) {
     await stmt("DELETE FROM sessions WHERE hash=?", sid).run();
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
+  if (path === "/api/marketing") return marketing(r, e, role, b);
   if (path === "/api/design") return designReview(r, e, role, b);
   if (path === "/api/review") return review(r, e, role, b);
   if (path === "/api/shop" && r.method === "GET") {

@@ -1,0 +1,795 @@
+.mk {
+  --ink: #211f33;
+  --lilac: #ece7ff;
+  --line: #d9d8e1;
+  --accent: #5037be;
+  --title: "Space Grotesk", Arial, sans-serif;
+  background: #f6f6fa;
+  color: var(--ink);
+  font:
+    15px/1.45 Arial,
+    sans-serif;
+  min-height: 100dvh;
+  color-scheme: light;
+  overflow-wrap: anywhere;
+  padding-bottom: 62px;
+}
+.mk * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.mk :is(button, select, input, a, summary) {
+  font:
+    600 14px/1.25 Arial,
+    sans-serif;
+  scroll-margin-block: 65px;
+  color: inherit;
+}
+.mk :is(button, select, input) {
+  min-height: 43px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  background: #fff;
+  padding: 9px 13px;
+  border-radius: 10px;
+}
+.mk :is(button, summary, select) {
+  cursor: pointer;
+}
+.mk button,
+.mk .m-row,
+.mk .m-options,
+.mk nav,
+.mk .m-top,
+.mk .m-top > div,
+.mk .m-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mk button {
+  justify-content: center;
+  gap: 7px;
+  transition: background 0.15s;
+}
+.mk button:hover,
+.mk button[aria-pressed="true"] {
+  background: var(--lilac);
+  color: #4025a1;
+  border-color: #a892ff;
+}
+.mk button:disabled {
+  cursor: not-allowed;
+  background: #e6e5eb;
+  color: #555469;
+  border-color: var(--line);
+}
+.mk :is(a, input, select, button, summary):focus-visible {
+  outline: 3px solid #7852fc;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px white;
+}
+.mk .m-area:focus {
+  outline: 0;
+}
+.mk .m-top {
+  background: #1b1929;
+  color: #fff;
+  justify-content: space-between;
+  padding: 13px 5vw;
+  font-size: 14px;
+}
+.mk .m-top b,
+.mk .m-top a {
+  font: 700 23px var(--title);
+  text-decoration: none;
+  letter-spacing: -1px;
+  color: white;
+}
+.mk .m-top span {
+  margin-left: 10px;
+  padding-left: 20px;
+  border-left: 1px solid #706986;
+}
+.mk .m-top strong {
+  color: #d3ffe6;
+  font-size: 12px;
+  background: #274338;
+  padding: 6px 12px;
+  border-radius: 20px;
+}
+.mk nav {
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 5vw;
+  gap: 4px;
+  position: static;
+}
+.mk nav button {
+  border-color: transparent;
+  color: #57546d;
+  padding: 9px 16px;
+}
+.mk nav button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--lilac);
+  border-color: transparent;
+}
+.mk .m-area {
+  max-width: 1510px;
+  margin: auto;
+  padding: 32px 5vw;
+}
+.mk :is(h1, h2, h3) {
+  font: 700 clamp(37px, 4vw, 60px)/1.06 var(--title);
+  letter-spacing: -0.055em;
+  margin: 6px 0;
+}
+.mk h2 {
+  font-size: clamp(27px, 3vw, 40px);
+  margin-top: 24px;
+}
+.mk h3 {
+  font-size: 23px;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  margin: 10px 0;
+}
+.mk p,
+.mk li {
+  font:
+    15px/1.5 Arial,
+    sans-serif;
+  color: #53516b;
+  margin: 8px 0 16px;
+}
+.mk small,
+.mk label {
+  font:
+    600 12px/1.4 Arial,
+    sans-serif;
+  color: #575570;
+  letter-spacing: 0.02em;
+}
+.mk .m-area > .m-row:first-child small {
+  color: var(--accent);
+  letter-spacing: 0.13em;
+}
+.mk .m-context {
+  margin: 0 0 22px;
+}
+.mk .m-row {
+  justify-content: space-between;
+}
+.mk label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+.mk :is(select, input) {
+  color: var(--ink);
+  width: 100%;
+  font-weight: 500;
+}
+.mk input[aria-invalid="true"] {
+  border: 2px solid #ab163e;
+}
+.mk .m-toolbar,
+.mk .m-fields {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 15px 0 22px;
+}
+.mk .m-toolbar label {
+  min-width: 180px;
+  flex: 1;
+}
+.mk .m-fields label {
+  flex: 1 1 165px;
+}
+.mk .m-options {
+  gap: 2px;
+  background: #e8e8f0;
+  padding: 5px;
+  border-radius: 13px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 13px 0;
+}
+.mk .m-toolbar .m-options {
+  margin: 0;
+}
+.mk .m-options button {
+  background: none;
+  color: #56536d;
+  border: 0;
+  min-height: 38px;
+}
+.mk .m-options button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 2px 4px #29224718;
+  color: var(--accent);
+}
+.mk .m-grid,
+.mk .m-pair,
+.mk .m-stats,
+.mk .m-frames {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin: 18px 0 25px;
+}
+.mk .m-frames,
+.mk .m-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.mk .m-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mk .m-box,
+.mk .m-frames article,
+.mk .m-stats > div,
+.mk .m-posters article {
+  background: white;
+  padding: 22px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  box-shadow: 0 3px 12px #26204305;
+}
+.mk .m-box {
+  margin: 16px 0;
+}
+.mk :is(.m-grid, .m-pair) .m-box {
+  margin: 0;
+}
+.mk .m-box :is(label, button) {
+  margin: 12px 0;
+}
+.mk .m-posters article,
+.mk .m-frames article {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+}
+.mk .m-posters .m-row,
+.mk .m-posters p,
+.mk .m-frames :is(h3, p, small) {
+  margin: 9px 9px 3px;
+}
+.mk .m-posters article > button {
+  margin: 15px 7px 7px;
+}
+.mk .m-posters article > p {
+  flex: 1;
+}
+.mk .m-posters .m-row b {
+  font: 700 21px var(--title);
+  letter-spacing: -0.04em;
+}
+.mk .m-posters .m-row small {
+  font: 12px monospace;
+}
+.mk .m-primary:enabled {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+.mk .m-brief {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 26px;
+  margin: 20px 0;
+}
+.mk .m-channel {
+  border-bottom: 1px solid var(--line);
+  padding: 16px 0;
+}
+.mk .m-channel b {
+  flex-basis: 190px;
+}
+.mk .m-channel span {
+  flex: 1;
+}
+.mk .m-days .m-row {
+  gap: 4px;
+}
+.mk .m-days button {
+  font-size: 13px;
+  padding: 6px 9px;
+}
+.mk .m-scenario {
+  align-items: flex-start;
+  flex-direction: column;
+  padding: 20px;
+}
+.mk .m-scenario strong {
+  font: 700 clamp(20px, 2.2vw, 36px) var(--title);
+}
+.mk .m-stats b,
+.mk .m-stats small {
+  display: block;
+}
+.mk .m-stats b {
+  margin-top: 8px;
+  font: 700 22px var(--title);
+}
+.mk details {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.mk summary {
+  list-style: revert;
+  font-size: 15px;
+  line-height: 1.65;
+}
+.mk pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.mk [role="alert"] {
+  background: #ffe9e2;
+  padding: 16px;
+  color: #862a12;
+}
+.mk .m-foot {
+  position: fixed;
+  bottom: 0;
+  z-index: 4;
+  left: 0;
+  right: 0;
+  text-align: center;
+  background: #211f33;
+  color: white;
+  font:
+    bold 12px/1.4 Arial,
+    sans-serif;
+  padding: 9px 8px;
+}
+.mk .m-print {
+  container-type: inline-size;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  isolation: isolate;
+  position: relative;
+}
+.mk .m-sheet {
+  position: relative;
+  aspect-ratio: 4/5;
+  overflow: hidden;
+}
+.mk .m-sheet > * {
+  position: absolute;
+}
+.mk .m-pattern {
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  z-index: -1;
+}
+.mk .m-logo {
+  left: 7%;
+  top: 5%;
+}
+.mk .word {
+  display: inline-flex;
+  align-items: center;
+  gap: 1cqw;
+  font:
+    400 6cqw/1 "Bodoni Moda",
+    Georgia,
+    serif;
+  letter-spacing: -0.04em;
+}
+.mk .word svg {
+  width: 1em;
+  height: 1em;
+}
+.mk .m-line {
+  top: 16%;
+  left: 7%;
+  right: 7%;
+  z-index: 1;
+}
+.mk .m-line span,
+.mk .m-imprint {
+  font:
+    700 2.95cqw/1.25 Arial,
+    sans-serif;
+  letter-spacing: 0.05em;
+}
+.mk .m-line span {
+  text-transform: uppercase;
+  display: block;
+  margin-bottom: 2cqw;
+}
+.mk .m-line strong {
+  font:
+    400 9.8cqw/0.99 "Bodoni Moda",
+    Georgia,
+    serif;
+  letter-spacing: -0.055em;
+  text-wrap: balance;
+  display: block;
+}
+.mk .m-object {
+  inset: 43% 3% 9%;
+  display: grid;
+  place-items: center;
+}
+.mk .m-object svg,
+.mk .m-frame svg {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+}
+.mk .m-imprint {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: #211f33;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2.15cqw 6cqw;
+}
+.mk .m-imprint svg {
+  width: 4cqw;
+  height: 4cqw;
+}
+.mk .print-A {
+  color: #fff1da;
+  background: radial-gradient(
+    ellipse at 77% 76%,
+    #f6c68a 0,
+    #b96540 29%,
+    #592d21 54%,
+    #341d1b 85%
+  );
+}
+.mk .print-A .m-pattern {
+  opacity: 0.29;
+}
+.mk .print-A .m-line strong {
+  font-style: italic;
+}
+.mk .print-A .m-object:before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 20%;
+  width: 60%;
+  height: 99%;
+  background: linear-gradient(140deg, #ffdd9e, #d8814b22);
+  border-radius: 50cqw 50cqw 0 0;
+}
+.mk .print-A .m-object svg {
+  filter: drop-shadow(2cqw 3cqw 2cqw #3d1b1a66);
+}
+.mk .print-B {
+  background: #e8f0ff;
+  color: #103bab;
+}
+.mk .print-B .m-sheet {
+  background-image:
+    linear-gradient(#1349cb12 1px, transparent 1px),
+    linear-gradient(90deg, #1349cb12 1px, transparent 1px);
+  background-size: 6cqw 6cqw;
+}
+.mk .print-B .m-pattern {
+  opacity: 0.6;
+}
+.mk .print-B .word {
+  font: 700 6cqw var(--title);
+}
+.mk .print-B .m-line strong {
+  font: 700 9cqw/1 var(--title);
+}
+.mk .print-B .m-imprint {
+  background: #123fb8;
+}
+.mk .print-B .m-line span {
+  background: #d2ff78;
+  color: #132a5c;
+  width: fit-content;
+  padding: 0.7cqw 1.4cqw;
+  font-family: monospace;
+}
+.mk .print-C {
+  background: #ffb6cf;
+  color: #32214c;
+}
+.mk .print-C .m-logo {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.mk .print-C .word {
+  font:
+    800 7cqw/1 "Baloo 2",
+    Arial,
+    sans-serif;
+}
+.mk .print-C .m-line {
+  text-align: center;
+  transform: rotate(-4deg);
+}
+.mk .print-C .m-line strong {
+  font:
+    800 10.5cqw/0.93 "Baloo 2",
+    Arial,
+    sans-serif;
+  text-shadow: 0.5cqw 0.7cqw #fff4de;
+}
+.mk .print-C .m-object svg {
+  filter: drop-shadow(0 1.6cqw #40224f3d);
+}
+.mk .motif-1 .m-object {
+  transform: rotate(12deg) scale(0.88);
+}
+.mk .motif-2 .m-object {
+  transform: rotate(-7deg) scale(0.94);
+}
+.mk .motif-1.print-C {
+  background: #b9e9ce;
+}
+.mk .motif-2.print-C {
+  background: #ccbaff;
+}
+.mk .motif-1.print-A {
+  background: radial-gradient(
+    ellipse at 42% 76%,
+    #efcca0,
+    #657160 43%,
+    #17251f 80%
+  );
+}
+.mk .motif-2.print-A {
+  background: radial-gradient(
+    ellipse at 55% 80%,
+    #eebc80,
+    #8a4631 36%,
+    #342018 70%
+  );
+}
+.mk .tall .m-sheet {
+  aspect-ratio: 9/16;
+}
+.mk .tall .m-line {
+  top: 19%;
+}
+.mk .tall .m-line strong {
+  font-size: 11cqw;
+}
+.mk .tall .m-object {
+  inset: 42% 2% 12%;
+}
+.mk .m-banners {
+  grid-template-columns: 1fr 1fr;
+}
+.mk .wide .m-sheet {
+  aspect-ratio: 2/1;
+}
+.mk .wide .m-object {
+  inset: 2% 0 10% 54%;
+}
+.mk .wide .m-line {
+  inset: 24% 42% auto 5%;
+  text-align: left;
+  transform: none;
+}
+.mk .wide .m-line strong {
+  font-size: 5.4cqw;
+}
+.mk .wide .m-line span {
+  font-size: 2cqw;
+  margin-bottom: 0.9cqw;
+}
+.mk .wide .word {
+  font-size: 4cqw;
+}
+.mk .wide .m-logo {
+  left: 5%;
+  transform: none;
+}
+.mk .wide .m-imprint {
+  font-size: 2.2cqw;
+  padding: 1.1cqw 4cqw;
+}
+.mk .wide .m-imprint svg {
+  height: 3cqw;
+}
+.mk .m-ab {
+  max-width: 890px;
+  margin-inline: auto;
+}
+.mk .m-ab h3 {
+  min-height: 60px;
+}
+.mk .m-frame {
+  position: relative;
+  aspect-ratio: 4/5;
+  background: #ebc59c;
+  overflow: hidden;
+  margin-bottom: 9px;
+  border-radius: 10px;
+}
+.mk .frame-B {
+  background: #dce7fb;
+}
+.mk .frame-C {
+  background: #ffcbdd;
+}
+.mk .frame-1 svg {
+  transform: rotate(14deg) scale(0.8);
+}
+.mk .frame-2 svg {
+  transform: scale(1.2);
+}
+.mk .m-frame span {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  text-align: center;
+  padding: 6px;
+  background: #211f33;
+  color: white;
+  font:
+    600 12px Arial,
+    sans-serif;
+}
+@media (max-width: 1120px) {
+  .mk .m-area {
+    padding: 25px 3vw;
+  }
+  .mk nav {
+    padding: 6px 3vw;
+  }
+  .mk nav button {
+    padding: 8px 10px;
+  }
+  .mk .m-grid,
+  .mk .m-stats,
+  .mk .m-frames {
+    gap: 12px;
+  }
+  .mk .m-toolbar .m-options {
+    width: 100%;
+  }
+  .mk .m-frames,
+  .mk .m-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .mk .m-grid,
+  .mk .m-brief {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .mk .m-top span {
+    display: none;
+  }
+  .mk .m-fields label {
+    flex-basis: 135px;
+  }
+  .mk .m-banners {
+    grid-template-columns: 1fr;
+  }
+  .mk nav button {
+    flex: auto;
+  }
+}
+@media (max-width: 640px) {
+  .mk .m-area {
+    padding: 20px 4vw;
+  }
+  .mk .m-top {
+    padding: 8px 4vw;
+  }
+  .mk nav {
+    gap: 3px;
+    padding: 4px 3vw;
+  }
+  .mk nav button {
+    min-height: 40px;
+    font-size: 13px;
+    padding: 6px;
+  }
+  .mk nav svg {
+    display: none;
+  }
+  .mk .m-area > .m-row:first-child label {
+    width: 100%;
+  }
+  .mk .m-toolbar {
+    gap: 10px;
+  }
+  .mk .m-toolbar label {
+    min-width: 135px;
+  }
+  .mk .m-options button {
+    padding: 7px;
+    font-size: 13px;
+    flex: auto;
+  }
+  .mk .m-pair,
+  .mk .m-frames,
+  .mk .m-grid,
+  .mk .m-brief {
+    grid-template-columns: 1fr;
+  }
+  .mk .m-stats > div {
+    padding: 11px;
+  }
+  .mk .m-stats b {
+    font-size: 17px;
+  }
+  .mk .m-channel > * {
+    flex-basis: 100%;
+  }
+  .mk .m-ab h3 {
+    min-height: 0;
+  }
+  .mk .m-frames .m-frame {
+    aspect-ratio: 1;
+  }
+  .mk .m-brief {
+    gap: 7px;
+  }
+  .mk .m-box {
+    padding: 16px;
+  }
+  .mk .m-foot {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mk * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+.mk .m-motif {
+  opacity: 0.54;
+}
+.mk .print-B .m-motif {
+  opacity: 0.36;
+}
+.mk .m-frame .m-motif {
+  color: #39263c;
+  opacity: 0.35;
+}
+.mk .m-line.long strong {
+  font-size: 7.2cqw;
+}
+.mk .wide .m-line.long strong {
+  font-size: 4.6cqw;
+}
+.mk .m-print .m-logo {
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .mk .m-toolbar label {
+    min-width: 100%;
+  }
+  .mk .m-toolbar {
+    gap: 6px;
+  }
+  .mk nav button {
+    font-size: 14px;
+  }
+  .mk .m-options button {
+    min-height: 41px;
+  }
+}
+
+/* Both test arms have the same typography, even when the title length changes. */
+.mk .m-ab .m-line strong {
+  font-size: 7.2cqw;
+}

@@ -431,11 +431,16 @@ function ShopPage({ page, shop, open, fail }: Row) {
     </>
   );
 }
+const Marketing = React.lazy(() => import("./marketing/Marketing"));
 const Studio = React.lazy(() => import("./studio/Studio"));
 function App() {
+  const [marketing, showMarketing] = use(() => location.hash === "#marketing");
   const [studio, openStudio] = use(() => location.hash.startsWith("#estudio/"));
   useEffect(() => {
-    const update = () => openStudio(location.hash.startsWith("#estudio/"));
+    const update = () => {
+      openStudio(location.hash.startsWith("#estudio/"));
+      showMarketing(location.hash === "#marketing");
+    };
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
@@ -566,6 +571,16 @@ function App() {
         </section>
       </main>
     );
+  if (state && marketing)
+    return (
+      <React.Suspense fallback={<p role="status">Carregando marketing…</p>}>
+        <Marketing
+          api={api}
+          paused={state.control.paused}
+          onUnauthorized={() => set(null)}
+        />
+      </React.Suspense>
+    );
   if (state && studio)
     return (
       <React.Suspense fallback={<p role="status">Carregando estúdio…</p>}>
@@ -582,6 +597,13 @@ function App() {
         <div className="line">
           <Brand />
           {studioLink}
+          <a
+            className="studio-entry"
+            href="#marketing"
+            onClick={() => M(false)}
+          >
+            Estúdio de marketing
+          </a>
           <button onClick={() => action("logout")}>Sair</button>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -826,6 +848,13 @@ function App() {
         <Brand />
         <nav>
           {studioLink}
+          <a
+            className="studio-entry"
+            href="#marketing"
+            onClick={() => M(false)}
+          >
+            Estúdio de marketing
+          </a>
           {pages.map((a, i) => {
             const Icon = icons[i];
             return (
