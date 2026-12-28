@@ -14,6 +14,7 @@ interface Env extends Runtime, IdentityBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
+  QA_LOGIN_DIAGNOSTICS_FROM?: string;
   VIEWER_HASH?: string;
   MAX_LEVEL?: string | number;
   FEED_URL?: string;
@@ -254,7 +255,23 @@ async function route(r: Request, e: Env) {
           ? "Leitura"
           : null;
     if (!role || !e.ADMIN_HASH || (access && role !== "Admin")) {
-      await log("Acesso", "Login", "Recusado").run();
+      // Only enrich the existing rejection after Access, CSRF and quota checks.
+      // Do not return the category to the caller or change the credential comparison.
+      const from = access ? Date.parse(e.QA_LOGIN_DIAGNOSTICS_FROM ?? "") : NaN;
+      const elapsed = Date.now() - from;
+      const audit =
+        elapsed >= 0 && elapsed < 15 * 60_000
+          ? {
+              adminBinding:
+                e.ADMIN_HASH == null
+                  ? "binding_ausente"
+                  : typeof e.ADMIN_HASH !== "string" ||
+                      !/^[0-9a-f]{64}$/.test(e.ADMIN_HASH)
+                    ? "formato_invalido"
+                    : "divergente",
+            }
+          : {};
+      await log("Acesso", "Login", "Recusado", audit).run();
       return fail("Acesso recusado", 401);
     }
     const token = crypto.randomUUID() + crypto.randomUUID();

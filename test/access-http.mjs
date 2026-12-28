@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { calendar } from "../src/marketing/plan.ts";
+import { loginQA } from "./login-qa.mjs";
 import { pair, settings } from "./access-fixtures.mjs";
 
 export async function accessHTTP(migrations) {
@@ -37,7 +38,7 @@ export async function accessHTTP(migrations) {
   ).outputFiles[0].text;
   let jwks = 0,
     outbound = 0;
-  const mf = new Miniflare({
+  const options = (bindings) => ({
     ...convertV4MiniflareOptions({
       modules: true,
       script,
@@ -54,9 +55,7 @@ export async function accessHTTP(migrations) {
       bindings: {
         ...env,
         ...qa.vars,
-        ADMIN_HASH: hash(password),
-        VIEWER_HASH: hash(viewer),
-        MAX_LEVEL: 2,
+        ...bindings,
       },
       outboundService: async (req) => {
         if (
@@ -75,6 +74,13 @@ export async function accessHTTP(migrations) {
     }),
     cf: false,
   });
+  const mf = new Miniflare(
+    options({
+      ADMIN_HASH: hash(password),
+      VIEWER_HASH: hash(viewer),
+      MAX_LEVEL: 2,
+    }),
+  );
   try {
     const db = await mf.getD1Database("DB");
     for (const sql of migrations) await db.prepare(sql).run();
@@ -268,6 +274,8 @@ export async function accessHTTP(migrations) {
       assert.equal(jwks, 1);
       assert.equal(outbound, 0);
     });
+    await loginQA(mf, options, request, jwt);
+    assert.equal(outbound, 0);
   } finally {
     await mf.dispose();
   }
