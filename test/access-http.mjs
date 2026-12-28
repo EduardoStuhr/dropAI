@@ -764,6 +764,19 @@ export async function accessHTTP(migrations) {
       assert.equal(r.body.warehouses[0].units, 0);
       assert.equal((await call(decide(r.id))).status, 200);
       assert.equal((await call(cmd("freight", v.id))).status, 409);
+      const validation="/api/eligibility";
+      const result=await request(validation,jwt,session);
+      assert.equal(result.status,200);
+      const [matrix]=(await result.json()).list;
+      assert.equal(matrix.eligible,false);
+      assert.equal(matrix.checks.find(x=>x.key==="stock").type,"Observação");
+      const check={candidate:c.id,snapshot:matrix.snapshot,version:0,id:randomUUID(),action:"review",reason:"gaps"};
+      assert.equal((await request(validation,"",session,check)).status,403);
+      assert.equal((await request(validation,jwt,"",check)).status,401);
+      assert.equal((await request(validation,jwt,session,check,"https://example.invalid")).status,403);
+      assert.equal((await request(validation,jwt,session,{...check,action:"approve"})).status,409);
+      const checked=await Promise.all([check,{...check,id:randomUUID()}].map(b=>request(validation,jwt,session,b)));
+      assert.equal(checked.filter(x=>x.ok).length,1);
       await request("/api/control", jwt, session, {
         key: "paused",
         value: true,
@@ -779,6 +792,12 @@ export async function accessHTTP(migrations) {
         "Vínculo indisponível",
       );
       assert.equal(after.calculation, null);
+      const [stale]=(await(await request(validation,jwt,session)).json()).list;
+      assert.equal(stale.current,false);
+      const withdrawal={...check,id:randomUUID(),version:1,snapshot:stale.snapshot};
+      assert.equal((await request(validation,jwt,session,withdrawal)).status,409);
+      assert.ok((await request(validation,jwt,session,{...withdrawal,action:"revoke",reason:"withdraw"})).ok);
+      clean(JSON.stringify(stale));
       assert.equal(after.logistics.used, 20);
       assert.equal(outbound, 0);
       for (const table of [

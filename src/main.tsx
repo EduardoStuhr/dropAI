@@ -1,3 +1,4 @@
+import { Validation } from "./validation/Validation";
 import { SourcePanel } from "./sources/Panel";
 import { Hub } from "./Hub";
 import React, { useState as use, useEffect } from "react";
@@ -57,6 +58,7 @@ const pages = [
   "Logs e auditoria",
   "Configurações",
   "Pedidos",
+  "Validação comercial",
 ];
 const icons = [
   LayoutDashboard,
@@ -76,6 +78,7 @@ const icons = [
   History,
   Settings2,
   ShoppingBag,
+  ShieldCheck,
 ];
 const money = (x: number) =>
   x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -693,7 +696,7 @@ function App() {
       <aside className={menu ? "shown" : ""}>
         <Brand />
         <nav>
-          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 9, 10, 11, 12, 13, 14, 15].map(
+          {[0, 1, 2, 3, 4, 5, 17, 6, 7, 8, 16, 9, 10, 11, 12, 13, 14, 15].map(
             (i) => {
               const a = pages[i];
               const Icon = icons[i];
@@ -833,10 +836,21 @@ function App() {
               read={read}
             />
           )}
+          {page === 17 && (
+            <Validation
+              api={api}
+              paused={control.paused}
+              read={read}
+              nav={nav}
+            />
+          )}
           {unavailable[page] && (
             <section>
               <h2>{page === 16 ? "Não integrado" : "Sem dados verificados"}</h2>
               <p>{unavailable[page]}</p>
+              {page === 12 && (
+                <button onClick={() => nav(17)}>Ver validação comercial</button>
+              )}
               {page === 9 && (
                 <button onClick={() => nav(10)}>Abrir calculadora</button>
               )}

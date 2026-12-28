@@ -109,6 +109,8 @@ export function inertAnswer(text: string) {
 // Creative briefs are text proposals only. They never enter a facts table.
 export function gapAnswers(t: Row, v: Row): string[] | null {
   if (t.input_policy !== "live-v1") return null;
+  if (v.validation?.blocked)
+    return ["A análise está bloqueada pela decisão do titular."];
   if (v.origin === "Referências revisadas") {
     if (v.tool === "economics")
       return [
