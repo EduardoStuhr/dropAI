@@ -4,7 +4,7 @@
 
 Use um Worker, um D1 e uma senha exclusivos para avaliação. O código público não deve receber bases, dados de clientes, capturas privadas, domínios de instalação, IDs, exportações ou chaves. Recomenda-se tornar o repositório privado antes de compartilhar informações estratégicas.
 
-1. Siga o README para instalar e importar a pesquisa. No banco local descartável, use 0001, 0002 e 0003 nessa ordem. Para testes com dados sintéticos use npm run check, sem importação privada. Em um banco existente, confirme primeiro as tabelas e o histórico de migrações. Use uma cópia privada de wrangler.toml com o nome e o identificador corretos do ambiente. Em QA use credenciais distintas.
+1. Siga o README para instalar e importar a pesquisa. No banco local descartável, use 0001, 0002, 0003 e 0004 nessa ordem. Para testes com dados sintéticos use npm run check, sem importação privada. Em um banco existente, confirme primeiro as tabelas e o histórico de migrações. Use uma cópia privada de wrangler.toml com o nome e o identificador corretos do ambiente. Em QA use credenciais distintas.
 2. Entre como administrador e abra Central de agentes. Em Equipe e chat, selecione NEXUS, marque Fluxo de 7 etapas, escolha Regras locais e peça uma análise de um ID da base. A primeira tarefa elegível é processada no envio. Em Tarefas, use Processar próxima ou deixe o Cron avançar. Prioridade 3 vence a 1. Uma tarefa mais antiga pode ser processada primeiro.
 3. Confira histórico, memória, comunicação, relatórios e aprovações. Acesso de leitura pode consultar todo o conteúdo privado, inclusive conversas e custos. Somente administradores podem gravar. A interface se atualiza em 30 segundos. Consulte tarefas anteriores pela paginação.
 4. A agenda empresarial inicia desligada. Interromper impede novas etapas, inclusive manuais. Uma solicitação já transmitida pode ser concluída e cobrada. Desligar a agenda suspende os lotes diários e preserva tarefas manuais. Desabilitar um agente impede novas execuções dele. Dependências já criadas aguardam até cancelamento, reativação ou vencimento.
@@ -68,3 +68,7 @@ Antes de migrar, interrompa o motor, desligue a agenda e a IA, registre a versã
 [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Pesquisa](https://developers.openai.com/api/docs/guides/tools-web-search/) · [Preços](https://developers.openai.com/api/docs/pricing) · [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) · [Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
 
 [Agents](https://developers.cloudflare.com/agents/) · [Durable Objects](https://developers.cloudflare.com/durable-objects/) · [Workflows](https://developers.cloudflare.com/workflows/) · [Queues](https://developers.cloudflare.com/queues/) · [Cron](https://developers.cloudflare.com/workers/configuration/cron-triggers/) · [D1](https://developers.cloudflare.com/d1/) · [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) · [Workers AI](https://developers.cloudflare.com/workers-ai/configuration/bindings/) · [MCP](https://modelcontextprotocol.io/specification/)
+
+## Revisão comercial 006A
+
+Consulte [validação offline](VALIDATION.md) para a migração 0004, recuperação, atribuição ao titular e análises locais. Nenhum agente toma decisões comerciais.

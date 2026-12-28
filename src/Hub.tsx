@@ -74,7 +74,7 @@ const show = (s: string) => {
               <a href={x.url} target="_blank" rel="noreferrer">
                 {new URL(x.url).hostname} ↗
               </a>{" "}
-              • {when(x.at)} • {x.confidence}
+              • {x.date || when(x.at)} • {x.confidence}
               <br />
               {x.finding}
               <br />
