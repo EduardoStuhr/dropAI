@@ -2,7 +2,14 @@ import { repo } from "./db.ts";
 import { engine, tick } from "./engine.ts";
 import { limits, type Policy } from "./provider.ts";
 import { agents, analyze, validateFeed, type Data, type Row } from "./core.ts";
-import { ready, sync, verifyWebhook, type Shop } from "./shopify.ts";
+import { batchShop, shopRows, shopStatus } from "./shop-store.ts";
+import {
+  ready,
+  verifyWebhook,
+  type Shop,
+  type Kind,
+  ReadError,
+} from "./shopify.ts";
 interface Env extends Shop, Policy {
   DB: D1Database;
   ASSETS: Fetcher;
@@ -59,21 +66,6 @@ async function processJob(e: Env, name: string, cron = false) {
   try {
     if (!(await limit("runs/" + utc(), 40)))
       throw Error("Limite diário atingido");
-    if (name === "Shopify") {
-      const last = await stmt(
-        "SELECT max(rowid) as n FROM events",
-      ).first<number>("n");
-      const snapshot = await sync(e, allowed);
-      await allowed();
-      await e.DB.batch([
-        put("shop", { ...snapshot, at: new Date().toISOString() }),
-        stmt("UPDATE events SET synced=1 WHERE rowid<=?", last ?? 0),
-        log(name, "Sincronizar", "Concluído", { summary: "Leitura completa" }, [
-          "Admin GraphQL",
-        ]),
-      ]);
-      return;
-    }
     const d = await load([
       "Produtos",
       "Ofertas",
@@ -167,8 +159,6 @@ async function route(r: Request, e: Env) {
       !id ||
       id.length > 100 ||
       ![
-        "orders/create",
-        "orders/updated",
         "products/update",
         "inventory_levels/update",
         "products/create",
@@ -183,7 +173,7 @@ async function route(r: Request, e: Env) {
       return fail("Evento recusado", 401);
     await stmt(
       "INSERT OR IGNORE INTO events(id,topic) VALUES(?,?)",
-      id,
+      e.SHOP_DOMAIN + "|" + id,
       topic,
     ).run();
     return json({ ok: true });
@@ -260,6 +250,20 @@ async function route(r: Request, e: Env) {
     await stmt("DELETE FROM sessions WHERE hash=?", sid).run();
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
+  if (path === "/api/shop" && r.method === "GET") {
+    try {
+      return json(
+        await shopRows(
+          e,
+          u.searchParams.get("kind") as Kind,
+          u.searchParams.get("run") || "",
+          Number(u.searchParams.get("offset")),
+        ),
+      );
+    } catch {
+      return fail("Página indisponível");
+    }
+  }
   if (path === "/api/data" && !post) {
     const keys = u.searchParams.getAll("k");
     if (
@@ -274,12 +278,15 @@ async function route(r: Request, e: Env) {
     const [control, shop, logs, approvals, events, usage, lock] =
       await Promise.all([
         get("control"),
-        get("shop"),
+        shopStatus(e),
         stmt(
           "SELECT id,actor,task,status,at,calls,tokens,json_extract(result,'$.summary') as summary,sources FROM activity ORDER BY id DESC LIMIT 100",
         ).all(),
         stmt("SELECT * FROM approvals ORDER BY id DESC LIMIT 50").all(),
-        stmt("SELECT count(*) as n FROM events WHERE synced=0").first("n"),
+        stmt(
+          "SELECT count(*) as n FROM events WHERE synced=0 AND id GLOB ?",
+          (e.SHOP_DOMAIN || "") + "|*",
+        ).first("n"),
         stmt(
           "SELECT coalesce(sum(tokens),0) tokens,coalesce(sum(calls),0) calls FROM activity WHERE at>=date('now')",
         ).first(),
@@ -369,7 +376,19 @@ async function route(r: Request, e: Env) {
       ),
     ]);
     if (!res[0].meta.changes) return fail("Já revisada", 409);
-  } else if (path === "/api/run" && [...agents, "Shopify"].includes(b.actor)) {
+  } else if (path === "/api/run" && b.actor === "Shopify") {
+    if (!ready(e)) return fail("Shopify indisponível", 409);
+    if (!(await limit("shop/" + utc(), 100)))
+      return fail("Limite diário de lotes", 429);
+    try {
+      return json(await batchShop(e, b.run, b.page));
+    } catch (err) {
+      return fail(
+        err instanceof ReadError ? err.message : "Sincronização interrompida",
+        409,
+      );
+    }
+  } else if (path === "/api/run" && agents.includes(b.actor)) {
     try {
       await processJob(e, b.actor);
     } catch {
@@ -415,7 +434,5 @@ export default {
     ]);
     if (c.paused || !c.scheduled) return;
     await processJob(e, "NEXUS", true);
-    if (ready(e) && Math.min(c.level, maxLevel(e)) === 3)
-      await processJob(e, "Shopify", true);
   },
 };

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { analyze, finance, validateFeed } from "../src/core.ts";
-import { verifyWebhook, sync, ready } from "../src/shopify.ts";
+import { verifyWebhook, openReader, ready } from "../src/shopify.ts";
 const p = { "Preço teste R$": 100, "Custo alvo R$": 25, "Frete R$": 10 };
 const h = {
   "Preço ×": 1,
@@ -49,7 +49,12 @@ test("comparação de janelas do ATLAS", () => {
 });
 test("Shopify recusa domínio externo e escopo de escrita", async () => {
   assert.equal(
-    ready({ SHOP_DOMAIN: "example.com", SHOP_TOKEN: "fixture" }),
+    ready({
+      SHOP_READ_ENABLED: "true",
+      SHOP_DOMAIN: "example.com",
+      SHOP_TOKEN: crypto.randomUUID(),
+      SHOP_TOKEN_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(),
+    }),
     false,
   );
   const old = global.fetch;
@@ -63,7 +68,12 @@ test("Shopify recusa domínio externo e escopo de escrita", async () => {
         },
       });
     await assert.rejects(
-      sync({ SHOP_DOMAIN: "example.myshopify.com", SHOP_TOKEN: "fixture" }),
+      openReader({
+        SHOP_READ_ENABLED: "true",
+        SHOP_DOMAIN: "example.myshopify.com",
+        SHOP_TOKEN: crypto.randomUUID(),
+        SHOP_TOKEN_EXPIRES_AT: new Date(Date.now() + 3600000).toISOString(),
+      }).then((c) => c.page("products", null)),
       /escopos/,
     );
   } finally {

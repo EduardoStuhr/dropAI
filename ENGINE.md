@@ -4,7 +4,7 @@
 
 Use um Worker, um D1 e uma senha exclusivos para avaliação. O código público não deve receber bases, dados de clientes, capturas privadas, domínios de instalação, IDs, exportações ou chaves. Recomenda-se tornar o repositório privado antes de compartilhar informações estratégicas.
 
-1. Siga o README para instalar e importar a pesquisa. A migração 0002 é aditiva. Aplique ambas em um banco novo. Em um banco existente, confirme primeiro as tabelas e o histórico de migrações. Use uma cópia privada de wrangler.toml com o nome e o identificador corretos do ambiente. Em QA use credenciais distintas.
+1. Siga o README para instalar e importar a pesquisa. No banco local descartável, use 0001, 0002 e 0003 nessa ordem. Para testes com dados sintéticos use npm run check, sem importação privada. Em um banco existente, confirme primeiro as tabelas e o histórico de migrações. Use uma cópia privada de wrangler.toml com o nome e o identificador corretos do ambiente. Em QA use credenciais distintas.
 2. Entre como administrador e abra Central de agentes. Em Equipe e chat, selecione NEXUS, marque Fluxo de 7 etapas, escolha Regras locais e peça uma análise de um ID da base. A primeira tarefa elegível é processada no envio. Em Tarefas, use Processar próxima ou deixe o Cron avançar. Prioridade 3 vence a 1. Uma tarefa mais antiga pode ser processada primeiro.
 3. Confira histórico, memória, comunicação, relatórios e aprovações. Acesso de leitura pode consultar todo o conteúdo privado, inclusive conversas e custos. Somente administradores podem gravar. A interface se atualiza em 30 segundos. Consulte tarefas anteriores pela paginação.
 4. A agenda empresarial inicia desligada. Interromper impede novas etapas, inclusive manuais. Uma solicitação já transmitida pode ser concluída e cobrada. Desligar a agenda suspende os lotes diários e preserva tarefas manuais. Desabilitar um agente impede novas execuções dele. Dependências já criadas aguardam até cancelamento, reativação ou vencimento.
@@ -22,7 +22,13 @@ O Worker entrega React, autenticação, integrações e Cron em uma origem. O D1
 
 O SDK de Agents e Durable Objects são opções para sessões interativas longas. Workflows pode substituir a recuperação manual em fluxos maiores. Queues passa a fazer sentido com vários consumidores. Por ora o D1 evita um segundo estado distribuído e simplifica as reservas. MCP não foi ligado a servidores externos. O contrato WorkersAIAdapter é somente um ponto de expansão, sem binding, fallback nem consumo de neurônios. Marketing, arte, vídeo e atendimento geram rascunhos ou instruções. Nenhum canal de publicação, geração de mídia ou atendimento ao vivo está ligado.
 
+## Evidência comercial 005A
+
+A execução de ATLAS, MERCURY, TITAN, APOLLO, NEXUS e SENTINEL grava procedência, ressalvas e dependências no resultado da tarefa. A tela de resultado expõe essas distinções. A disponibilidade de um retrato não atribui preços ou estoque a produtos do estudo. O fluxo não transfere o catálogo ao modelo. Os conectores de pesquisa e fornecimento desta etapa são contratos locais com fixtures, sem transporte. Os modos de IA herdados permanecem sujeitos a todos os limites anteriores. Consulte [política comercial](COMMERCIAL.md).
+
 ## Ativação controlada
+
+As instruções a seguir são referência para outra etapa autorizada. Na 005A mantenha integrações desligadas, sem gastos, sem alterar limites, agendas ou ambientes publicados.
 
 Revogue credenciais divulgadas. O proprietário deve criar uma chave restrita em um projeto separado e autorizá-la apenas para o necessário. No painel Cloudflare, abra Workers & Pages, selecione o Worker de avaliação, Settings, Variables and Secrets, Add, tipo Secret, nome OPENAI_API_KEY, cole no campo protegido e publique. Não use a chave em conversa, issue, Git, terminal compartilhado ou variável VITE. Somente após validação e aprovação, repita com outra credencial no Worker estável. Considere que a consulta e os excertos podem ser processados externamente mesmo com store desativado.
 

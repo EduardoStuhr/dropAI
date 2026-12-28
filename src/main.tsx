@@ -45,7 +45,7 @@ const pages = [
   "Concorrentes",
   "Fornecedores",
   "Catálogo Shopify",
-  "Pedidos",
+  "Locais",
   "Estoque",
   "Financeiro",
   "Simulador",
@@ -339,6 +339,95 @@ function Chart({
   );
 }
 const first = ["Piloto", "Hipóteses", "Ranking", "Origem", "Mercados"];
+function ShopPage({ page, shop, open, fail }: Row) {
+  const options: Record<number, string[]> = {
+    6: ["products", "variants"],
+    7: ["locations"],
+    8: shop.policy?.locations ? ["levels", "variants"] : ["variants"],
+  };
+  const labels: Record<string, string> = {
+    products: "Produtos",
+    variants: "Variantes e saldo agregado",
+    locations: "Locais",
+    levels: "Estoque por local",
+  };
+  const [kind, K] = use(options[page][0]),
+    [offset, D] = use(0),
+    [data, S] = use<Row>();
+  const unavailable = page === 7 && !shop.policy?.locations;
+  useEffect(() => {
+    let live = true;
+    if (!unavailable) {
+      S(undefined);
+      api(
+        "shop?kind=" +
+          kind +
+          "&offset=" +
+          offset +
+          "&run=" +
+          encodeURIComponent(shop.run),
+      )
+        .then((x) => {
+          if (live) S(x);
+        })
+        .catch(fail);
+    }
+    return () => {
+      live = false;
+    };
+  }, [offset, kind, shop.run]);
+  return (
+    <>
+      <section>
+        <div className="row">
+          {options[page].map((x) => (
+            <button
+              key={x}
+              className={x === kind ? "active" : ""}
+              onClick={() => {
+                D(0);
+                K(x);
+              }}
+            >
+              {labels[x]}
+            </button>
+          ))}
+        </div>
+        {!shop.policy?.locations && (
+          <p>
+            Locais e quantidades por local indisponíveis sem read_locations.
+          </p>
+        )}
+        <p>
+          Marca ou vendedor não comprova homologação. Quantidade ausente não
+          representa saldo zero.
+        </p>
+        {!unavailable && (
+          <div className="row">
+            <button disabled={!offset} onClick={() => D(offset - 50)}>
+              Lote anterior
+            </button>
+            <small>Lote {offset / 50 + 1}</small>
+            <button disabled={!data?.more} onClick={() => D(offset + 50)}>
+              Próximo lote
+            </button>
+          </div>
+        )}
+      </section>
+      {!unavailable &&
+        (data ? (
+          <Grid
+            key={kind + offset}
+            rows={data.items}
+            label={labels[kind]}
+            open={open}
+          />
+        ) : (
+          <p>Carregando retrato…</p>
+        ))}
+    </>
+  );
+}
 function App() {
   const [state, set] = use<Row | null>(),
     [data, D] = use<Data>({}),
@@ -397,7 +486,7 @@ function App() {
     B(true);
     E("");
     try {
-      await api(path, body);
+      const result = await api(path, body);
       if (path === "logout") {
         set(null);
         D({});
@@ -407,7 +496,17 @@ function App() {
       }
       if (path === "login") await load(first);
       await refresh();
-      N(path === "run" ? "Execução concluída" : "Alteração confirmada");
+      N(
+        body.actor === "Shopify"
+          ? result.replayed
+            ? "Lote já recebido"
+            : result.complete
+              ? "Retrato validado e publicado"
+              : "Lote salvo. Continue a leitura."
+          : path === "run"
+            ? "Execução concluída"
+            : "Alteração confirmada",
+      );
     } catch (e) {
       fail(e as Error);
       if (state) await refresh().catch(fail);
@@ -631,13 +730,21 @@ function App() {
       {control.paused ? "Retomar" : "Interromper"}
     </button>
   );
+  const progress = shop?.last;
+  const resume = progress?.state === "open";
   const sync = (
     <button
       disabled={blocked || !state.connected}
-      onClick={() => action("run", { actor: "Shopify" })}
+      onClick={() =>
+        action("run", {
+          actor: "Shopify",
+          run: resume ? progress.run : crypto.randomUUID(),
+          page: resume ? progress.pages : 0,
+        })
+      }
     >
       <RefreshCw size={14} />
-      Sincronizar
+      {resume ? "Continuar lote" : "Iniciar leitura"}
     </button>
   );
   const inputs = (keys: string[], obj: Row) => (
@@ -852,22 +959,61 @@ function App() {
             <>
               {status(
                 state.connected
-                  ? "Shopify configurada"
-                  : "Shopify desconectada",
-                shop
-                  ? "Último retrato • " +
-                      shop.at +
+                  ? "Leitura configurada • validação por lote"
+                  : "Shopify • leitura desativada",
+                shop?.run
+                  ? "Retrato " +
+                      shop.origin +
+                      " • " +
+                      new Date(shop.at).toLocaleString("pt-BR") +
                       " • " +
                       state.events +
                       " eventos pendentes"
-                  : "Sem dados sincronizados. Consulte Configurações.",
+                  : "Nenhum retrato validado. Pedidos fora do escopo.",
                 sync,
               )}
-              {shop &&
-                grid(
-                  shop[["products", "orders", "productVariants"][page - 6]],
-                  current,
-                )}
+              {progress && (
+                <section>
+                  <h2>Última sincronização</h2>
+                  <p>
+                    {progress.pages} lotes •{" "}
+                    {progress.state === "complete"
+                      ? "Completa"
+                      : progress.state === "failed"
+                        ? "Interrompida"
+                        : "Em preparação"}{" "}
+                    • {progress.points} pontos informados nas páginas
+                  </p>
+                  {progress.error && <p className="neg">{progress.error}</p>}
+                  {progress.resume > Date.now() && (
+                    <p>
+                      Retomar após{" "}
+                      {new Date(progress.resume).toLocaleString("pt-BR")}
+                    </p>
+                  )}
+                  {progress.policy && (
+                    <small>
+                      Concedidos •{" "}
+                      {progress.policy.granted.join(", ") || "nenhum"}
+                      <br />
+                      Ausentes •{" "}
+                      {progress.policy.missing.join(", ") || "nenhum"}
+                      <br />
+                      Excedentes •{" "}
+                      {progress.policy.extra.join(", ") || "nenhum"}
+                    </small>
+                  )}
+                </section>
+              )}
+              {shop?.run && (
+                <ShopPage
+                  key={page + shop.run}
+                  page={page}
+                  shop={shop}
+                  open={O}
+                  fail={fail}
+                />
+              )}
             </>
           )}
           {page === 10 && (
@@ -1042,7 +1188,7 @@ function App() {
                 "Shopify Admin",
                 state.connected
                   ? "Credenciais configuradas. Verifique a sincronização."
-                  : "Configure domínio e segredos no Worker. Apenas leitura.",
+                  : "Desativada até validação segura. Sem acesso a pedidos.",
                 sync,
               )}
               {status(

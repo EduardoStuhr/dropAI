@@ -4,6 +4,17 @@ Central administrativa de pesquisa. React + TypeScript no navegador, Worker com 
 
 Consulte [o motor de agentes](ENGINE.md) para configurar limites, modos de execução, relatórios, diagnóstico e recuperação. A IA começa desligada.
 
+## Verificação isolada 005A
+
+Veja [integrações comerciais, limites e recuperação](COMMERCIAL.md). O código depende do PR #3. O teste padrão usa Node 24, npm, Python 3.11+ e um diretório temporário gravável. Em checkout limpo, sem `.dev.vars`, `STUDY`, credenciais ou arquivos privados, execute
+
+```sh
+npm ci --no-audit --no-fund
+npm run check
+```
+
+A instalação usa o lockfile. Com o cache npm completo, acrescente `--offline` à instalação. O comando de verificação roda typecheck, build, testes de unidade e contrato, segurança, Worker local com Miniflare e recuperação do D1 descartável. Somente a reconciliação privada é opcional. A CI depende da disponibilidade do GitHub Actions para repositório público, sem deploy ou acesso aos ambientes. As instruções de importação e publicação abaixo não fazem parte dessa verificação.
+
 ## Desenvolvimento local
 
 Requisitos: Node 24, Python 3.11+, npm. Execute na raiz. A criação de acesso se recusa a sobrescrever arquivos existentes. Use um diretório de trabalho privado.

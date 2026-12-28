@@ -75,13 +75,11 @@ export function schedule(ops: Row[], now: number) {
         Math.floor(Date.parse(day) / 86400000) % o.frequency === 0,
     )
     .flatMap((o) =>
-      o.times
-        .split(",")
-        .map((at: string, i: number) => ({
-          actor: o.name,
-          at,
-          kind: o.name === "NEXUS" && i ? "Relatório" : "Rotina",
-        })),
+      o.times.split(",").map((at: string, i: number) => ({
+        actor: o.name,
+        at,
+        kind: o.name === "NEXUS" && i ? "Relatório" : "Rotina",
+      })),
     )
     .sort((a, b) => a.at.localeCompare(b.at) || a.actor.localeCompare(b.actor));
   return daily.map((s, i) => ({
@@ -238,8 +236,8 @@ export function local(t: Row, d: Data, context: Row[], metrics: Row) {
         metrics,
         ...context.map((r) => ({
           autor: r.actor,
-          fontes: r.sources?.length || 0,
-          alerta: r.sources?.length
+          fontesExternas: r.sources?.filter((s: Row) => s.url).length || 0,
+          alerta: r.sources?.some((s: Row) => s.url)
             ? "Conferir validade"
             : "Sem evidências externas",
         })),
