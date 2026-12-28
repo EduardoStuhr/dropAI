@@ -63,7 +63,7 @@ async function processJob(e: Env, name: string, cron = false) {
       const last = await stmt(
         "SELECT max(rowid) as n FROM events",
       ).first<number>("n");
-      const snapshot = await sync(e);
+      const snapshot = await sync(e, allowed);
       await allowed();
       await e.DB.batch([
         put("shop", { ...snapshot, at: new Date().toISOString() }),
@@ -218,7 +218,13 @@ async function route(r: Request, e: Env) {
       ))
     )
       return fail("Tente novamente em 10 minutos", 429);
-    const pass = await hash(String(b.password));
+    if (
+      typeof b.password !== "string" ||
+      !b.password ||
+      b.password.length > 512
+    )
+      return fail("Acesso recusado", 401);
+    const pass = await hash(b.password);
     const role =
       pass === e.ADMIN_HASH
         ? "Admin"

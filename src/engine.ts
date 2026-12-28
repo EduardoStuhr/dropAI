@@ -31,26 +31,55 @@ const live =
   "(SELECT NOT json_extract(value,'$.paused') FROM records WHERE name='control')";
 const valid = (s: unknown) =>
   typeof s === "string" && s.trim().length > 0 && s.length <= 1000 && !risky(s);
+// Insert one batch atomically. Never append to an existing manual run, even
+// if two requests with different payloads arrive under the same identifier.
+const columns = [
+  "id",
+  "run",
+  "actor",
+  "sender",
+  "goal",
+  "kind",
+  "mode",
+  "priority",
+  "parents",
+  "created",
+  "due",
+  "deadline",
+  "state",
+  "updated",
+  "market",
+];
+function taskValues(t: Row, c: Row) {
+  const now = Date.now();
+  return {
+    id: t.id,
+    run: t.run,
+    actor: t.actor,
+    sender: t.sender || "Admin",
+    goal: t.goal,
+    kind: t.kind,
+    mode: t.mode,
+    priority: t.priority ?? 1,
+    parents: JSON.stringify(t.parents || []),
+    created: now,
+    due: t.due ?? now,
+    deadline: (t.due ?? now) + day,
+    state:
+      t.mode !== "Local" && c.level === 3 ? "Aguardando aprovação" : "Pendente",
+    updated: now,
+    market: c.market || "Brasil",
+  };
+}
 function enqueue(e: Runtime, t: Row, c: Row) {
-  const { stmt } = repo(e),
-    now = Date.now();
-  return stmt(
-    "INSERT OR IGNORE INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-    t.id,
-    t.run,
-    t.actor,
-    t.sender || "Admin",
-    t.goal,
-    t.kind,
-    t.mode,
-    t.priority ?? 1,
-    JSON.stringify(t.parents || []),
-    now,
-    t.due ?? now,
-    (t.due ?? now) + day,
-    t.mode !== "Local" && c.level === 3 ? "Aguardando aprovação" : "Pendente",
-    now,
-    c.market || "Brasil",
+  const task: Row = taskValues(t, c);
+  return repo(e).stmt(
+    "INSERT OR IGNORE INTO tasks(" +
+      columns.join(",") +
+      ") VALUES(" +
+      columns.map(() => "?").join(",") +
+      ")",
+    ...columns.map((k) => task[k]),
   );
 }
 export async function engine(
@@ -157,12 +186,9 @@ export async function engine(
       ).first())
     )
       return reject("Há agentes do fluxo desativados");
-    if (!(await limit("chat/" + today, 100)))
-      return reject("Limite diário de solicitações", 429);
     const list = b.flow ? steps : [actor];
     const tasks = list.map((a, i) =>
-      enqueue(
-        e,
+      taskValues(
         {
           actor: a,
           mode: b.mode === "Web" && !webActors.includes(a) ? "IA" : b.mode,
@@ -183,7 +209,44 @@ export async function engine(
         c,
       ),
     );
-    await e.DB.batch(tasks);
+    const existing = async () => {
+      const rows = (
+        await stmt(
+          "SELECT id,actor,goal,kind,mode,priority FROM tasks WHERE run=? ORDER BY id",
+          id,
+        ).all<Row>()
+      ).results;
+      if (!rows.length) return null;
+      const matches =
+        rows.length === tasks.length &&
+        rows.every((row, i) =>
+          Object.entries(row).every(
+            ([key, value]) => (tasks[i] as Row)[key] === value,
+          ),
+        );
+      return matches
+        ? ok({ run: id, replayed: true })
+        : reject("Identificador já usado em outra solicitação", 409);
+    };
+    const replay = await existing();
+    if (replay) return replay;
+    if (!(await limit("chat/" + today, 100)))
+      return reject("Limite diário de solicitações", 429);
+    const fields = columns
+      .map((k) => "json_extract(j.value,'$." + k + "')")
+      .join(",");
+    const insert = await stmt(
+      "INSERT INTO tasks(" +
+        columns.join(",") +
+        ") SELECT " +
+        fields +
+        " FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM tasks WHERE run=?) AND " +
+        live,
+      JSON.stringify(tasks),
+      id,
+    ).run();
+    if (!insert.meta.changes)
+      return (await existing()) ?? reject("Interrupção ativa", 409);
     return ok({ run: id });
   } else if (op === "tick") {
     if (c.paused) return reject("Interrupção ativa", 409);
