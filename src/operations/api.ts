@@ -1,3 +1,4 @@
+import { exercise } from "./exercise.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
 import { live, type Store } from "../sources/registry.ts";
@@ -40,6 +41,7 @@ export async function operations(
         orders: null,
         integrated: false,
         transaction: false,
+        training: exercise(),
         orderRead: {
           configured: ordersConfigured(e),
           current: null,

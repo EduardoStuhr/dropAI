@@ -876,6 +876,11 @@ export async function accessHTTP(migrations) {
       const planState=await(await request(proc,jwt,session)).json();
       assert.equal(planState.orders,null);
       assert.equal(planState.steps[0].reviewed,true);
+      assert.equal(planState.training.id,"checkout-pix-qa-001");
+      assert.equal(planState.training.actual.decision,"TESTE EXCLUÍDO");
+      assert.equal(planState.training.providerCalls,0);
+      assert.equal(planState.training.counterfactuals.length,12);
+      assert.equal(planState.training.actual.supplierOrder,false);
       assert.deepEqual(planState.orderRead,{configured:true,current:null,automatic:false});
       const readOrders={op:"readOrders",id:randomUUID(),confirmation:"READ_ORDER_METADATA_ONCE"};
       assert.equal((await request(proc,"",session,readOrders)).status,403);

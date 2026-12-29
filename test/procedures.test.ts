@@ -194,6 +194,11 @@ test("09B • agentes só recebem proposta e lacunas, sem ferramenta de escrita 
     assert.equal(v.operations.transaction, false);
     assert.equal(v.operations.personalData, false);
     assert.ok(v.operations.proposal.length);
+    if (["NEXUS", "TITAN", "APOLLO", "SENTINEL"].includes(actor)) {
+      assert.equal(v.operations.training.case, "checkout-pix-qa-001");
+      assert.equal(v.operations.training.supplierOrder, false);
+      assert.equal(v.operations.training.verdict, "NO-GO");
+    } else assert.equal(v.operations.training, undefined);
     for (const target of [
       "read_orders",
       "refund",
