@@ -52,7 +52,7 @@ export async function accessHTTP(migrations) {
     reads = 0;
   const orderId=randomUUID(), orderSecret=randomUUID(), orderToken=randomUUID();
   let orderCalls=0;
-  const guboSecret=guboKey(), gubo=guboTransport(guboSecret);
+  const guboSecret=guboKey(), gubo=guboTransport(guboSecret,{accented:true});
   const clean = (text) => {
     for (const s of [
       apiKey,
@@ -914,6 +914,8 @@ export async function accessHTTP(migrations) {
       const guboRaw=await sandboxGubo.text();clean(guboRaw);
       assert.ok(!guboRaw.includes("PRIVATE_SKU")&&!guboRaw.includes("PRIVATE_CANARY")&&!guboRaw.includes("00000-100"));
       assert.equal(JSON.parse(guboRaw).quote.options,0);
+      assert.equal(JSON.parse(guboRaw).catalog.rows[0].standardSku,"DROPAI-ECO-ESS01-ALG-ÚNICO");
+      assert.ok(!guboRaw.includes("DROPAI-ECO-ESS01-CRU-U"));
       assert.deepEqual(gubo.calls,["/conexao","/catalogo/variantes?limite=10","/fretes/cotacoes"]);
       assert.equal((await request(proc,jwt,session,guboCmd)).status,429);
       assert.equal(gubo.calls.length,3);

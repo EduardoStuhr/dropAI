@@ -15,7 +15,7 @@ const { env, db } = sandbox();
 seedDraft(db);
 db.exec("UPDATE records SET value=json_set(value,'$.paused',json('false'),'$.scheduled',json('false')) WHERE name='control'");
 const e = { ...env, ...credentials(), ...gates, SHOP_DOMAIN:domain,...guboGates,GUBO_TEST_API_KEY:guboKey() };
-const {send}=transport(e),gubo=guboTransport(e.GUBO_TEST_API_KEY);
+const {send}=transport(e),gubo=guboTransport(e.GUBO_TEST_API_KEY,{accented:true});
 globalThis.fetch = async () => {
   throw Error("egress denied");
 };

@@ -217,3 +217,124 @@ test("Gubo no variant, pending without polling, pause mid-flight and quota", asy
     db.close();
   }
 });
+
+test("Gubo accepts observed NFC ÚNICO standard SKU without rewriting or exposing bound alias", async () => {
+  for (const unlinked of [false, true]) {
+    for (const scenario of ["catalog", "freight_unavailable"]) {
+      const { db, e } = lab();
+      try {
+        const { send, calls } = guboTransport(e.GUBO_TEST_API_KEY, {
+          accented: true,
+          unlinked,
+        });
+        const response = await operations(e, command(scenario), true, send);
+        assert.equal(response.status, 200);
+        const raw = await response.text(),
+          result = JSON.parse(raw),
+          row = result.catalog.rows[0];
+        assert.deepEqual(row, {
+          standardSku: "DROPAI-ECO-ESS01-ALG-ÚNICO",
+          product: "DROPAI-ECO-ESS01",
+          color: "ALG",
+          size: "ÚNICO",
+          available: true,
+          referenceCents: 3347,
+          reason: null,
+        });
+        assert.ok(!raw.includes("DROPAI-ECO-ESS01-CRU-U"));
+        assert.ok(!raw.includes(e.GUBO_TEST_API_KEY));
+        assert.equal(calls.length, scenario === "catalog" ? 2 : 3);
+        assert.equal(result.providerCalls, calls.length);
+        assert.equal(result.catalog.commercialEvidence, false);
+        assert.equal(result.transaction, false);
+        assert.equal(result.supplierOrder, false);
+        assert.equal(result.verdict, "NO-GO");
+      } finally {
+        db.close();
+      }
+    }
+  }
+});
+
+test("Gubo accented SKU rejects confusables, decompositions, controls and code injection", async () => {
+  const variants = [
+    // Even perfectly matching composition is denied for all other Unicode.
+    ...[
+      "U\u0301NICO",
+      "ÚNІCO",
+      "ÚNİCO",
+      "ÚNICO\u202e",
+      "ÚNICO\u200b",
+      "ÚNICO\u0000",
+      " ÚNICO",
+      "ÚNICO\n",
+      "ＵNICO",
+      "único",
+      "ÚNICO<script>",
+      "ÚNICO/..",
+      "ÚNICO?",
+      "ÚNICÓ",
+      "ÚNICO\u00a0",
+      "ÚNICO\u2028",
+      "ÚNICO@x",
+    ].map((size) => (v: any) => {
+      v.tamanho = size;
+      v.sku_padrao = [v.produto, v.cor.codigo, size].join("-");
+    }),
+    (v: any) => {
+      v.produto = "DRОPAI-ECO-ESS01";
+      v.sku_padrao = [v.produto, v.cor.codigo, v.tamanho].join("-");
+    },
+    (v: any) => {
+      v.cor.codigo = "ÁLG";
+      v.sku_padrao = [v.produto, v.cor.codigo, v.tamanho].join("-");
+    },
+    (v: any) => {
+      v.produto = "12345678900";
+      v.sku_padrao = [v.produto, v.cor.codigo, v.tamanho].join("-");
+    },
+    (v: any) => {
+      v.produto = "gubo_test_PRIVATE";
+      v.sku_padrao = [v.produto, v.cor.codigo, v.tamanho].join("-");
+    },
+    (v: any) => {
+      v.produto = "X".repeat(64);
+      v.sku_padrao = [v.produto, v.cor.codigo, v.tamanho].join("-");
+    },
+    (v: any) => {
+      v.sku = "PRIVATE-ÚNICO";
+    },
+    (v: any) => {
+      v.sku = "gubo_live_PRIVATE";
+    },
+    (v: any) => {
+      v.sku = "99999999999";
+    },
+    (v: any) => {
+      v.sku_padrao = "DROPAI-ECO-ESS01-ALG-UNICO";
+    },
+    (v: any) => {
+      v.sku_padrao = "DROPAI-ECO-ESS01-ALG-ÚNICO\u200e";
+    },
+  ];
+  for (const variant of variants) {
+    const { db, e } = lab();
+    try {
+      const { send, calls } = guboTransport(e.GUBO_TEST_API_KEY, {
+        accented: true,
+        variant,
+      });
+      const r = await operations(e, command("freight_unavailable"), true, send);
+      assert.equal(r.status, 409);
+      assert.equal(calls.length, 2);
+      const raw = await r.text();
+      assert.ok(
+        !raw.includes("PRIVATE") &&
+          !raw.includes("DROPAI") &&
+          !raw.includes(e.GUBO_TEST_API_KEY),
+      );
+    } finally {
+      db.close();
+    }
+  }
+});

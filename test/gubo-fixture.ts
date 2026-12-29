@@ -15,6 +15,25 @@ export const command = (scenario = "catalog") => ({
 });
 export function guboTransport(secret: string, options: any = {}) {
   const calls: string[] = [];
+  // Exact sanitized business codes observed in the sandbox (no account ID,
+  // name, key, PII). The response remains a local fixture, not provider proof.
+  const identified = options.accented
+    ? {
+        sku: "DROPAI-ECO-ESS01-CRU-U",
+        sku_padrao: "DROPAI-ECO-ESS01-ALG-ÚNICO",
+        produto: "DROPAI-ECO-ESS01",
+        cor: "ALG",
+        tamanho: "ÚNICO",
+        preco: 3347,
+      }
+    : {
+        sku: "PRIVATE_SKU",
+        sku_padrao: "LAB-PT-M",
+        produto: "LAB",
+        cor: "PT",
+        tamanho: "M",
+        preco: 1234,
+      };
   const reply = (data: any, status = 200, step = "") =>
     Response.json(data, {
       status,
@@ -53,14 +72,14 @@ export function guboTransport(secret: string, options: any = {}) {
     if (path === "/catalogo/variantes?limite=10" && req.method === "GET") {
       const item = {
         objeto: "variante",
-        sku: "PRIVATE_SKU",
-        sku_padrao: "LAB-PT-M",
-        produto: "LAB",
-        cor: { codigo: "PT", nome: "PRIVATE_CANARY" },
-        tamanho: "M",
+        sku: options.unlinked ? identified.sku_padrao : identified.sku,
+        sku_padrao: identified.sku_padrao,
+        produto: identified.produto,
+        cor: { codigo: identified.cor, nome: "PRIVATE_CANARY" },
+        tamanho: identified.tamanho,
         disponivel: !options.unavailable,
         motivo_indisponivel: options.unavailable ? "variante_pausada" : null,
-        preco_unitario_centavos: 1234,
+        preco_unitario_centavos: identified.preco,
         extra: { email: "fixture@example.invalid" },
       };
       options.variant?.(item);
@@ -78,7 +97,7 @@ export function guboTransport(secret: string, options: any = {}) {
         JSON.stringify(body) !==
         JSON.stringify({
           cep: "00000-100",
-          itens: [{ sku: "LAB-PT-M", quantidade: 1 }],
+          itens: [{ sku: identified.sku_padrao, quantidade: 1 }],
           entrega: { preferencia: "mais_barata" },
         })
       )
@@ -92,10 +111,10 @@ export function guboTransport(secret: string, options: any = {}) {
         valida_ate: new Date(Date.now() + 1800000).toISOString(),
         itens: [
           {
-            sku: "PRIVATE_SKU",
-            produto: "LAB",
-            cor: "PT",
-            tamanho: "M",
+            sku: options.unlinked ? identified.sku_padrao : identified.sku,
+            produto: identified.produto,
+            cor: identified.cor,
+            tamanho: identified.tamanho,
             quantidade: 1,
           },
         ],
