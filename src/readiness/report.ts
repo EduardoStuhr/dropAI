@@ -266,7 +266,7 @@ export async function report(e: Runtime, enabled: boolean) {
         source("variant") +
         ".",
       "Dot",
-      "Separar diagnóstico de rota e confirmação da variante. Nenhum reteste sem autorização específica.",
+      "Separar diagnóstico de rota e confirmação da variante. Gubo: sandbox apenas, sem homologação, reserva, pedido, fiscal ou contratação. Nenhum reteste sem autorização específica.",
       "Quota e autorização",
     ),
     check(

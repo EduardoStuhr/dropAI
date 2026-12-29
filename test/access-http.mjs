@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { calendar } from "../src/marketing/plan.ts";
 import { pair, settings } from "./access-fixtures.mjs";
 import { fixture as orderFixture, graphql as orderGraphql } from "./order-read-fixture.ts";
+import { key as guboKey, guboTransport, command as guboCommand } from "./gubo-fixture.ts";
 import { recentOrders } from "../src/operations/orders-read.ts";
 import { nationalFixture } from "./desk-fixture.ts";
 
@@ -51,6 +52,7 @@ export async function accessHTTP(migrations) {
     reads = 0;
   const orderId=randomUUID(), orderSecret=randomUUID(), orderToken=randomUUID();
   let orderCalls=0;
+  const guboSecret=guboKey(), gubo=guboTransport(guboSecret);
   const clean = (text) => {
     for (const s of [
       apiKey,
@@ -58,7 +60,7 @@ export async function accessHTTP(migrations) {
       accessToken,
       refreshToken,
       extra,
-      env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken,
+      env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret,
     ])
       assert.ok(!text.includes(s));
   };
@@ -100,6 +102,7 @@ export async function accessHTTP(migrations) {
         SHOP_CLIENT_ID: randomUUID(),
         SHOP_SECRET: randomUUID(),
         SHOP_READ_ENABLED: "false",
+        GUBO_SANDBOX_ENABLED:"true",GUBO_SCOPE_CONFIRMED:"true",GUBO_TEST_API_KEY:guboSecret,
         SHOP_ORDERS_READ_ENABLED: "true",
         SHOP_ORDERS_PROTECTED_APPROVED: "true",
         SHOP_ORDERS_CLIENT_ID: orderId, SHOP_ORDERS_SECRET: orderSecret,
@@ -107,6 +110,7 @@ export async function accessHTTP(migrations) {
         SHOP_SCOPE_CONFIRMED: "true",
       },
       outboundService: async (req) => {
+        if(req.url.startsWith("https://api.gubo.com.br/v1/")) return gubo.mock(req);
         if(req.url === "https://isolated.myshopify.com/admin/oauth/access_token" && req.method==="POST"){
           const form=new URLSearchParams(await req.text());
           assert.equal(form.get("client_id"),orderId);
@@ -292,7 +296,7 @@ export async function accessHTTP(migrations) {
         for (const v of [
           jwt,
           env.ACCESS_OWNER_SUB,
-          env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken,
+          env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret,
           env.ACCESS_AUD,
           env.ACCESS_TEAM_DOMAIN,
         ])
@@ -900,9 +904,23 @@ export async function accessHTTP(migrations) {
       assert.equal(orderCalls,3);
       assert.equal((await request(proc,jwt,session,readOrders)).status,429);
       assert.equal(orderCalls,3);
+      const guboCmd=guboCommand("freight_unavailable");
+      assert.equal((await request(proc,"",session,guboCmd)).status,403);
+      assert.equal((await request(proc,jwt,"",guboCmd)).status,401);
+      assert.equal((await request(proc,jwt,session,guboCmd,"https://example.invalid")).status,403);
+      assert.equal(gubo.calls.length,0);
+      const sandboxGubo=await request(proc,jwt,session,guboCmd);
+      assert.equal(sandboxGubo.status,200);
+      const guboRaw=await sandboxGubo.text();clean(guboRaw);
+      assert.ok(!guboRaw.includes("PRIVATE_SKU")&&!guboRaw.includes("PRIVATE_CANARY")&&!guboRaw.includes("00000-100"));
+      assert.equal(JSON.parse(guboRaw).quote.options,0);
+      assert.deepEqual(gubo.calls,["/conexao","/catalogo/variantes?limite=10","/fretes/cotacoes"]);
+      assert.equal((await request(proc,jwt,session,guboCmd)).status,429);
+      assert.equal(gubo.calls.length,3);
       const orderState=await(await request(proc,jwt,session)).json();
       assert.equal(orderState.orders,null);
       assert.equal(orderState.orderRead.current,null);
+      assert.equal(orderState.gubo.current,null);assert.equal(orderState.gubo.connected,false);
 
       const validation="/api/eligibility";
       const result=await request(validation,jwt,session);

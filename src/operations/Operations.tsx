@@ -1,3 +1,4 @@
+import { GuboPanel } from "./GuboPanel";
 import { useState, useEffect, useRef } from "react";
 import {
   ListChecks,
@@ -221,6 +222,9 @@ export function Operations({ api, paused, read }: Row) {
           </section>
         )}
       </section>
+      {state?.gubo && (
+        <GuboPanel status={state.gubo} api={api} paused={paused} read={read} />
+      )}
       {state?.training && (
         <section className="proc-training">
           <h2>Exercício de recebimento e fornecedor</h2>

@@ -152,6 +152,17 @@ def exercise(browser, width):
         assert [x["decision"] for x in bodies[before:]]==["review","revoke"]
         assert all(set(x)=={"id","edition","version","stage","decision"} for x in bodies[before:])
         verify("procedures")
+        before=len(bodies)
+        button("Testar frete indisponível Gubo").click()
+        expect(p.get_by_text("Modo teste confirmado nesta consulta",exact=False)).to_be_visible()
+        expect(p.get_by_text("Frete indisponível · cenário documentado",exact=False)).to_be_visible()
+        expect(p.get_by_text("LAB-PT-M",exact=True)).to_be_visible()
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert "PRIVATE_SKU" not in p.locator(".guboPanel").inner_text()
+        assert set(bodies[-1])=={"op","id","confirmation","scenario"}
+        button("Ocultar consulta Gubo").click()
+        expect(p.locator(".guboPanel .orderPreview")).to_have_count(0)
+        print("PASS",width,"Gubo sandbox: catálogo e frete indisponível, sem egress")
         button("Ver exercício dos quatro agentes").click()
         expect(p.get_by_text("checkout-pix-qa-001",exact=False)).to_be_visible()
         expect(p.get_by_text("TESTE EXCLUÍDO",exact=False)).to_be_visible()
