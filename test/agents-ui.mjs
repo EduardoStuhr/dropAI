@@ -6,7 +6,10 @@ import { responseFixture } from "./activation.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { settings } from "./access-fixtures.mjs";
 import { ownerCJ } from "../src/cj-auth.ts";
-const { env } = sandbox();
+import { emptyCatalog, matrix, message, store } from "./profile-fixtures.ts";
+const { env, db } = sandbox();
+env.SHOP_DOMAIN = store;
+emptyCatalog(db);
 // Server fixture only. No bindings are forwarded to the browser.
 const expiry = new Date(Date.now() + 86400000).toISOString();
 env.cjVault = ownerCJ(
@@ -61,6 +64,19 @@ env.CJ_DAILY_POINTS = env.CJ_REQUEST_POINTS = "10";
 globalThis.fetch = async (url, opts) => {
   if (url !== "https://api.openai.com/v1/responses")
     throw Error("Unexpected transport");
+  const b = JSON.parse(opts.body);
+  if (b.input.length === 3 && b.instructions.startsWith("Perfil MERCURY.")) {
+    const x = JSON.parse(b.input[2].output);
+    if (x.products !== 0 || x.locations !== 1 || x.available !== null)
+      throw Error("Unexpected evidence");
+    const [, , , answer, verdict] = matrix.find((row) => row[0] === "MERCURY");
+    const fail = JSON.parse(b.input[0].content).objective === "Teste de recusa";
+    return Response.json({
+      status: "completed",
+      usage: { input_tokens: 302, output_tokens: 57 },
+      output: [message(fail ? "<b>Conteúdo recusado</b>" : answer, verdict)],
+    });
+  }
   return responseFixture(url, opts);
 };
 for await (const line of createInterface({ input: process.stdin })) {

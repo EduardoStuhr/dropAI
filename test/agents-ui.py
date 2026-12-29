@@ -67,7 +67,26 @@ def exercise(browser, width):
             entry.get_by_text("Evidência sintética", exact=False).first.wait_for()
         assert p.locator(".entry:has(.ac-step)").count() == 3
         verify("etapas")
+        button("Equipe e chat").click()
+        p.locator(".roster button").filter(has_text="MERCURY").click()
+        p.get_by_label("Modo de análise").select_option("Assistida")
+        p.get_by_label("Ferramenta autorizada").select_option("catalog")
+        for goal in ["Resuma o retrato da loja", "Teste de recusa"]:
+            p.get_by_label("Objetivo da análise").fill(goal)
+            button("Preparar para revisão").click()
+            button("Confirmar e executar").click()
+            entry = p.locator(".entry").filter(has_text=goal)
+            entry.get_by_text("Ferramenta solicitada", exact=True).wait_for()
+            if goal == "Teste de recusa":
+                entry.locator(".neg").filter(has_text="R2 · resposta · Texto bloqueado por segurança").wait_for()
+                assert entry.locator(".delivery").count() == 0
+                assert "Conteúdo recusado" not in p.locator("body").inner_text()
+            else:
+                entry.get_by_text("Resposta validada", exact=True).wait_for()
+                assert "0 níveis de estoque e 1 local — disponibilidade N/D" in entry.locator(".delivery").inner_text()
+        verify("mercury")
         button("Conectividade").click()
+        p.get_by_text("R2 · resposta · Texto bloqueado por segurança", exact=False).first.wait_for()
         p.get_by_text("Saldo N/D").wait_for()
         verify("conectividade")
         button("Preparar emissão").click()
@@ -85,7 +104,7 @@ def exercise(browser, width):
         verify("cj")
         button("Preparar teste de texto").click()
         assert p.get_by_label("Modo de análise").input_value() == "Sonda"
-        print(width, "OK • 10 perfis, plano, distribuição, 2 etapas, conectividade, emissão e C4 interceptadas, zero rede")
+        print(width, "OK • 10 perfis, plano, distribuição, MERCURY válido e recusado, conectividade, emissão e C4 interceptadas, zero rede")
     except Exception:
         print(errors, external, p.locator("body").inner_text()[-700:])
         raise
