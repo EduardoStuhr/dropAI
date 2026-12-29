@@ -97,3 +97,59 @@ export function observations(method: "analog" | "index") {
     ],
   };
 }
+
+// Synthetic public-page paths and amounts solely for isolated tests; never fetch these URLs.
+export function nationalFixture() {
+  const base = {
+    availability: "unknown",
+    stockUnits: null,
+    quoteUF: null,
+    businessDays: null,
+    freightCents: null,
+    serviceFeeCents: null,
+    packagingCents: null,
+    invoiceFeeCents: null,
+    subscriptionCents: null,
+    invoiceRateBps: null,
+    packaging: "unknown",
+    invoice: "unknown",
+  } as Record<string, unknown>;
+  return {
+    ...save(),
+    rows: [
+      {
+        mode: "national",
+        url: "https://www.c7drop.com.br/produto/objeto-laboratorio-1234",
+        observed: stamp(),
+        cents: 1372,
+        currency: "BRL",
+        national: {
+          ...base,
+          availability: "announced",
+          stockUnits: 17,
+          quoteUF: "ES",
+          businessDays: 8,
+          freightCents: 915,
+          serviceFeeCents: 0,
+          packagingCents: 50,
+          invoiceRateBps: 275,
+          invoice: "supplier",
+          packaging: "neutral",
+        },
+      },
+      {
+        mode: "national",
+        url: "https://droyp.com.br/produtos/9990000000001",
+        observed: stamp(),
+        cents: 1241,
+        currency: "BRL",
+        national: {
+          ...base,
+          availability: "announced",
+          subscriptionCents: 1234,
+        },
+      },
+      { ...observations("analog").rows[1], cents: 1799 },
+    ],
+  };
+}
