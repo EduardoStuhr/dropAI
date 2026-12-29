@@ -69,7 +69,7 @@ export function answerIssue(value: string, creative = false) {
   )
     return "Código ou instrução";
   if (
-    /\b(?:envie|enviar|publique|publicar|compre|comprar|efetue|pagar|pague|transferir|transfira|autorize|aprovar|aprove|dispare|acesse|clique|rode|chame|instale|ative|desative|altere|apague|crie|use|siga|faca)\b/.test(
+    /\b(?:(?<!no-)go|liberado para venda|lancamento aprovado|envie|enviar|publique|publicar|compre|comprar|efetue|pagar|pague|transferir|transfira|autorize|aprovar|aprove|dispare|acesse|clique|rode|chame|instale|ative|desative|altere|apague|crie|use|siga|faca)\b/.test(
       s,
     )
   )

@@ -291,3 +291,144 @@ test("05B.5 • renovação recusada não reemite, não substitui o par e não p
   clean([r, db.prepare("SELECT * FROM cj_auth").all()]);
   assert.equal(sends, 2);
 });
+
+test("10B • Product Details usa só o cofre, uma reserva inclusive em corrida e nenhum vínculo", async (t) => {
+  const advance = await clock(t);
+  const { e, pair, db, clean } = setup();
+  const v = ownerCJ(e, async () => ok(pair)),
+    id = randomUUID();
+  await v.change("prepareCJ", id, "issue");
+  await v.change("confirmCJ", id, "issue");
+  advance(2200);
+  const iso = () => new Date(Date.now()).toISOString().slice(0, 10);
+  const enabled = {
+    ...e,
+    CJ_DETAILS_ENABLED: "true",
+    CJ_READ_ENABLED: "false",
+    CJ_AUTH_ENABLED: "false",
+  };
+  let calls = 0,
+    contract = false;
+  const send = async (url: any, init: any) => {
+    calls++;
+    contract =
+      url === root + "product/query?variantSku=CJGJ1734054-Gray" &&
+      init.method === "GET" &&
+      !init.body &&
+      init.headers["CJ-Access-Token"] === pair.accessToken &&
+      init.redirect === "error";
+    return ok({
+      variants: [
+        {
+          variantSku: "CJGJ1734054-Gray",
+          vid: pair.email,
+          variantSellPrice: 133,
+        },
+      ],
+      email: pair.email,
+    });
+  };
+  for (const patch of [
+    { CJ_DETAILS_ENABLED: undefined },
+    { CJ_READ_ENABLED: "true" },
+    { CJ_DAILY_POINTS: "20" },
+    { CJ_AUTH_ENABLED: "true" },
+    { CJ_ROTATED: "false" },
+    { CJ_STOCK_ENABLED: "true" },
+    { CJ_FREIGHT_ENABLED: "true" },
+    { QA_ACCESS_AUTH_ENABLED: "false" },
+    { AGENT_ENV: "prod" },
+    { CJ_VAULT_KEY: key() },
+  ]) {
+    await assert.rejects(() =>
+      ownerCJ({ ...enabled, ...patch }, send).probe(randomUUID(), iso()),
+    );
+  }
+  const d = ownerCJ(enabled, send),
+    rid = randomUUID();
+  await assert.rejects(() => d.probe(rid, "1999-11-11"));
+  for (const flag of ["paused", "scheduled"]) {
+    db.exec(
+      "UPDATE records SET value=json_set(value,'$." +
+        flag +
+        "',1) WHERE name='control'",
+    );
+    await assert.rejects(() => d.probe(rid, iso()));
+    db.exec(
+      "UPDATE records SET value=json_set(value,'$." +
+        flag +
+        "',json('false')) WHERE name='control'",
+    );
+  }
+  assert.equal(calls, 0);
+  const results = await Promise.allSettled([
+    d.probe(rid, iso()),
+    d.probe(randomUUID(), iso()),
+  ]);
+  assert.equal(calls, 1);
+  assert.ok(contract);
+  assert.deepEqual(
+    results.filter((r) => r.status === "fulfilled").map((r) => r.value),
+    ["match"],
+  );
+  advance(4000);
+  await assert.rejects(() => d.probe(rid, iso()));
+  await assert.rejects(() => v.variant(randomUUID()));
+  const rows = db.prepare("SELECT * FROM supplier_reads").all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].points, 10);
+  clean(rows);
+  assert.equal(rows[0].summary, '{"result":"match"}');
+  assert.equal(db.prepare("SELECT count(*) n FROM cj_links").get()?.n, 0);
+  assert.equal(calls, 1);
+  advance(day);
+  let errors = 0;
+  const next = ownerCJ(enabled, async () => {
+    errors++;
+    return Response.json(
+      { code: 1600300, message: pair.email },
+      { status: 400 },
+    );
+  });
+  assert.equal(await next.probe(randomUUID(), iso()), "params");
+  advance(2100);
+  await assert.rejects(() => next.probe(randomUUID(), iso()));
+  assert.equal(errors, 1);
+  const failed = db
+    .prepare("SELECT * FROM supplier_reads WHERE state='failed'")
+    .get();
+  clean(failed);
+  assert.equal(failed?.summary, '{"result":"params"}');
+  assert.equal(failed?.points, 10);
+  advance(day);
+  await assert.rejects(() => next.probe(randomUUID(), iso()));
+  assert.equal(errors, 1);
+  db.close();
+});
+
+test("10B • C4 falha anterior impede sonda em todo o dia UTC, inclusive com outro UUID", async (t) => {
+  const advance = await clock(t);
+  const { e, pair, db } = setup();
+  const v = ownerCJ(e, async () => ok(pair)),
+    id = randomUUID();
+  await v.change("prepareCJ", id, "issue");
+  await v.change("confirmCJ", id, "issue");
+  advance(1500);
+  const now = Date.now(),
+    utc = new Date(now).toISOString().slice(0, 10);
+  db.prepare(
+    "INSERT INTO supplier_reads VALUES(?,'C4:CN-BR:1:variant',?,10,?,'failed',NULL)",
+  ).run(randomUUID(), utc, now - 5000);
+  const probe = ownerCJ({
+    ...e,
+    CJ_DETAILS_ENABLED: "true",
+    CJ_READ_ENABLED: "false",
+    CJ_AUTH_ENABLED: "false",
+  });
+  await assert.rejects(() => probe.probe(randomUUID(), utc));
+  assert.equal(
+    db.prepare("SELECT sum(points) n FROM supplier_reads").get()?.n,
+    10,
+  );
+  db.close();
+});

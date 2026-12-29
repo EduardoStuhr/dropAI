@@ -1,5 +1,11 @@
 // Capability created only after Access and the independent Admin session.
 // Never expose an unseal primitive, a generic URL, or provider replies to agents.
+import {
+  c4Sku,
+  detailScope,
+  detailCheck,
+  type DetailResult,
+} from "./cj-variant.ts";
 import { CJError, cjJSON, readCJ, root, type CJ } from "./cj.ts";
 import {
   check,
@@ -14,6 +20,7 @@ import type { Row } from "./core.ts";
 import type { IdentityBindings } from "./access.ts";
 
 export interface CJBindings {
+  CJ_DETAILS_ENABLED?: string;
   CJ_API_KEY?: string;
   CJ_VAULT_KEY?: string;
   CJ_AUTH_ENABLED?: string;
@@ -112,6 +119,7 @@ export function ownerCJ(e: Env, send: typeof fetch = fetch) {
   const auth = configured && e.CJ_AUTH_ENABLED === "true";
   const read =
     configured &&
+    e.CJ_DETAILS_ENABLED !== "true" &&
     e.CJ_READ_ENABLED === "true" &&
     e.CJ_DAILY_POINTS === "10" &&
     e.CJ_REQUEST_POINTS === "10";
@@ -504,5 +512,89 @@ export function ownerCJ(e: Env, send: typeof fetch = fetch) {
       throw err;
     }
   }
-  return { status, change, variant, logisticsStatus, logistics };
+  // Exclusive, opt-in QA window. Uses the same ten-point bucket as variant/query.
+  const manual = `${live} AND (SELECT json_extract(value,'$.scheduled')=0 FROM records WHERE name='control')`;
+  const detailEnabled =
+    configured &&
+    e.CJ_DETAILS_ENABLED === "true" &&
+    e.CJ_READ_ENABLED === "false" &&
+    !auth &&
+    e.CJ_STOCK_ENABLED !== "true" &&
+    e.CJ_FREIGHT_ENABLED !== "true" &&
+    e.CJ_DAILY_POINTS === "10" &&
+    e.CJ_REQUEST_POINTS === "10";
+  async function probe(id: string, utc: string) {
+    check(
+      detailEnabled &&
+        uuid.test(id) &&
+        utc === iso(Date.now()) &&
+        (await available()),
+    );
+    const last = await lastPair();
+    check(last && !modeFor(last, Date.now()));
+    const pair = await open(last);
+    check(token(pair.access));
+    const now = Date.now();
+    const claim = await stmt(
+      `INSERT OR IGNORE INTO supplier_reads(id,scope,day,points,started,state)
+      SELECT ?,?,?,10,?,'pending' WHERE ${manual}
+      AND NOT EXISTS(SELECT 1 FROM supplier_reads WHERE day=? OR started>? OR state='pending')
+      AND NOT EXISTS(SELECT 1 FROM cj_auth WHERE state='pending' OR started>? OR finished>?)
+      AND ?=(SELECT id FROM cj_auth WHERE started IS NOT NULL ORDER BY started DESC LIMIT 1)`,
+      id,
+      detailScope,
+      utc,
+      now,
+      utc,
+      now - 1100,
+      now - 1100,
+      now - 1100,
+      last.id,
+    ).run();
+    check(claim.meta.changes === 1);
+    let result: DetailResult = "interrupted";
+    if (
+      (await stmt("SELECT 1 WHERE " + manual).first()) &&
+      iso(Date.now()) === utc &&
+      last.expires > Date.now() + minute
+    ) {
+      const signal = AbortSignal.timeout(8000);
+      result = await detailCheck(
+        () =>
+          send(root + "product/query?variantSku=" + c4Sku, {
+            method: "GET",
+            redirect: "error",
+            signal,
+            headers: { "CJ-Access-Token": pair.access },
+          }),
+        signal,
+      );
+    }
+    const saved = await stmt(
+      "UPDATE supplier_reads SET state=?,summary=? WHERE id=? AND scope=? AND state='pending' AND " +
+        live,
+      result === "match" ? "complete" : "failed",
+      JSON.stringify({ result }),
+      id,
+      detailScope,
+    ).run();
+    if (!saved.meta.changes) {
+      await stmt(
+        "UPDATE supplier_reads SET state='failed' WHERE id=? AND scope=? AND state='pending'",
+        id,
+        detailScope,
+      ).run();
+      return "interrupted" as const;
+    }
+    return result;
+  }
+  return {
+    status,
+    change,
+    variant,
+    logisticsStatus,
+    logistics,
+    detailEnabled,
+    probe,
+  };
 }

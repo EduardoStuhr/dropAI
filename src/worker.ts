@@ -1,3 +1,4 @@
+import { readiness } from "./readiness/api.ts";
 import { operations } from "./operations/api.ts";
 import { editorial } from "./editorial/api.ts";
 import { atelier } from "./atelier/api.ts";
@@ -183,6 +184,15 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   const lab = laboratory(e);
+  if (path === "/api/readiness" || path === "/api/cj-details") {
+    if (u.search) return fail("Consulta indisponível", 400);
+    return readiness(
+      e,
+      post ? b : null,
+      access && titular,
+      path === "/api/cj-details",
+    );
+  }
   if (["/api/editorial", "/api/procedures"].includes(path) && u.search)
     return fail("Consulta indisponível", 400);
   if (path === "/api/procedures")
@@ -329,7 +339,10 @@ async function route(r: Request, e: Env) {
       e.AI_SPEND_CONFIRMED === "true"
     );
     const { CJ_API_KEY, CJ_VAULT_KEY, ...rest } = e;
-    const cjVault = access && titular ? ownerCJ(e) : undefined;
+    const vault = access && titular ? ownerCJ(e) : undefined;
+    const cjVault = vault
+      ? { status: vault.status, change: vault.change, variant: vault.variant }
+      : undefined;
     return engine(
       { ...rest, viewer: role !== "Admin", legacyLocked, cjVault },
       post ? b : null,

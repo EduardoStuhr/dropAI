@@ -26,7 +26,7 @@ def exercise(browser, width):
             if path == "/api/state":
                 return r.fulfill(json=dict(role="Admin", control=dict(level=2, paused=False, scheduled=False),
                                            realOnly=True, level=2, logs=[]))
-            if path in ("/api/sources", "/api/eligibility", "/api/atelier","/api/editorial","/api/procedures"):
+            if path in ("/api/sources", "/api/eligibility", "/api/atelier","/api/editorial","/api/procedures","/api/readiness"):
                 body = r.request.post_data_json
                 if body:
                     bodies.append(body)
@@ -152,6 +152,29 @@ def exercise(browser, width):
         assert [x["decision"] for x in bodies[before:]]==["review","revoke"]
         assert all(set(x)=={"id","edition","version","stage","decision"} for x in bodies[before:])
         verify("procedures")
+        nav("Prontidão")
+        expect(p.get_by_text("NO-GO",exact=True)).to_be_visible()
+        expect(p.locator(".audit10 details")).to_have_count(15)
+        p.locator(".audit10 summary").first.press("Enter")
+        expect(p.get_by_text("Worker · requisição atual",exact=True)).to_be_visible()
+        verify("readiness")
+        button("Agentes").click()
+        expect(p.locator(".auditProfiles b")).to_have_count(10)
+        verify(None)
+        button("Histórico").click()
+        expect(p.get_by_text("Pré REAL ONLY",exact=False)).to_be_visible()
+        verify(None)
+        button("Diagnóstico CJ").click()
+        expect(p.get_by_text("Sonda bloqueada",exact=False)).to_be_visible()
+        expect(button("Confirmar sonda única · 10 pontos")).to_have_count(0)
+        verify("diagnostic")
+        with p.expect_download() as file:
+            button("Exportar JSON").click()
+        audit=json.loads(file.value.path().read_text())
+        assert audit["verdict"]=="NO-GO" and audit["release"] is False
+        assert len(audit["profiles"])==10 and len(audit["areas"])==15 and len(bodies)==before+2
+        assert not errors,errors
+        print("PASS",width,"NO-GO, dez agentes, diagnóstico bloqueado e exportação privada sem envio")
         print("PASS",width,"procedimentos, revisão e retirada sem pedidos ou efeitos externos")
         print("PASS",width,"agenda, roteiro, estilo, revisão e renovação de consentimento")
         print("PASS",width,"matriz, decisões, cinco páginas × três direções, histórico e zero egress")

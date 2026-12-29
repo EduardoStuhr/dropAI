@@ -36,7 +36,7 @@ export type Runtime = Lab &
   Policy &
   Shop &
   CJ & {
-    cjVault?: ReturnType<typeof ownerCJ>;
+    cjVault?: Pick<ReturnType<typeof ownerCJ>, "status" | "change" | "variant">;
     DB: D1Database;
     AI_ASSISTED_ENABLED?: string;
     AI_ROTATED?: string;

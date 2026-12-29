@@ -243,3 +243,75 @@ export async function readVariant(
     return fail("network");
   }
 }
+
+// Route diagnostic only. Never return a product, identifiers, prices or provider text.
+export const detailScope = "diagnostic:product-query:v1";
+export const detailResults = {
+  match: "HTTP 200 · CJ 200 · SKU exato em variants • somente rota",
+  params: "HTTP 400 · CJ 1600300 · parâmetros recusados",
+  parameters: "CJ 1600300 · parâmetros recusados",
+  auth: "HTTP 401/403 · acesso recusado",
+  quota: "Limite de pontos ou frequência",
+  transport: "Falha de transporte",
+  timeout: "Tempo esgotado",
+  envelope: "Resposta inválida ou acima do limite",
+  provider: "Falha HTTP ou de negócio",
+  missing: "Sem SKU exato em variants",
+  duplicate: "SKU exato duplicado",
+  interrupted: "Interrompida • conferir estado",
+} as const;
+export type DetailResult = keyof typeof detailResults;
+export async function detailCheck(
+  request: () => Promise<Response>,
+  signal: AbortSignal,
+): Promise<DetailResult> {
+  try {
+    const response = await request();
+    if (response.redirected || [401, 403].includes(response.status))
+      return "auth";
+    if (response.status === 429) return "quota";
+    const x: unknown = await bounded(response);
+    if (signal.aborted) return "timeout";
+    if (!object(x)) return "envelope";
+    if (x.code === 1600300)
+      return response.status === 400 ? "params" : "parameters";
+    if (
+      [429, 16900500, 1600200, 1600201].includes(
+        Number.isSafeInteger(x.code) ? (x.code as number) : -1,
+      )
+    )
+      return "quota";
+    if (response.status !== 200 || x.code !== 200 || x.result !== true)
+      return "provider";
+    if (
+      ("success" in x && x.success !== true) ||
+      x.error != null ||
+      x.errors != null ||
+      x.errorCode != null ||
+      !object(x.data)
+    )
+      return "envelope";
+    const items = x.data.variants;
+    if (!Array.isArray(items) || items.length > 200) return "envelope";
+    let matches = 0;
+    for (const v of items) {
+      if (
+        !object(v) ||
+        typeof v.variantSku !== "string" ||
+        !v.variantSku.length ||
+        v.variantSku.length > 200 ||
+        v.variantSku.trim() !== v.variantSku
+      )
+        return "envelope";
+      if (v.variantSku === c4Sku) matches++;
+    }
+    return matches === 1 ? "match" : matches ? "duplicate" : "missing";
+  } catch (error) {
+    if (
+      signal.aborted ||
+      (error instanceof Error && error.name === "TimeoutError")
+    )
+      return "timeout";
+    return error instanceof C4Failure ? "envelope" : "transport";
+  }
+}

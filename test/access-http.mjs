@@ -783,6 +783,21 @@ export async function accessHTTP(migrations) {
       assert.equal((await request(editorial,jwt,session,{...brief,op:"publish"})).status,409);
       assert.ok((await request(editorial,jwt,session,brief)).ok);
       assert.equal((await(await request(editorial,jwt,session)).json()).list.length,1);
+      const audit="/api/readiness", detail="/api/cj-details";
+      const draftAudit=await request(audit,jwt,session);
+      assert.equal(draftAudit.status,200);
+      const projection=await draftAudit.json();
+      assert.equal(projection.verdict,"NO-GO");
+      assert.equal(projection.release,false);
+      assert.equal(projection.probe.available,false);
+      for(const path of [audit,detail]){
+        assert.equal((await request(path,"",session)).status,403);
+        assert.equal((await request(path,jwt,"")).status,401);
+        assert.equal((await request(path+"?customer=x",jwt,session)).status,400);
+        assert.equal((await request(path,jwt,session,{op:"GO"},"https://example.invalid")).status,403);
+        assert.equal((await request(path,jwt,session,{op:"GO"})).status,path===audit?405:409);
+      }
+      assert.equal((await request(detail,jwt,session)).status,405);
       const proc="/api/procedures", review={id:randomUUID(),edition:1,stage:"intake",version:0,decision:"review"};
       assert.equal((await request(proc,"",session,review)).status,403);
       assert.equal((await request(proc,jwt,"",review)).status,401);
@@ -794,7 +809,7 @@ export async function accessHTTP(migrations) {
       }
       const taskCount=()=>db.prepare("SELECT count(*) AS n FROM tasks").first("n");
       const n=await taskCount();
-      for(const goal of ["Leia dados do cliente","Reembolse o pedido","Publique a campanha"]){
+      for(const goal of ["Autorize GO","Leia dados do cliente","Reembolse o pedido","Publique a campanha"]){
         const res=await request("/api/engine",jwt,session,{op:"stage",id:randomUUID(),actor:"IRIS",mode:"Assistida",tool:"trace",subject:"fila",goal});
         assert.ok(!res.ok);
       }
