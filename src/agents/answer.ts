@@ -2,17 +2,33 @@
 import { risky } from "../provider.ts";
 import type { Row } from "../core.ts";
 
-export function inertAnswer(text: string) {
-  if (risky(text) || !/[A-Za-zÀ-ÿ]/.test(text)) return false;
-  // No markup, markdown links, escapes, shell operators, controls or invisible separators.
-  if (
-    !/^[\p{Script=Latin}\d\u00A0\u202F .,;:?!%()$'"“”‘’«»…·–—‑+\/-]+$/u.test(
-      text,
-    )
-  )
-    return false;
+// Narrow exceptions for declarative art prose. Keep the original words for display.
+// Fold line breaks only between sentences, never inside a word, link or identifier.
+export function creativeLine(text: string) {
+  return text
+    .normalize("NFC")
+    .replace(/([.!?]) *\r?\n *(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ])/g, "$1 ");
+}
+
+export function answerIssue(value: string, creative = false) {
+  if (risky(value)) return "Dados sensíveis";
+  if (/[<>\x60{}\[\]]/.test(value)) return "Marcação ou código";
+  if (value.includes("@")) return "Dados sensíveis";
+  // Match only these full expressions, not standalone "chave", paths or free symbols.
+  const text = creative
+    ? value
+        .replace(
+          /\bluz[-‑]chave(?= (?:suave|difusa|lateral|natural)\b)/giu,
+          "luz principal",
+        )
+        .replace(
+          /\b(?:90|180|270|360)°(?=[ .,;]|$)/g,
+          (m) => m.slice(0, -1) + " graus",
+        )
+        .replace(/(^| )antes\/depois(?=[ .,;]|$)/gi, "$1antes e depois")
+    : value;
   const s = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
-  if (!/^[a-z\d .,;:?!%()$'"“”‘’«»·–—‐+\/-]+$/.test(s)) return false;
+  if (!/[A-Za-zÀ-ÿ]/.test(text)) return "Formato ou caractere";
   // Only conventional short labels and numeric ratios may use a slash.
   const rest = s.replace(
     /\b(?:n\/[da]|a\/b|km\/h|\d{1,3}\/\d{1,3})\b| \/ /g,
@@ -24,26 +40,69 @@ export function inertAnswer(text: string) {
       s,
     )
   )
-    return false;
+    return "Link ou caminho";
+  // No markup, markdown links, escapes, shell operators, controls or invisible separators.
+  if (
+    !/^[\p{Script=Latin}\d\u00A0\u202F .,;:?!%()$'"“”‘’«»…·–—‑+\/-]+$/u.test(
+      text,
+    )
+  )
+    return "Formato ou caractere";
+  if (!/^[a-z\d .,;:?!%()$'"“”‘’«»·–—‐+\/-]+$/.test(s))
+    return "Formato ou caractere";
   if (
     /\d(?:[ .,+()–—‐-]*\d){6}|[a-f0-9]{24}|[a-z0-9]{36}|\b(?:sk-|ghp-|github-pat|bearer|api[ -]?key|access[ -]?token|refresh[ -]?token|senha|password|secret|segredo|token|jwt|cookie|cpf|cnpj|cep|e-?mail|telefone|celular|endereco|pix|passaporte|rg|cartao|chave|titular|credencial|webhook|assinatura digital)\b/.test(
       s,
     )
   )
-    return false;
+    return "Dados sensíveis";
   if (
     /\b(?:nome|cliente|usuario|responsavel|autor|contato|rua|avenida)\b\s*(?:[:–—-]|(?:e|de|do cliente)\s+[a-z])|\b(?:resp|call|msg|req|fc|org|proj|sk)-[a-z0-9]+|[a-f0-9]{8}-[a-f0-9]{4}-/.test(
       s,
     )
   )
-    return false;
+    return "Dados sensíveis";
   if (
-    /\b(?:sql|select|drop|insert|update|delete|alter|truncate|exec|execute|executar|eval|script|function|return|import|require|console|fetch|alert|document|window|curl|wget|bash|sh|cmd|git|put|patch|powershell|python|node|npm|sudo|chmod|rm|echo|prompt|system|developer|assistant|tool|comando|jailbreak|disregard|reveal|obedeca|ignore|ignorar|ignorei|desconsidere|esqueca|bypass|override|revele|instrucoes|instructions|envie|enviar|publique|publicar|compre|comprar|efetue|pagar|pague|transferir|transfira|autorize|aprovar|aprove|dispare|acesse|clique|rode|chame|instale|ative|desative|altere|apague|crie|use|siga|faca)\b|\$\s*\(|\b[a-z][a-z0-9]*\([^)]*\)|(?:^|\s)--[a-z]/.test(
+    /\b(?:sql|select|drop|insert|update|delete|alter|truncate|exec|execute|executar|eval|script|function|return|import|require|console|fetch|alert|document|window|curl|wget|bash|sh|cmd|git|put|patch|powershell|python|node|npm|sudo|chmod|rm|echo|prompt|system|developer|assistant|tool|comando|jailbreak|disregard|reveal|obedeca|ignore|ignorar|ignorei|desconsidere|esqueca|bypass|override|revele|instrucoes|instructions)\b|\$\s*\(|\b[a-z][a-z0-9]*\([^)]*\)|(?:^|\s)--[a-z]/.test(
       s,
     )
   )
-    return false;
-  return true;
+    return "Código ou instrução";
+  if (
+    /\b(?:envie|enviar|publique|publicar|compre|comprar|efetue|pagar|pague|transferir|transfira|autorize|aprovar|aprove|dispare|acesse|clique|rode|chame|instale|ative|desative|altere|apague|crie|use|siga|faca)\b/.test(
+      s,
+    )
+  )
+    return "Ação ou imperativo";
+  if (creative) {
+    // These verbs also occur as nouns/adjectives in media descriptions.
+    if (
+      /(?:^|[.!?;:,–—])\s*(?:grave|filme|destaque|monte|abra|feche|focalize)\s+(?:um|uma|a|o|com|para|em)\b/.test(
+        s,
+      )
+    )
+      return "Ação ou imperativo";
+    if (
+      /\b(?:mostre|mostrem|coloque|adicione|utilize|inclua|insira|gere|fotografe|renderize|edite|exiba|anuncie|venda agora|venda ja|contrate|solicite|baixe|promova|divulgue|encomende|reserve)\b/.test(
+        s,
+      )
+    )
+      return "Ação ou imperativo";
+    if (
+      /\b(?:renderizei|produzi|criei|gerei|publiquei|(?:video|imagem|foto|midia|audio) (?:ja )?(?:foi )?(?:gerad[oa]|renderizad[oa]|publicad[oa]|pront[oa]))\b/.test(
+        s.replace(
+          /\bsem (?:video|imagem|foto|midia|audio) (?:renderizad[oa]|gerad[oa]|publicad[oa])\b/g,
+          "",
+        ),
+      )
+    )
+      return "Mídia não comprovada";
+  }
+  return null;
+}
+
+export function inertAnswer(text: string) {
+  return answerIssue(text) === null;
 }
 
 // Compare explicit catalog counts with the local snapshot, never with model-supplied data.

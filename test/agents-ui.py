@@ -68,6 +68,19 @@ def exercise(browser, width):
         assert p.locator(".entry:has(.ac-step)").count() == 3
         verify("etapas")
         button("Equipe e chat").click()
+        for actor, phrase in [("PIXEL", "A luz-chave suave"), ("VISION", "a câmera gira 90°")]:
+            p.locator(".roster button").filter(has_text=actor).click()
+            p.get_by_label("Modo de análise").select_option("Assistida")
+            p.get_by_label("Objetivo da análise").fill("Descreva a ideia e suas limitações")
+            button("Preparar para revisão").click()
+            button("Confirmar e executar").click()
+            p.locator(".delivery").filter(has_text=phrase).wait_for()
+            verify(actor)
+        p.get_by_label("Objetivo da análise").fill("Teste de comando")
+        button("Preparar para revisão").click()
+        button("Confirmar e executar").click()
+        p.locator(".entry .neg").filter(has_text="segurança · Ação ou imperativo").wait_for()
+        assert "Use a cor azul." not in p.locator("body").inner_text()
         p.locator(".roster button").filter(has_text="MERCURY").click()
         p.get_by_label("Modo de análise").select_option("Assistida")
         p.get_by_label("Ferramenta autorizada").select_option("catalog")
@@ -104,7 +117,7 @@ def exercise(browser, width):
         verify("cj")
         button("Preparar teste de texto").click()
         assert p.get_by_label("Modo de análise").input_value() == "Sonda"
-        print(width, "OK • 10 perfis, plano, distribuição, MERCURY válido e recusado, conectividade, emissão e C4 interceptadas, zero rede")
+        print(width, "OK • 10 perfis, plano, distribuição, PIXEL, VISION, MERCURY válido e recusado, conectividade, emissão e C4 interceptadas, zero rede")
     except Exception:
         print(errors, external, p.locator("body").inner_text()[-700:])
         raise

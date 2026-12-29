@@ -98,3 +98,27 @@ export function message(answer: string, verdict: string) {
     ],
   };
 }
+
+// Invented descriptions for the reported objectives. Only the usage counts are historical.
+export const creativeCases = [
+  {
+    actor: "PIXEL",
+    goal: "Proponha uma direção visual textual para o organizador de mala com as limitações das evidências.",
+    answer:
+      "A luz-chave suave destaca os volumes do organizador sobre fundo claro.\r\nAs referências não confirmam material ou acabamento.",
+    usage: [
+      [319, 19, 79],
+      [370, 66, 124],
+    ],
+  },
+  {
+    actor: "VISION",
+    goal: "Descreva um conceito audiovisual textual e suas limitações sem afirmar resultados de vendas.",
+    answer:
+      "A cena abre sobre a mala e a câmera gira 90° até o detalhe do fecho.\nO som grave acompanha o corte, sem previsão de vendas.",
+    usage: [
+      [313, 19, 77],
+      [364, 53, 113],
+    ],
+  },
+] as const;

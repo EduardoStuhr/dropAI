@@ -4,6 +4,24 @@
 
 **Registro histórico da 05B.1.** A versão implementa os transportes externos e o encadeamento das ferramentas. A verificação desta entrega ocorreu em laboratório, com interceptação de rede. Acesso à API, saldo, rotação, identidade e resultados comerciais continuam sem homologação. Nenhum gasto novo, deploy, login em loja, emissão de credencial, ajuste de conta ou migração remota nesta entrega.
 
+## PIXEL e VISION 05B.8
+
+**28/12/2026 · Base [#15](https://github.com/EduardoStuhr/dropAI/pull/15) em `437803dae42504489fcb14c02f504e6ffeb2b607`.** A coordenação confirmou oito perfis em QA e duas recusas de segurança na segunda rodada. O registro anterior não identifica o trecho nem o motivo específico. Os [exemplos](test/profile-fixtures.ts) são inventados, sem reconstruir a resposta real. Os dois objetivos informados já passaram no filtro de entrada da base.
+
+- Somente PIXEL e VISION em Assistida recebem orientação para uma narrativa declarativa, curta, hipotética e com uma limitação das evidências. A meta de 240 caracteres não altera o limite de validação de 320. A leitura segue restrita a uma ferramenta e uma referência. O texto não é executável.
+- O tratamento de saída reconhece quebras entre frases, ângulos usuais de câmera, antes/depois e expressões restritas de iluminação como luz-chave suave. O texto passa pelos filtros após a normalização. Não há reescrita de uma saída recusada. A categoria fixa distingue dados sensíveis, marcação, link, formato, código ou instrução, ação ou imperativo e alegação de mídia produzida. A triagem é heurística. Não registrar saída recusada, trechos correspondentes, identificadores externos ou credenciais.
+- Reproduzir com `node --experimental-strip-types --test test/agent-contract.test.ts`, `WRANGLER_SEND_METRICS=false STUDY='' npm run check` e `CHROMIUM=/caminho/do/chromium python3 test/agents-ui.py`. Nos dois testes de mala, os contadores históricos simulam 79 + 124 micros USD para PIXEL e 77 + 113 para VISION. Não há despesa neste ensaio.
+- **Revisão posterior do Dot.** Após auditoria e autorização de QA, conferir sessão de titular, pausa e saldo dos limites antes de qualquer execução. Testar somente PIXEL e VISION em novas tarefas Assistida com `evidence:mala`, uma confirmação por vez e sem alterar tetos. Comparar texto, limitações e fonte local. Conferir as duas reservas, o custo estimado e o estado final. Em recusa, preservar a categoria e parar sem repetição automática. Não repetir os oito sucessos, a sonda ou C4. Reversão para o bundle do #15 em pausa, sem migração ou reset.
+
+### Capacidades externas fora desta correção
+
+| Capacidade | Próxima decisão independente |
+|---|---|
+| Web | Avaliar autorização específica de busca, custo por chamada e validação de citações antes de qualquer ativação. ATLAS continua documental. |
+| Imagem | PIXEL entrega descrição. Para render, validar direitos dos insumos, adaptador, custo máximo, armazenamento privado e revisão humana. |
+| Vídeo | VISION entrega conceito textual. Para render, definir modelo, duração, direitos de áudio e imagem, limite de custo e aprovação do arquivo. |
+| Pedidos | A leitura atual da Shopify não cobre pedidos. Avaliar finalidade, LGPD, escopos mínimos e ambiente de testes em decisão separada. Escrita, pagamento e atendimento externo exigem autorização própria. |
+
 ## Contrato de texto 05B.7
 
 **28/12/2026 · Base [#14](https://github.com/EduardoStuhr/dropAI/pull/14) em `8ab2f1ec86776e7e37d09d3377a498a2b70ab2f7`.** A coordenação informou que o QA completou o retrato Shopify e a autenticação CJ. A variante C4 continua pendente. No MERCURY, a ferramenta foi solicitada e a segunda rodada falhou com o diagnóstico antigo. Sem a saída original, a causa exata permanece indeterminada. No #14, o laboratório reproduziu a rejeição de frases válidas com dois-pontos, travessão, N/D e a palavra “nome”. Os testes desta revisão são sintéticos, sem conexão a provedores.

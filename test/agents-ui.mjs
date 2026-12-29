@@ -6,7 +6,13 @@ import { responseFixture } from "./activation.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { settings } from "./access-fixtures.mjs";
 import { ownerCJ } from "../src/cj-auth.ts";
-import { emptyCatalog, matrix, message, store } from "./profile-fixtures.ts";
+import {
+  creativeCases,
+  emptyCatalog,
+  matrix,
+  message,
+  store,
+} from "./profile-fixtures.ts";
 const { env, db } = sandbox();
 env.SHOP_DOMAIN = store;
 emptyCatalog(db);
@@ -65,6 +71,26 @@ globalThis.fetch = async (url, opts) => {
   if (url !== "https://api.openai.com/v1/responses")
     throw Error("Unexpected transport");
   const b = JSON.parse(opts.body);
+  const creative = creativeCases.find((x) =>
+    b.instructions.startsWith("Perfil " + x.actor + "."),
+  );
+  if (creative && b.input.length === 3) {
+    if (JSON.parse(b.input[2].output).subject !== "mala")
+      throw Error("Unexpected evidence");
+    const input = JSON.parse(b.input[0].content);
+    const answer =
+      input.objective === "Teste de comando"
+        ? "Use a cor azul."
+        : creative.answer;
+    return Response.json({
+      status: "completed",
+      usage: {
+        input_tokens: creative.usage[1][0],
+        output_tokens: creative.usage[1][1],
+      },
+      output: [message(answer, "sem_prova")],
+    });
+  }
   if (b.input.length === 3 && b.instructions.startsWith("Perfil MERCURY.")) {
     const x = JSON.parse(b.input[2].output);
     if (x.products !== 0 || x.locations !== 1 || x.available !== null)
