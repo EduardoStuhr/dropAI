@@ -26,7 +26,7 @@ def exercise(browser, width):
             if path == "/api/state":
                 return r.fulfill(json=dict(role="Admin", control=dict(level=2, paused=False, scheduled=False),
                                            realOnly=True, level=2, logs=[]))
-            if path in ("/api/sources", "/api/eligibility", "/api/atelier","/api/editorial","/api/procedures","/api/readiness"):
+            if path in ("/api/sources", "/api/eligibility", "/api/atelier","/api/editorial","/api/procedures","/api/readiness","/api/desk"):
                 body = r.request.post_data_json
                 if body:
                     bodies.append(body)
@@ -174,6 +174,39 @@ def exercise(browser, width):
         assert audit["verdict"]=="NO-GO" and audit["release"] is False
         assert len(audit["profiles"])==10 and len(audit["areas"])==15 and len(bodies)==before+2
         assert not errors,errors
+        nav("Mesa e tech")
+        expect(p.get_by_text("Sem rascunhos vinculados",exact=False)).to_be_visible()
+        verify("desk")
+        button("Abrir pesquisa").click()
+        from datetime import datetime,timezone,timedelta
+        br=(datetime.now(timezone.utc)-timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M")
+        p.get_by_label("SKU da variante").fill("LAB-31")
+        p.get_by_label("URL pública").fill("https://www.amazon.com.br/dp/B0000000XX")
+        p.get_by_label("Observado em Brasília").fill(br)
+        p.get_by_label("Preço em BRL").fill("28,75")
+        button("Salvar para revisão").press("Enter")
+        p.get_by_label("Conferi as páginas",exact=False).check()
+        button("Revisar e aceitar referência").click()
+        p.get_by_label("ID numérico do produto",exact=False).fill("12345")
+        p.get_by_label("Criação manual",exact=False).fill(br)
+        p.get_by_label("Conferi o comprovante",exact=False).check()
+        button("Vincular rascunho existente").click()
+        expect(p.get_by_text("Rascunho confirmado na leitura",exact=False)).to_be_visible()
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        button("Vitrine privada").click()
+        button("Explorar coleção").click()
+        p.get_by_text("Ver ficha e brief",exact=False).click()
+        expect(p.get_by_text("Reel · roteiro de 15 segundos")).to_be_visible()
+        assert not p.locator(".deskStore img, .deskStore a, .deskStore form").count()
+        assert "999.99" not in p.locator(".deskStore").inner_text()
+        verify("private-card")
+        button("Pesquisa por SKU").click()
+        button("Revogar").click()
+        expect(p.get_by_text("LAB-31 · Revogado")).to_be_visible()
+        button("Vitrine privada").click()
+        expect(p.get_by_text("Sem rascunhos vinculados",exact=False)).to_be_visible()
+        assert not errors, errors
+        print("PASS",width,"pesquisa privada, conferência, DRAFT sintético, ficha e revogação")
         print("PASS",width,"NO-GO, dez agentes, diagnóstico bloqueado e exportação privada sem envio")
         print("PASS",width,"procedimentos, revisão e retirada sem pedidos ou efeitos externos")
         print("PASS",width,"agenda, roteiro, estilo, revisão e renovação de consentimento")

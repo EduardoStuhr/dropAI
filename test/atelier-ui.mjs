@@ -1,3 +1,5 @@
+import {desk} from "../src/desk/registry.ts";
+import {seedDraft,domain} from "./desk-fixture.ts";
 import {readiness} from "../src/readiness/api.ts";
 // Private, disposable SQLite only. No server socket or external transport.
 import { createInterface } from "node:readline";
@@ -8,7 +10,8 @@ import { operations } from "../src/operations/api.ts";
 import { editorial } from "../src/editorial/api.ts";
 import { atelier } from "../src/atelier/api.ts";
 const { env, db } = sandbox();
-const e = { ...env, AGENT_ENV: "qa", QA_ACCESS_AUTH_ENABLED: "true" };
+seedDraft(db);
+const e = { ...env, SHOP_DOMAIN:domain, AGENT_ENV: "qa", QA_ACCESS_AUTH_ENABLED: "true" };
 globalThis.fetch = async () => {
   throw Error("egress denied");
 };
@@ -21,6 +24,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     editorial,
     procedures: operations,
     readiness,
+    desk,
   }[path];
   const response = await handler(e, body, true);
   console.log(

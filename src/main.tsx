@@ -1,3 +1,4 @@
+import { Desk } from "./desk/Desk";
 import { Readiness } from "./readiness/Readiness";
 import { Operations } from "./operations/Operations";
 import { Editor } from "./editorial/Editor";
@@ -69,6 +70,7 @@ const pages = [
   "Marketing privado",
   "Operações",
   "Prontidão",
+  "Mesa e tech",
 ];
 const icons = [
   LayoutDashboard,
@@ -93,6 +95,7 @@ const icons = [
   CalendarDays,
   ListChecks,
   FileChartColumn,
+  Store,
 ];
 const money = (x: number) =>
   x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -711,8 +714,8 @@ function App() {
         <Brand />
         <nav>
           {[
-            0, 1, 21, 2, 3, 4, 5, 17, 6, 7, 8, 16, 20, 18, 19, 9, 10, 11, 12,
-            13, 14, 15,
+            0, 1, 21, 22, 2, 3, 4, 5, 17, 6, 7, 8, 16, 20, 18, 19, 9, 10, 11,
+            12, 13, 14, 15,
           ].map((i) => {
             const a = pages[i];
             const Icon = icons[i];
@@ -850,6 +853,9 @@ function App() {
               paused={control.paused}
               read={read}
             />
+          )}
+          {page === 22 && (
+            <Desk api={api} paused={control.paused} read={read} />
           )}
           {page === 21 && (
             <Readiness api={api} paused={control.paused} read={read} />

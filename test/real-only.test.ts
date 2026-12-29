@@ -145,7 +145,7 @@ test("05B.11 • isolamento dos dez perfis, inclusive em QA com dados importados
         }
         count++;
       }
-  assert.equal(count, 34);
+  assert.equal(count, 38);
   assert.equal(validTool("APOLLO", "economics", "base_demo"), false);
   assert.ok(!JSON.stringify(planSchema).includes("base_demo"));
   db.close();

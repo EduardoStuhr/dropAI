@@ -1,3 +1,4 @@
+import { comparison } from "../desk/registry.ts";
 import { laboratory, policy, type Lab } from "../policy.ts";
 import { runShop, syncState } from "../shop-sync.ts";
 import { cachedCJ, publicCJ } from "../cj.ts";
@@ -408,6 +409,13 @@ export async function manual(
           b.cap,
       "Teto ou ferramenta bloqueada",
     );
+    const focused = t.kind === "bench:mesa" && source === "live-v1";
+    const benchmark = focused ? await comparison(e) : null;
+    if (focused)
+      ensure(
+        benchmark && benchmark.reviewedAt <= t.created,
+        "Sem foco vigente. Confira a revisão antes de preparar outra tarefa.",
+      );
     const deps: Row[] = [];
     for (const parent of JSON.parse(t.parents)) {
       const p = await stmt(
@@ -418,6 +426,11 @@ export async function manual(
       ).first<Row>();
       ensure(p, "Dependência pendente");
       const { verdict, items } = JSON.parse(p.result);
+      if (focused)
+        ensure(
+          JSON.stringify(items[0]?.market) === JSON.stringify(benchmark),
+          "A referência da tarefa anterior mudou.",
+        );
       ensure(verdicts.includes(verdict));
       deps.push({
         actor: p.actor,
@@ -450,6 +463,11 @@ export async function manual(
     ensure(claim.meta.changes, "Ocupado, já processado ou pausado");
     let sent = false;
     const guard = async () => {
+      if (focused)
+        ensure(
+          JSON.stringify(benchmark) === JSON.stringify(await comparison(e)),
+          "Foco alterado ou expirado.",
+        );
       ensure(
         Date.now() < until &&
           (await stmt(

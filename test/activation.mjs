@@ -33,7 +33,7 @@ export function responseFixture(url, opts) {
       body.tools ||
       schema.additionalProperties !== false ||
       schema.required.join(",") !== "selection" ||
-      schema.properties.selection.enum.length !== 123
+      schema.properties.selection.enum.length !== 138
     )
       throw Error("plan schema");
     const { objective } = JSON.parse(body.input[0].content);

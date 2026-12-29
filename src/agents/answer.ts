@@ -114,6 +114,22 @@ export const traceAnswers = [
 ];
 export function gapAnswers(t: Row, v: Row): string[] | null {
   if (t.input_policy !== "live-v1") return null;
+  if (v.tool === "bench") {
+    if (!v.market) return ["Sem candidato revisado e compartilhado."];
+    const comparison =
+      v.market.spread === null
+        ? "Só há uma referência pública."
+        : v.market.spread === 0
+          ? "Os valores observados coincidem."
+          : "Os valores observados diferem.";
+    const gaps: Record<string, string> = {
+      ATLAS: "A demanda continua sem prova.",
+      MERCURY: "A equivalência física ainda exige verificação.",
+      TITAN: "Faltam estoque e frete confirmados.",
+      APOLLO: "Faltam custos para calcular a margem.",
+    };
+    return [comparison + " " + gaps[t.actor]];
+  }
   if (v.validation?.blocked)
     return ["A análise está bloqueada por decisão de revisão."];
   if (v.origin === "Referências revisadas") {

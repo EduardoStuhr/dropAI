@@ -1,3 +1,4 @@
+import { comparison } from "../desk/registry.ts";
 import { operationalBoundary } from "../operations/protocol.ts";
 import { creativeContext } from "../editorial/api.ts";
 import { matrices } from "../validation/api.ts";
@@ -14,10 +15,10 @@ import { risky } from "../provider.ts";
 
 export const grants: Record<string, string[]> = {
   NEXUS: ["trace", "evidence"],
-  ATLAS: ["evidence"],
-  MERCURY: ["evidence", "catalog"],
-  TITAN: ["supplier", "catalog", "evidence"],
-  APOLLO: ["economics", "catalog"],
+  ATLAS: ["evidence", "bench"],
+  MERCURY: ["evidence", "catalog", "bench"],
+  TITAN: ["supplier", "catalog", "evidence", "bench"],
+  APOLLO: ["economics", "catalog", "bench"],
   ORION: ["evidence"],
   PIXEL: ["evidence"],
   VISION: ["evidence"],
@@ -25,6 +26,7 @@ export const grants: Record<string, string[]> = {
   SENTINEL: ["trace", "evidence"],
 };
 export const choices: Record<string, string[]> = {
+  bench: ["mesa"],
   trace: ["fila"],
   evidence: ["mala", "cabos", "rolo"],
   catalog: ["retrato"],
@@ -32,6 +34,7 @@ export const choices: Record<string, string[]> = {
   economics: ["mala", "cabos", "rolo"],
 };
 export const descriptions: Record<string, string> = {
+  bench: "Comparar varejo público revisado • sem prova comercial",
   trace: "Contagem de tarefas do próprio fluxo",
   evidence: "Contexto BCB revisado e lacunas de mercado",
   catalog: "Totais limitados do último catálogo completo",
@@ -148,6 +151,7 @@ function compile(readings: readonly Reading[]) {
     for (let j = 0; j < i; j++) {
       if (
         r.tool === "economics" ||
+        (r.tool === "bench" && r.actor === "APOLLO") ||
         r.actor === "SENTINEL" ||
         r.actor === "NEXUS" ||
         (["ORION", "PIXEL", "VISION"].includes(r.actor) &&
@@ -204,6 +208,13 @@ function menu() {
       subject: "fila",
     })),
   );
+  offer(
+    ...["ATLAS", "MERCURY", "TITAN", "APOLLO"].map((actor) => ({
+      actor,
+      tool: "bench",
+      subject: "mesa",
+    })),
+  );
   return plans;
 }
 const plans = menu();
@@ -245,6 +256,18 @@ export async function handle(
     e.AGENT_ENV === "qa" && !laboratory(e) && t.input_policy === "live-v1";
   const operations = operational ? operationalBoundary(t.actor) : undefined;
   const source = { tool: name, subject, ...(operations ? { operations } : {}) };
+  if (name === "bench") {
+    const market =
+      operational && t.mode === "Assistida" ? await comparison(e) : null;
+    return {
+      ...source,
+      origin: "Sem fonte verificada",
+      date: null,
+      market,
+      validUntil: market?.expires ?? null,
+      eligible: false,
+    };
+  }
   if (
     operational &&
     t.mode === "Assistida" &&

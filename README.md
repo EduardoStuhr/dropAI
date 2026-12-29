@@ -1,5 +1,7 @@
 # dropAI
 
+> **11 · Mesa e tech** · [Pesquisa por SKU, vitrine privada, ensaio de conciliação e aceite](DESK.md). 0016 sobre 0015. NO-GO para vendas e produção.
+
 > **10B · NO-GO** · [Relatório, diagnóstico CJ e reversão](READINESS.md). Painel privado em QA, sem lançamento. Sonda desligada por padrão. Sem nova migração.
 
 > **08B e preparação 09B** · [Agenda privada e consentimento](EDITORIAL.md) · [Procedimentos, validação e reversão](PROCEDURES.md). Sobre 0013, mudanças aditivas 0014 e 0015. Nenhuma autorização de operação ou publicação.

@@ -1,0 +1,318 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { sandbox } from "./agent-db.ts";
+import { desk, comparison } from "../src/desk/registry.ts";
+import {
+  sku,
+  product,
+  domain,
+  seedDraft,
+  save,
+  stamp,
+} from "./desk-fixture.ts";
+import { handle, decodePlan } from "../src/agents/tools.ts";
+import { gapAnswers, answerIssue, supported } from "../src/agents/answer.ts";
+import { continuation, payload } from "../src/agents/responses.ts";
+let calls = 0;
+globalThis.fetch = async () => {
+  calls++;
+  throw Error("denied");
+};
+test.after(() => assert.equal(calls, 0));
+function setup() {
+  const { env, db } = sandbox(),
+    e = {
+      ...env,
+      AGENT_ENV: "qa",
+      QA_ACCESS_AUTH_ENABLED: "true",
+      SHOP_DOMAIN: domain,
+    };
+  const run = (b: any) => desk(e, b, true);
+  const list = async () => (await (await run(null)).json()).list;
+  const cmd = (version: number, op: string, props = {}) => ({
+    id: randomUUID(),
+    sku,
+    version,
+    op,
+    ...props,
+  });
+  const approve = (share = true) =>
+    run(cmd(1, "approve", { comparable: true, share }));
+  const link = () =>
+    run(cmd(2, "link", { product, manual: true, created: stamp() - 60000 }));
+  return { e, db, run, list, cmd, approve, link };
+}
+test("11 • origens canônicas, BRL, rejeição de oferta inventada e idempotência de versão", async () => {
+  const { e, db, run, list, cmd, approve } = setup(),
+    b = save(),
+    x = b.rows[0];
+  assert.deepEqual(await list(), []);
+  assert.equal((await desk(e, b, false)).status, 403);
+  assert.equal((await desk({ ...e, AGENT_ENV: "prod" }, b, true)).status, 403);
+  for (const extra of [
+    { url: x.url + "?tag=123" },
+    { url: x.url + "#x" },
+    { url: "https://www.amazon.com.br@localhost/dp/B0000000XX" },
+    { url: "https://127.0.0.1/" },
+    { currency: "USD" },
+    { cents: 0 },
+    { cents: 2.2 },
+    { observed: Date.now() + 1000000 },
+    { observed: 1 },
+    { stock: 3 },
+    { pii: "private" },
+  ])
+    assert.equal((await run({ ...b, rows: [{ ...x, ...extra }] })).status, 409);
+  assert.equal((await run({ ...b, rows: [x, x] })).status, 409);
+  assert.ok((await run(b)).ok);
+  assert.ok((await (await run(b)).json()).replayed);
+  assert.equal((await run({ ...b, sku: "ZZZ-9" })).status, 409);
+  assert.equal(
+    (await run(cmd(1, "approve", { share: true, comparable: false }))).status,
+    409,
+  );
+  const result = await Promise.all([approve(), approve()]);
+  assert.equal(result.filter((r) => r.ok).length, 1);
+  assert.equal((await run({ ...b, id: randomUUID(), version: 2 })).status, 409);
+  assert.equal((await run(cmd(2, "publish"))).status, 409);
+  db.close();
+});
+test("11 • DRAFT comprovado, SKU exato único, retrato ativo e saída sem preço de venda ou estoque", async () => {
+  const { db, run, list, approve, link, cmd } = setup();
+  await run(save());
+  await approve();
+  assert.equal((await link()).status, 409);
+  assert.equal((await list())[0].card, null);
+  const f = seedDraft(db);
+  for (const patch of [
+    { manual: false },
+    { product: "54321" },
+    { created: Date.now() },
+  ])
+    assert.equal(
+      (
+        await run(
+          cmd(2, "link", {
+            product,
+            manual: true,
+            created: stamp() - 60000,
+            ...patch,
+          }),
+        )
+      ).status,
+      409,
+    );
+  assert.ok((await link()).ok);
+  const [entry] = await list();
+  assert.equal(entry.card.title, "Objeto do laboratório");
+  assert.doesNotMatch(
+    JSON.stringify(entry),
+    /999\.99|canary|InventoryItem|gid:|inventoryQuantity/,
+  );
+  assert.equal(db.prepare("SELECT count(*) n FROM shop_rows").get()?.n, 2);
+  db.exec(
+    "UPDATE shop_rows SET body=json_set(body,'$.status','ACTIVE') WHERE kind='products'",
+  );
+  assert.equal((await list())[0].card, null);
+  db.exec(
+    "UPDATE shop_rows SET body=json_set(body,'$.status','DRAFT') WHERE kind='products'",
+  );
+  f.put("variants", "gid://shopify/ProductVariant/1111", {
+    sku: sku.toLowerCase(),
+    product: f.gid,
+  });
+  assert.equal((await list())[0].card, null);
+  db.exec(
+    "DELETE FROM shop_rows WHERE id LIKE '%1111'; UPDATE shop_runs SET started=started-86400000,finished=finished-86400000",
+  );
+  assert.equal((await list())[0].card, null);
+  db.exec(
+    "UPDATE records SET value=json_set(value,'$.paused',1) WHERE name='control'",
+  );
+  assert.equal((await run(save())).status, 409);
+  assert.ok((await run(cmd(3, "revoke"))).ok);
+  assert.equal((await list())[0].linked, false);
+  db.close();
+});
+test("11 • comparativo manual limitado aos quatro perfis, sem vazamento ou veredito comercial", async () => {
+  const { db, e, run, approve, cmd } = setup();
+  const b = save();
+  await run(b);
+  assert.equal(await comparison(e), null);
+  await approve();
+  const actors = ["ATLAS", "MERCURY", "TITAN", "APOLLO"];
+  const plan = decodePlan({
+    selection: actors.map((a) => a + ":bench:mesa").join("+"),
+  });
+  assert.deepEqual(plan[3].after, [0, 1, 2]);
+  for (const actor of actors) {
+    const t = {
+      kind: "bench:mesa",
+      actor,
+      input_policy: "live-v1",
+      mode: "Assistida",
+      goal: "Compare os registros de mesa",
+    };
+    const call = {
+      type: "function_call",
+      name: "bench",
+      call_id: "offline",
+      arguments: '{"subject":"mesa"}',
+    };
+    const v: any = await handle(e, t, call);
+    assert.equal(v.market.spread, 50);
+    assert.equal(v.market.margin, null);
+    assert.equal(v.market.stock, null);
+    const body = continuation(payload(t, "gpt-6-luna", 300, []), call, v, t);
+    assert.doesNotMatch(JSON.stringify(body), /LAB-31|B0000000XX|shopee\.com/);
+    const a = gapAnswers(t, v)![0];
+    assert.equal(answerIssue(a), null);
+    assert.equal(supported({ ...t, evidence: v }, a, "sem_prova"), true);
+    assert.equal(
+      supported({ ...t, evidence: v }, "Margem positiva.", "sem_prova"),
+      false,
+    );
+    await assert.rejects(() => handle(e, { ...t, actor: "PIXEL" }, call));
+  }
+  assert.ok((await run(cmd(2, "reject"))).ok);
+  assert.equal(await comparison(e), null);
+  db.close();
+});
+test("11 • foco posterior revogado não reativa o antigo, expiração e consentimento independente", async (t) => {
+  const { db, e, run, approve, cmd, list } = setup(),
+    now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  await run(save());
+  await approve();
+  assert.ok(await comparison(e));
+  const other = "LAB-32";
+  await run({ ...save(), sku: other });
+  await run({
+    ...cmd(1, "approve", { comparable: true, share: true }),
+    sku: other,
+  });
+  await run({ ...cmd(2, "revoke"), sku: other });
+  assert.equal(await comparison(e), null);
+  t.mock.method(Date, "now", () => now + 7 * 86400000);
+  assert.equal((await list())[1].status, "Expirado");
+  assert.equal(await comparison(e), null);
+  db.close();
+});
+test("11 • duas rodadas interceptadas e quatro agentes, revogação antes e durante a análise", async (t) => {
+  const { engine } = await import("../src/engine.ts");
+  const { quote } = await import("../src/agents/responses.ts");
+  const { message } = await import("./profile-fixtures.ts");
+  const { e, run, cmd, approve, db } = setup();
+  const model = "gpt-6-luna",
+    prior = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = prior;
+  });
+  let attempts = 0;
+  const call = (body: any) => engine(e, body, new URLSearchParams(), true);
+  const execute = async (actor: string, withdraw = false) => {
+    const id = randomUUID();
+    const staged = await call({
+      id,
+      actor,
+      op: "stage",
+      mode: "Assistida",
+      tool: "bench",
+      subject: "mesa",
+      goal: "Compare as referências da mesa",
+    });
+    assert.equal(staged.status, 200);
+    let rounds = 0;
+    globalThis.fetch = async (url, opts) => {
+      assert.equal(String(url), "https://api.openai.com/v1/responses");
+      attempts++;
+      const emit = (row: any) =>
+        Response.json({
+          status: "completed",
+          usage: { input_tokens: 400, output_tokens: 35 },
+          output: [row],
+        });
+      const body = JSON.parse(String(opts?.body));
+      if (++rounds === 1)
+        return emit({
+          type: "function_call",
+          status: "completed",
+          name: "bench",
+          call_id: "lab_bench",
+          arguments: '{"subject":"mesa"}',
+        });
+      assert.equal(rounds, 2);
+      assert.doesNotMatch(
+        JSON.stringify(body),
+        /LAB-31|B0000000XX|shopee\.com/,
+      );
+      assert.equal(JSON.parse(body.input.at(-1).output).market.spread, 50);
+      if (withdraw) assert.ok((await run(cmd(2, "revoke"))).ok);
+      return emit(
+        message(body.text.format.schema.properties.answer.enum[0], "sem_prova"),
+      );
+    };
+    return call({
+      id: id + ":0",
+      op: "execute",
+      model,
+      cap: quote("Assistida", model, 800).total,
+    });
+  };
+  assert.equal((await execute("ATLAS")).status, 409);
+  assert.equal(attempts, 0);
+  assert.ok((await run(save())).ok);
+  assert.ok((await approve()).ok);
+  for (const actor of ["ATLAS", "MERCURY", "TITAN", "APOLLO"]) {
+    const res = await execute(actor);
+    assert.equal(res.status, 200, JSON.stringify(await res.json()));
+  }
+  assert.equal((await execute("TITAN", true)).status, 409);
+  assert.equal((await execute("TITAN")).status, 409);
+  assert.equal(attempts, 10);
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM ledger WHERE charge IS NOT NULL").get()
+      ?.n,
+    10,
+  );
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM tasks WHERE state='Concluída'").get()?.n,
+    4,
+  );
+  db.close();
+});
+test("11 • migração 0016 aditiva sem seed, rollback e preservação de tarefas e leituras", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readFileSync } = await import("node:fs");
+  const db = new DatabaseSync(":memory:");
+  const migration = (i: number) =>
+    db.exec(
+      readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"),
+    );
+  for (let i = 1; i <= 15; i++) migration(i);
+  db.prepare(
+    "INSERT INTO supplier_reads(id,scope,day,points,started,state) VALUES(?,'synthetic','2001-01-01',10,1,'failed')",
+  ).run(randomUUID());
+  db.prepare(
+    "INSERT INTO tasks(id,run,actor,mode) VALUES(?,?,'ATLAS','Local')",
+  ).run(randomUUID(), randomUUID());
+  db.exec("BEGIN");
+  migration(16);
+  db.exec("ROLLBACK");
+  assert.throws(() => db.prepare("SELECT * FROM sku_journal").all());
+  migration(16);
+  migration(16);
+  assert.equal(db.prepare("SELECT count(*) n FROM sku_journal").get()?.n, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM tasks").get()?.n, 1);
+  assert.equal(
+    db.prepare("SELECT sum(points) n FROM supplier_reads").get()?.n,
+    10,
+  );
+  assert.equal(
+    db.prepare("PRAGMA integrity_check").get()?.integrity_check,
+    "ok",
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  db.close();
+});

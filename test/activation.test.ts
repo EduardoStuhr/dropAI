@@ -404,7 +404,7 @@ test("05B.1 • negar versão Shopify sem cabeçalho em leitura guiada", async (
   );
 });
 
-test("05B.10 • esquema estrito e 34 leituras entre as 300 combinações", () => {
+test("11 • esquema estrito e 38 leituras incluindo o comparador de mesa", () => {
   const routes: string[] = planSchema.properties.selection.enum;
   assert.deepEqual(planSchema, {
     type: "object",
@@ -430,7 +430,7 @@ test("05B.10 • esquema estrito e 34 leituras entre as 300 combinações", () =
     assert.deepEqual(body.text.format.schema, planSchema);
     assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 14336);
   }
-  assert.equal(routes.filter((x) => !x.includes("+")).length, 34);
+  assert.equal(routes.filter((x) => !x.includes("+")).length, 38);
   for (const [actor, allowed] of Object.entries(grants))
     for (const [tool, subjects] of Object.entries(choices))
       for (const subject of new Set(Object.values(choices).flat())) {
@@ -490,7 +490,7 @@ test("05B.10 • todo seletor é integral, determinístico e acíclico", () => {
     steps[0].actor = "ADMIN";
     assert.deepEqual(decodePlan({ selection }), original);
   }
-  assert.deepEqual(counts, [34, 51, 31, 7]);
+  assert.deepEqual(counts, [38, 57, 35, 8]);
 });
 
 test("05B.10 • persistência recusa ator duplicado, ciclo, referência futura e pais inválidos", () => {
