@@ -1,5 +1,6 @@
 import type { Row } from "./core.ts";
 export interface Shop {
+  requireVersion?: boolean;
   SHOP_DOMAIN?: string;
   SHOP_CLIENT_ID?: string;
   SHOP_SECRET?: string;
@@ -250,7 +251,7 @@ export async function openReader(
         );
       if (
         query &&
-        res.headers.has("x-shopify-api-version") &&
+        (e.requireVersion || res.headers.has("x-shopify-api-version")) &&
         res.headers.get("x-shopify-api-version") !== VERSION
       )
         throw new ReadError("Shopify • versão divergente", true);

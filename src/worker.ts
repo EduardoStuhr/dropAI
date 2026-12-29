@@ -1,20 +1,15 @@
 import { simulate } from "./sim/api.ts";
 import { marketing } from "./marketing/api.ts";
 import { designReview } from "./studio/decide.ts";
-import { review } from "./reviews.ts";
+import { owner, review } from "./reviews.ts";
 import { repo } from "./db.ts";
 import { engine, tick } from "./engine.ts";
-import { limits, type Policy } from "./provider.ts";
+import { limits } from "./provider.ts";
 import { agents, analyze, validateFeed, type Data, type Row } from "./core.ts";
 import { batchShop, shopRows, shopStatus } from "./shop-store.ts";
-import {
-  ready,
-  verifyWebhook,
-  type Shop,
-  type Kind,
-  ReadError,
-} from "./shopify.ts";
-interface Env extends Shop, Policy {
+import { verifyWebhook, type Kind, ReadError } from "./shopify.ts";
+import { enabled, shopGate, qa, type Runtime } from "./agents/runtime.ts";
+interface Env extends Runtime {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
@@ -311,10 +306,11 @@ async function route(r: Request, e: Env) {
       usage,
       busy: !!lock,
       level: maxLevel(e),
-      connected: ready(e),
+      connected: shopGate(e) && owner(r, e, role),
       feed: !!e.FEED_URL,
       ai: !!(
-        limits(e).enabled &&
+        enabled(e) &&
+        owner(r, e, role) &&
         limits(e).key &&
         limits(e).daily &&
         limits(e).monthly &&
@@ -336,7 +332,20 @@ async function route(r: Request, e: Env) {
   if (path === "/api/engine" && (!post || role === "Admin")) {
     if (post && !(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
-    return engine(e, post ? b : null, u.searchParams);
+    const titular = owner(r, e, role);
+    const legacyLocked = !(
+      titular &&
+      qa(e) &&
+      e.LEGACY_AI_ENABLED === "true" &&
+      e.AI_ROTATED === "true" &&
+      e.AI_SPEND_CONFIRMED === "true"
+    );
+    return engine(
+      { ...e, legacyLocked },
+      post ? b : null,
+      u.searchParams,
+      titular,
+    );
   }
   if (!post || role !== "Admin") return fail("Sem permissão", 403);
   if (path === "/api/control") {
@@ -364,6 +373,14 @@ async function route(r: Request, e: Env) {
         "$." + b.key,
         JSON.stringify(b.value),
       ),
+      ...(b.key === "paused" && b.value
+        ? [
+            stmt(
+              "UPDATE tasks SET state='Cancelada',owner=NULL,error='Interrupção de emergência',updated=? WHERE state='Em execução' AND mode IN ('Assistida','Proposta','Sonda','Pesquisa')",
+              Date.now(),
+            ),
+          ]
+        : []),
       log(role, "Controle • " + b.key, "Concluído", {
         summary: String(changed[b.key]),
       }),
@@ -386,11 +403,17 @@ async function route(r: Request, e: Env) {
     ]);
     if (!res[0].meta.changes) return fail("Já revisada", 409);
   } else if (path === "/api/run" && b.actor === "Shopify") {
-    if (!ready(e)) return fail("Shopify indisponível", 409);
+    if (!owner(r, e, role) || !shopGate(e))
+      return fail(
+        "Shopify exige titular, rotação e escopos confirmados em QA",
+        409,
+      );
     if (!(await limit("shop/" + utc(), 100)))
       return fail("Limite diário de lotes", 429);
     try {
-      return json(await batchShop(e, b.run, b.page));
+      return json(
+        await batchShop({ ...e, requireVersion: true }, b.run, b.page),
+      );
     } catch (err) {
       return fail(
         err instanceof ReadError ? err.message : "Sincronização interrompida",
@@ -425,7 +448,7 @@ export default {
   },
   async scheduled(_event: ScheduledController, e: Env) {
     if (_event.cron !== "15 10 * * *") {
-      await tick(e, true);
+      await tick({ ...e, legacyLocked: true }, true);
       return;
     }
     // Backward compatibility for the original once-a-day research trigger.

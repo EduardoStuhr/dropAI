@@ -1,3 +1,5 @@
+import { Connect, Composer, Step } from "./agents/Control";
+import { Cable } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -18,6 +20,7 @@ const views = [
   "Agenda",
   "Consumo",
   "Relatórios",
+  "Conectividade",
 ];
 const icons = [
   MessagesSquare,
@@ -26,6 +29,7 @@ const icons = [
   CalendarClock,
   Wallet,
   ShieldCheck,
+  Cable,
 ];
 const when = (n: number) =>
   n
@@ -45,6 +49,9 @@ const show = (s: string) => {
     <div className="delivery">
       <small>{r.origin} • validar antes de decidir</small>
       <div>{r.answer}</div>
+      {r.verdict && (
+        <small>Classificação · {r.verdict.replace("_", " ")}</small>
+      )}
       {r.provenance && (
         <details>
           <summary>Procedência e limites</summary>
@@ -96,6 +103,7 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
     [a, A] = useState("NEXUS"),
     [tab, T] = useState(0),
     [busy, B] = useState(false),
+    [inflight, flight] = useState(""),
     [msg, M] = useState(""),
     [text, X] = useState(""),
     [mode, Y] = useState("Local"),
@@ -126,10 +134,19 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
   }, [a, tab, before, control]);
   async function act(op: string, body: Row = {}) {
     B(true);
+    if (op === "execute") flight(body.id);
     E("");
     M("");
     try {
       const r = await api("engine", { op, ...body });
+      if (op === "stage") {
+        X("");
+        D(0);
+      }
+      if (op === "distribute") {
+        D(0);
+        T(1);
+      }
       if (op === "create") {
         X("");
         if (mode === "Local") await api("engine", { op: "tick" });
@@ -139,19 +156,26 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
         return;
       }
       await refresh();
-      if (op !== "create" || !before) S(await load());
+      if (op === "distribute") S(await api("engine"));
+      else if (op !== "create" || !before) S(await load());
       M(
-        op === "tick" && !r.processed
-          ? "Nenhuma tarefa pronta"
-          : op === "create"
-            ? "Solicitação registrada. Acompanhe em Tarefas."
-            : "Alteração registrada",
+        op === "stage"
+          ? "Tarefa registrada. Revise a etapa antes de executar."
+          : op === "probeCJ" && r.value?.cached
+            ? "Referência recuperada do cache."
+            : op === "tick" && !r.processed
+              ? "Nenhuma tarefa pronta"
+              : op === "create"
+                ? "Solicitação registrada. Acompanhe em Tarefas."
+                : "Alteração registrada",
       );
     } catch (e) {
+      S(await load().catch(() => s));
       E((e as Error).message);
       if ((e as Error).message === "401") fail(e);
     } finally {
       B(false);
+      flight("");
     }
   }
   if (!s) return <section>Consultando fila e memória…</section>;
@@ -190,6 +214,9 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
             Dependências {JSON.parse(t.parents).join(", ") || "—"}
             <br />
             {t.model &&
+              !["Assistida", "Proposta", "Pesquisa", "Sonda"].includes(
+                t.mode,
+              ) &&
               [
                 t.model,
                 t.inputs + " entrada",
@@ -199,22 +226,27 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
               ].join(" • ")}
           </small>
         </details>
-        <div className="row">
-          {["Na fila", "Pendente"].includes(t.state) &&
-            action("pause", "Pausar", t.id)}
-          {t.state === "Pausada" && action("resume", "Retomar tarefa", t.id)}
-          {t.state === "Aguardando integração" &&
-            action("retry", "Reavaliar", t.id)}
-          {t.state === "Aguardando aprovação" && (
-            <>
-              {action("approve", "Aprovar análise", t.id)}
-              {action("deny", "Recusar", t.id)}
-            </>
-          )}
-          {!["Concluída", "Cancelada", "Falhou", "Em execução"].includes(
-            t.state,
-          ) && action("cancel", "Cancelar", t.id)}
-        </div>
+        {s.connectivity &&
+        ["Assistida", "Proposta", "Sonda", "Pesquisa"].includes(t.mode) ? (
+          <Step s={s} t={t} act={act} off={off} />
+        ) : (
+          <div className="row">
+            {["Na fila", "Pendente"].includes(t.state) &&
+              action("pause", "Pausar", t.id)}
+            {t.state === "Pausada" && action("resume", "Retomar tarefa", t.id)}
+            {t.state === "Aguardando integração" &&
+              action("retry", "Reavaliar", t.id)}
+            {t.state === "Aguardando aprovação" && (
+              <>
+                {action("approve", "Aprovar análise", t.id)}
+                {action("deny", "Recusar", t.id)}
+              </>
+            )}
+            {!["Concluída", "Cancelada", "Falhou", "Em execução"].includes(
+              t.state,
+            ) && action("cancel", "Cancelar", t.id)}
+          </div>
+        )}
       </div>
     ));
   const more = (
@@ -257,6 +289,30 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
     ));
   return (
     <div className="hub">
+      {s.connectivity?.origin === "Fixture interceptada" && (
+        <div className="ac-demo">
+          Ensaio local · identidade, crédito e respostas sintéticos · sem rede
+          externa
+        </div>
+      )}
+      {inflight && (
+        <div className="line" role="status">
+          Em execução · interromper impede a próxima rodada. Uma chamada já
+          enviada pode gerar custo.
+          <button
+            onClick={async () => {
+              try {
+                await api("engine", { op: "abort", id: inflight });
+                flight("");
+              } catch (e) {
+                E((e as Error).message);
+              }
+            }}
+          >
+            Interromper etapa
+          </button>
+        </div>
+      )}
       <div className="line">
         <div className="row">
           {views.map((v, i) => {
@@ -279,12 +335,44 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
             );
           })}
         </div>
+        {!read && (
+          <button
+            className={control.paused ? "" : "neg"}
+            onClick={async () => {
+              if (
+                control.paused &&
+                !confirm(
+                  "Retomar a fila? Etapas canceladas não serão repetidas.",
+                )
+              )
+                return;
+              try {
+                await api("control", { key: "paused", value: !control.paused });
+                await refresh();
+                S(await load());
+              } catch (e) {
+                E((e as Error).message);
+              }
+            }}
+          >
+            {control.paused ? "Retomar fila" : "Pausa de emergência"}
+          </button>
+        )}
         <button disabled={off || control.paused} onClick={() => act("tick")}>
           Processar próxima <ArrowUpRight size={15} />
         </button>
       </div>
       <div className="signal">
-        <span>OpenAI · {s.diagnosis}</span>
+        <span>
+          OpenAI ·{" "}
+          {s.connectivity
+            ? s.connectivity.ai.ready
+              ? "Configuração habilitada"
+              : s.connectivity.ai.present
+                ? "Binding presente • bloqueado"
+                : "Binding ausente"
+            : s.diagnosis}
+        </span>
         <span>Hoje · {sum(today, "calls")} chamadas</span>
         <span>
           {usd(sum(today, "amount"))} de {usd(config.daily)}
@@ -297,6 +385,21 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
         <div className={"notice " + (error ? "neg" : "")} role="status">
           {busy ? "Salvando…" : error || msg}
         </div>
+      )}
+      {tab === 6 && s.connectivity && (
+        <Connect
+          s={s}
+          act={act}
+          off={off}
+          open={() => {
+            A("NEXUS");
+            T(0);
+            D(0);
+            Y("Sonda");
+            X("");
+            F(false);
+          }}
+        />
       )}
       {tab === 0 && (
         <>
@@ -332,79 +435,111 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
                 <small>{o.model || l.defaultModel}</small>
               </div>
               <p>{p[1]}</p>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  D(0);
-                  act("create", {
-                    actor: a,
-                    id: crypto.randomUUID(),
-                    goal: text,
-                    flow,
-                    mode,
-                    priority,
-                  });
-                }}
-              >
-                <textarea
-                  aria-label="Mensagem"
-                  maxLength={1000}
-                  required
-                  placeholder="Descreva a tarefa. Use P01 para indicar um produto. Não inclua segredos ou dados pessoais."
-                  value={text}
-                  onChange={(e) => X(e.target.value)}
-                />
-                <div className="row">
+              {s.connectivity && (
+                <label>
+                  Modo de análise
                   <select
-                    aria-label="Motor"
+                    aria-label="Modo de análise"
                     value={mode}
-                    onChange={(e) => Y(e.target.value)}
+                    onChange={(e) => {
+                      Y(e.target.value);
+                      F(false);
+                      X("");
+                    }}
                   >
                     <option value="Local">Regras locais</option>
-                    <option value="IA">OpenAI</option>
-                    {(webActors.includes(a) || flow) && (
-                      <option value="Web">OpenAI + web</option>
+                    <option value="Assistida">
+                      Responses • leitura com ferramenta
+                    </option>
+                    {a === "NEXUS" && (
+                      <>
+                        <option value="Proposta">NEXUS • propor plano</option>
+                        <option value="Sonda">Luna • teste de texto</option>
+                      </>
+                    )}
+                    {webActors.includes(a) && (
+                      <option value="Pesquisa">Pesquisa pública • web</option>
                     )}
                   </select>
-                  <select
-                    aria-label="Prioridade"
-                    value={priority}
-                    onChange={(e) => P(+e.target.value)}
+                </label>
+              )}
+              {mode !== "Local" && s.connectivity ? (
+                <Composer
+                  key={a + mode}
+                  actor={a}
+                  s={s}
+                  mode={mode}
+                  goal={text}
+                  setGoal={X}
+                  act={act}
+                  off={off}
+                />
+              ) : (
+                <>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      D(0);
+                      act("create", {
+                        actor: a,
+                        id: crypto.randomUUID(),
+                        goal: text,
+                        flow,
+                        mode,
+                        priority,
+                      });
+                    }}
                   >
-                    {["Baixa", "Normal", "Alta"].map((v, i) => (
-                      <option key={v} value={i + 1}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                  {a === "NEXUS" && (
-                    <label className="row">
-                      <input
-                        type="checkbox"
-                        checked={flow}
-                        onChange={(e) => {
-                          F(e.target.checked);
-                          Y("Local");
-                        }}
-                      />
-                      Fluxo de 7 etapas
-                    </label>
-                  )}
-                  <button
-                    className="primary"
-                    disabled={
-                      !o.enabled || control.paused || off || !text.trim()
-                    }
-                  >
-                    Criar tarefa
-                  </button>
-                </div>
-              </form>
-              <p>
-                {mode === "Local"
-                  ? "A análise usa regras e a base importada. Sem busca atual."
-                  : "Envia contexto selecionado ao provedor quando autorizado. Sem integração, a tarefa aguarda liberação."}
-              </p>
+                    <textarea
+                      aria-label="Mensagem"
+                      maxLength={1000}
+                      required
+                      placeholder="Descreva a tarefa. Use P01 para indicar um produto. Não inclua segredos ou dados pessoais."
+                      value={text}
+                      onChange={(e) => X(e.target.value)}
+                    />
+                    <div className="row">
+                      <select
+                        aria-label="Prioridade"
+                        value={priority}
+                        onChange={(e) => P(+e.target.value)}
+                      >
+                        {["Baixa", "Normal", "Alta"].map((v, i) => (
+                          <option key={v} value={i + 1}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                      {a === "NEXUS" && (
+                        <label className="row">
+                          <input
+                            type="checkbox"
+                            checked={flow}
+                            onChange={(e) => {
+                              F(e.target.checked);
+                              Y("Local");
+                            }}
+                          />
+                          Fluxo de 7 etapas
+                        </label>
+                      )}
+                      <button
+                        className="primary"
+                        disabled={
+                          !o.enabled || control.paused || off || !text.trim()
+                        }
+                      >
+                        Criar tarefa
+                      </button>
+                    </div>
+                  </form>
+                  <p>
+                    {mode === "Local"
+                      ? "A análise usa regras e a base importada. Sem busca atual."
+                      : "Envia contexto selecionado ao provedor quando autorizado. Sem integração, a tarefa aguarda liberação."}
+                  </p>
+                </>
+              )}
               {entries.length ? (
                 entries
               ) : (
@@ -422,7 +557,7 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
                   Dados: p[2].join(", "),
                   "Pesquisa web": webActors.includes(a)
                     ? l.search
-                      ? "Permitida pelo servidor"
+                      ? "Requer validação dos limites"
                       : "Desabilitada"
                     : "Sem permissão",
                   "Última atividade": when(o.last),
@@ -439,6 +574,15 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
                   </div>
                 ))}
               </dl>
+              {s.connectivity && (
+                <>
+                  <h2>Leituras permitidas</h2>
+                  {s.connectivity.grants[a].map((k: string) => (
+                    <p key={k}>{s.connectivity.descriptions[k]}</p>
+                  ))}
+                  <button onClick={() => T(6)}>Ver conectividade</button>{" "}
+                </>
+              )}
               <button onClick={() => T(3)}>Ajustar perfil</button>
             </section>
           </div>
@@ -577,8 +721,9 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
           <section>
             <h2>Rotina de análise</h2>
             <p>
-              O Cron confere a fila a cada 5 minutos. Uma tarefa por vez.
-              Horários simultâneos ficam na mesma etapa.
+              A agenda configurada processa a fila local. Chamadas assistidas
+              exigem confirmação manual. Horários simultâneos ficam na mesma
+              etapa.
             </p>
             {ops.map((x: Row) => (
               <div className="entry line" key={x.name}>
@@ -605,7 +750,7 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
                   Saídas: sum(usage, "outputs"),
                   Chamadas: sum(usage, "calls"),
                   Mês: usd(sum(usage, "amount")),
-                  "Disponível no mês": usd(
+                  "Restante do teto interno": usd(
                     Math.max(0, config.monthly - sum(usage, "amount")),
                   ),
                   Conversão: l.fx

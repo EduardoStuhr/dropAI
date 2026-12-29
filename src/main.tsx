@@ -435,6 +435,7 @@ const Simulation = React.lazy(() => import("./sim/Simulation"));
 const Marketing = React.lazy(() => import("./marketing/Marketing"));
 const Studio = React.lazy(() => import("./studio/Studio"));
 function App() {
+  const [hub, showHub] = use(() => location.hash === "#agentes");
   const [simulation, showSimulation] = use(
     () => location.hash === "#simulacao",
   );
@@ -444,6 +445,7 @@ function App() {
     const update = () => {
       openStudio(location.hash.startsWith("#estudio/"));
       showMarketing(location.hash === "#marketing");
+      showHub(location.hash === "#agentes");
       showSimulation(location.hash === "#simulacao");
     };
     window.addEventListener("hashchange", update);
@@ -576,6 +578,30 @@ function App() {
         </section>
       </main>
     );
+  if (state && hub)
+    return (
+      <main className="ac-shell">
+        <div>
+          <div>
+            <small className="ac-kicker">DROPai / OPERAÇÕES</small>
+            <h1>Central de agentes</h1>
+          </div>
+          <a href="#painel">Voltar ao painel</a>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <Hub
+          api={api}
+          refresh={refresh}
+          read={state.role !== "Admin"}
+          control={state.control}
+          fail={fail}
+          nav={(i: number) => {
+            location.hash = "painel";
+            nav(i);
+          }}
+        />
+      </main>
+    );
   if (state && simulation)
     return (
       <React.Suspense fallback={<p role="status">Carregando simulação…</p>}>
@@ -611,6 +637,9 @@ function App() {
       <main className="review-shell">
         <div className="line">
           <Brand />
+          <a className="studio-entry" href="#agentes">
+            Central de agentes
+          </a>
           {studioLink}
           <a
             className="studio-entry"

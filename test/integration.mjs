@@ -1,3 +1,4 @@
+import { activationHTTP, responseFixture } from "./activation.mjs";
 import { simulateHTTP } from "./sim-http.mjs";
 // All data, tokens, webhook signatures and API responses are synthetic.
 // A fresh local workerd + D1 directory is destroyed in finally, including on failures.
@@ -55,13 +56,19 @@ const temporary = crypto.randomUUID(),
 const prelude = `
 let requests=0
 const syntheticFetch=async (url,opts)=>{
+ if(new URL(url).hostname==="api.openai.com"){requests++;return (${responseFixture.toString()})(url,opts)}
+ if(url==="https://developers.cjdropshipping.com/api2.0/v1/product/variant/query?variantSku=CJGJ1734054-Gray"){
+ requests++
+ return Response.json({code:200,result:true,data:[{variantSku:'CJGJ1734054-Gray',vid:'test_private_id',variantSellPrice:'3.14',variantWeight:30}]})
+ }
  if(new URL(url).hostname!=="example.myshopify.com") throw Error("Network disabled")
  requests++
  if(url.endsWith('/admin/oauth/access_token'))return Response.json({access_token:${JSON.stringify(temporary)},expires_in:86399})
+ const mockGraph=(x)=>Response.json(x,{headers:{'x-shopify-api-version':'2026-10'}})
  const {query}=JSON.parse(opts.body)
- if(query.includes('currentAppInstallation'))return Response.json(${JSON.stringify(scopes(grants.slice(0, 2)))})
- if(query.includes('query Catalog'))return Response.json(${JSON.stringify(page([product(1)]))})
- if(query.includes('query Variants'))return Response.json(${JSON.stringify(page([variant(1, true)], null, "productVariants"))})
+ if(query.includes('currentAppInstallation'))return mockGraph(${JSON.stringify(scopes(grants.slice(0, 2)))})
+ if(query.includes('query Catalog'))return mockGraph(${JSON.stringify(page([product(1)]))})
+ if(query.includes('query Variants'))return mockGraph(${JSON.stringify(page([variant(1, true)], null, "productVariants"))})
  throw Error("Unexpected query")
 }`;
 const script = (
@@ -71,8 +78,10 @@ const script = (
  import worker from "./src/worker.ts"
  export default {...worker,async fetch(req,env,ctx){
  // Synthetic certificate metadata exists ONLY in this test wrapper.
+ env={...env,testTransport:()=>true}
  const fixture=req.headers.get('x-fixture-cert')
  if(fixture)Object.defineProperty(req,'cf',{value:{tlsClientAuth:{certPresented:'1',certVerified:'SUCCESS',certRevoked:fixture==='revoked'?'1':'0',certFingerprintSHA256:fixture==='wrong'?'0'.repeat(64):env.REVIEW_OWNER_SHA256}}})
+ if(fixture==='enabled')env={...env,AI_ASSISTED_ENABLED:'true',CJ_ACCESS_TOKEN:${JSON.stringify(randomUUID())},CJ_ROTATED:'true',CJ_READ_ENABLED:'true',CJ_DAILY_POINTS:'10',CJ_REQUEST_POINTS:'10',CJ_TOKEN_EXPIRES_AT:new Date(Date.now()+3600000).toISOString(),AI_ROTATED:'true',AI_ENABLED:'true',AI_SPEND_CONFIRMED:'true',OPENAI_API_KEY:${JSON.stringify(randomUUID())},MAX_LEVEL:'2',AI_RUN_USD:'0.5',AI_WEB_USD:'0',AI_TASK_USD:'0.1',AI_MODEL_USD:'0.5',AI_DAILY_BUDGET:'0.5',AI_MONTHLY_BUDGET:'0.5',AI_MAX_CALLS_PER_DAY:'100'}
  const res=await worker.fetch(req,env,ctx)
  const out=new Response(res.body,res)
  out.headers.set('x-test-requests',String(requests))
@@ -103,6 +112,9 @@ const config = {
       SHOP_SECRET: hook,
       SHOP_CLIENT_ID: clientId,
       SHOP_READ_ENABLED: "true",
+      AGENT_ENV: "fixture",
+      SHOP_ROTATED: "true",
+      SHOP_SCOPE_CONFIRMED: "true",
     },
     outboundService: async () => {
       outbound++;
@@ -380,7 +392,12 @@ try {
     const post = (path, data, cookie = "") =>
       local(host + "/api/" + path, {
         method: "POST",
-        headers: { cookie, Origin: host, "Content-Type": "application/json" },
+        headers: {
+          cookie,
+          Origin: host,
+          "Content-Type": "application/json",
+          ...(data?.actor === "Shopify" ? { "x-fixture-cert": "valid" } : {}),
+        },
         body: JSON.stringify(data),
       });
     const login = async (password) =>
@@ -885,13 +902,16 @@ try {
       },
     });
     assert.deepEqual(before, await untouched());
+    // Separate synthetic minute bucket from the earlier high-volume HTTP fixtures.
+    await DB.prepare("DELETE FROM quota WHERE k LIKE 'edit/%'").run();
+    await activationHTTP(t, DB, post, a, v, local, host);
     assert.equal(outbound, 0);
   });
 } finally {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 20 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 22 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],

@@ -1,5 +1,7 @@
 # dropAI
 
+> **05B.1** • Consulte [ativação manual, conectividade e limites](ACTIVATION.md) antes de usar o motor. A nova autorização por etapa e os bloqueios de QA prevalecem sobre as orientações anteriores.
+
 Central administrativa de pesquisa. React + TypeScript no navegador, Worker com Static Assets, D1 e Cron no mesmo domínio. A aplicação não contém dados de clientes, pesquisas privadas, endereços da instalação, identificadores de banco ou credenciais de implantação. **Não adicione esses dados em issues, PRs, exemplos ou fixtures.**
 
 Consulte [o motor de agentes](ENGINE.md) para configurar limites, modos de execução, relatórios, diagnóstico e recuperação. A IA começa desligada.

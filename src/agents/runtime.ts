@@ -1,0 +1,544 @@
+import { repo } from "../db.ts";
+import { limits, models, type Policy } from "../provider.ts";
+import { clock, people, webActors } from "../team.ts";
+import { batchShop, shopStatus } from "../shop-store.ts";
+import { ready, VERSION, ReadError, type Shop } from "../shopify.ts";
+import { readCJ, cjPolicy, CJError, points, type CJ } from "../cj.ts";
+import type { Row } from "../core.ts";
+import {
+  ensure,
+  Stop,
+  exact,
+  grants,
+  choices,
+  descriptions,
+  plain,
+  handle,
+  validTool,
+  validatePlan,
+} from "./tools.ts";
+import {
+  continuation,
+  modes,
+  payload,
+  quote,
+  questions,
+  roundTrip,
+  verdicts,
+} from "./responses.ts";
+
+export type Runtime = Policy &
+  Shop &
+  CJ & {
+    DB: D1Database;
+    AI_ASSISTED_ENABLED?: string;
+    AI_ROTATED?: string;
+    AI_SPEND_CONFIRMED?: string;
+    SHOP_ROTATED?: string;
+    SHOP_SCOPE_CONFIRMED?: string;
+    AGENT_ENV?: string;
+    LEGACY_AI_ENABLED?: string;
+    legacyLocked?: boolean;
+    testTransport?: () => boolean;
+  };
+const live =
+  "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
+const restricted = "mode IN ('Assistida','Proposta','Sonda','Pesquisa')";
+const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const reply = (data: Row, status = 200) =>
+  Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+export const origin = (e: Runtime) =>
+  e.AGENT_ENV === "fixture" ? "Fixture interceptada" : "Externo • QA";
+export const qa = (e: Runtime) =>
+  e.AGENT_ENV === "qa" ||
+  (e.AGENT_ENV === "fixture" &&
+    typeof e.testTransport === "function" &&
+    e.testTransport() === true);
+export const shopGate = (e: Runtime) =>
+  qa(e) &&
+  e.SHOP_ROTATED === "true" &&
+  e.SHOP_SCOPE_CONFIRMED === "true" &&
+  ready(e);
+export const enabled = (e: Runtime) =>
+  qa(e) &&
+  e.AI_ROTATED === "true" &&
+  e.AI_SPEND_CONFIRMED === "true" &&
+  e.AI_ENABLED === "true" &&
+  !!e.OPENAI_API_KEY;
+const oneShot =
+  "NOT EXISTS(SELECT 1 FROM ledger l JOIN tasks d ON d.id=l.task WHERE d.mode='Sonda')";
+const day = () => clock(Date.now()).slice(0, 10);
+async function record(
+  e: Runtime,
+  service: string,
+  mode: string,
+  status: string,
+) {
+  await repo(e)
+    .stmt(
+      "INSERT OR REPLACE INTO provider_checks(service,checked,mode,status,origin) VALUES(?,?,?,?,?)",
+      service,
+      Date.now(),
+      mode,
+      status,
+      origin(e),
+    )
+    .run();
+}
+export async function readiness(e: Runtime, authorized: boolean) {
+  const { stmt } = repo(e);
+  const [checks, shop, cjUsed, probe, latest, rounds] = await Promise.all([
+    stmt("SELECT * FROM provider_checks").all<Row>(),
+    shopStatus(e),
+    stmt(
+      "SELECT coalesce(sum(points),0) n FROM supplier_reads WHERE day=?",
+      new Date().toISOString().slice(0, 10),
+    ).first<number>("n"),
+    stmt("SELECT 1 WHERE " + oneShot).first(),
+    stmt(
+      "SELECT summary FROM supplier_reads WHERE state='complete' ORDER BY started DESC LIMIT 1",
+    ).first<string>("summary"),
+    stmt(
+      "SELECT task,charge,reserved,inputs,outputs,status,model FROM ledger WHERE task LIKE '%:2' ORDER BY created DESC LIMIT 80",
+    ).all<Row>(),
+  ]);
+  const l = limits(e);
+  const cj = cjPolicy(e);
+  const rates = Object.fromEntries(
+    models.map((m) => [
+      m,
+      Object.fromEntries(modes.map((v) => [v, quote(v, m, l.output).total])),
+    ]),
+  );
+  return {
+    authorized,
+    qa: qa(e),
+    origin: origin(e),
+    grants,
+    choices,
+    descriptions,
+    rates,
+    rounds: rounds.results,
+    checks: checks.results,
+    ai: {
+      assisted: e.AI_ASSISTED_ENABLED === "true",
+      present: l.key,
+      rotated: e.AI_ROTATED === "true",
+      confirmed: e.AI_SPEND_CONFIRMED === "true",
+      ready:
+        enabled(e) &&
+        ["2", "3"].includes(e.MAX_LEVEL || "") &&
+        !!e.AI_TASK_USD &&
+        !!e.AI_RUN_USD &&
+        !!e.AI_MODEL_USD &&
+        Math.min(l.task, l.run, l.model, l.daily, l.monthly, l.calls) > 0,
+      probe: !!probe,
+    },
+    shop: {
+      confirmed: e.SHOP_SCOPE_CONFIRMED === "true",
+      present: !!(e.SHOP_TOKEN || (e.SHOP_CLIENT_ID && e.SHOP_SECRET)),
+      domain: !!e.SHOP_DOMAIN,
+      rotated: e.SHOP_ROTATED === "true",
+      ready: shopGate(e),
+      version: VERSION,
+      coverage: shop?.last?.policy?.granted ?? shop?.policy?.granted ?? null,
+      at: shop?.at ?? null,
+      stage: (shop?.last as Row)?.stage ?? null,
+      next:
+        (shop?.last as Row)?.state === "open"
+          ? { run: (shop?.last as Row).run, page: (shop?.last as Row).pages }
+          : null,
+    },
+    cj: {
+      ...cj,
+      ready: cj.ready && qa(e),
+      points,
+      used: cjUsed,
+      latest: latest
+        ? JSON.parse(latest, (key, v) => (key === "vid" ? undefined : v))
+        : null,
+    },
+  };
+}
+export const commands = [
+  "stage",
+  "execute",
+  "distribute",
+  "abort",
+  "probeCJ",
+  "probeShop",
+];
+type Reserve = (round: number) => string;
+// Manual, individually approved actions use the same tasks, ledger and transitions as the queue.
+// No auto-dispatch from a provider response. Only D1 reads can run inside function calling.
+export async function manual(
+  e: Runtime,
+  b: Row,
+  authorized: boolean,
+  reserveFor: Reserve,
+  send: typeof fetch = fetch,
+) {
+  if (!authorized)
+    return reply({ error: "Exige administrador e titular verificado" }, 403);
+  const { stmt, get, limit } = repo(e);
+  const { id, op } = b;
+  const now = Date.now();
+  let service = "",
+    mode = "";
+  try {
+    ensure(
+      typeof id === "string" &&
+        uuid.test(id.split(":")[0]) &&
+        /^[a-f0-9-]{36}(:[0-4])?$/.test(id),
+    );
+    const control = await get("control");
+    if (op === "abort") {
+      ensure(exact(b, ["op", "id"]));
+      const result = await stmt(
+        `UPDATE tasks SET state='Cancelada',owner=NULL,updated=? WHERE id=? AND ${restricted} AND state IN ('Aguardando aprovação','Em execução')`,
+        now,
+        id,
+      ).run();
+      ensure(result.meta.changes, "Tarefa indisponível");
+      return reply({ ok: true });
+    }
+    ensure(!control.paused, "Pausa ativa");
+    if (op === "probeCJ") {
+      ensure(
+        qa(e) &&
+          exact(b, ["id", "op", "kind"]) &&
+          uuid.test(id) &&
+          Object.hasOwn(points, b.kind),
+        "CJ indisponível",
+      );
+      service = "CJ";
+      mode = b.kind;
+      const value = await readCJ(e, b.kind, id, send);
+      if (!value.cached) await record(e, service, mode, "Leitura validada");
+      return reply({ value });
+    }
+    if (op === "probeShop") {
+      ensure(
+        shopGate(e) &&
+          exact(b, ["id", "op", "page"]) &&
+          uuid.test(id) &&
+          Number.isSafeInteger(b.page) &&
+          b.page >= 0,
+        "Shopify indisponível",
+      );
+      ensure(
+        await limit("shop/" + new Date().toISOString().slice(0, 10), 100),
+        "Limite de lotes",
+      );
+      service = "Shopify";
+      mode = "GraphQL " + VERSION;
+      const value = await batchShop(
+        { ...e, requireVersion: true },
+        id,
+        b.page,
+        send,
+      );
+      if (!value.replayed)
+        await record(e, service, mode, "Lote lido • conferir retrato");
+      return reply({ value });
+    }
+    if (op === "stage") {
+      ensure(
+        exact(b, ["op", "actor", "mode", "tool", "subject", "goal", "id"]) &&
+          uuid.test(id) &&
+          people.includes(b.actor) &&
+          modes.includes(b.mode) &&
+          typeof b.goal === "string",
+      );
+      const web = b.mode === "Pesquisa",
+        tool = b.mode === "Assistida",
+        probe = b.mode === "Sonda";
+      ensure(probe || b.mode === "Proposta" ? b.actor === "NEXUS" : true);
+      ensure(
+        tool
+          ? validTool(b.actor, b.tool, b.subject)
+          : b.tool === "" &&
+              (web
+                ? webActors.includes(b.actor) &&
+                  typeof b.subject === "string" &&
+                  Object.hasOwn(questions, b.subject)
+                : b.subject === ""),
+      );
+      ensure(
+        web || probe ? b.goal === "" : plain(b.goal),
+        "Use objetivo breve sem links, comandos, códigos ou dados pessoais",
+      );
+      const kind = tool
+        ? b.tool + ":" + b.subject
+        : web
+          ? "web:" + b.subject
+          : b.mode;
+      const goal = web
+        ? "Fontes públicas sobre " + questions[b.subject]
+        : probe
+          ? "Verificação textual única"
+          : b.goal;
+      ensure(await limit("chat/" + day(), 100), "Limite de solicitações");
+      const result = await stmt(
+        `INSERT OR IGNORE INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market)
+ SELECT ?,?,?, 'Titular',?,?,?,2,'[]',?,?,?,'Aguardando aprovação',?,'Brasil'
+ WHERE ${live} AND NOT EXISTS(SELECT 1 FROM tasks WHERE run=?) AND EXISTS(SELECT 1 FROM operators WHERE name=? AND enabled)`,
+        id + ":0",
+        id,
+        b.actor,
+        goal,
+        kind,
+        b.mode,
+        now,
+        now,
+        now + 3600000,
+        now,
+        id,
+        b.actor,
+      ).run();
+      if (!result.meta.changes)
+        ensure(
+          await stmt(
+            "SELECT 1 FROM tasks WHERE id=? AND actor=? AND goal=? AND kind=? AND mode=?",
+            id + ":0",
+            b.actor,
+            goal,
+            kind,
+            b.mode,
+          ).first(),
+          "ID divergente ou agente inativo",
+        );
+      return reply({ run: id });
+    }
+    const t = await stmt(
+      `SELECT * FROM tasks WHERE id=? AND ${restricted}`,
+      id,
+    ).first<Row>();
+    ensure(t && now < t.deadline, "Etapa ausente ou expirada");
+    const l = limits(e);
+    if (op === "distribute") {
+      ensure(
+        exact(b, ["op", "id"]) &&
+          t.mode === "Proposta" &&
+          t.state === "Concluída",
+      );
+      const steps = validatePlan({ steps: JSON.parse(t.result).plan });
+      const children = steps.map((x, i) => ({
+        actor: x.actor,
+        id: t.run + ":" + (i + 1),
+        kind: x.tool + ":" + x.subject,
+        parents: x.after.map((p: number) => t.run + ":" + (p + 1)),
+      }));
+      const result = await stmt(
+        `INSERT INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market)
+ SELECT json_extract(j.value,'$.id'),?,json_extract(j.value,'$.actor'),'NEXUS',?,json_extract(j.value,'$.kind'),'Assistida',2,json_extract(j.value,'$.parents'),?,?,?,'Aguardando aprovação',?,'Brasil'
+ FROM json_each(?) j WHERE ${live} AND (SELECT count(*) FROM tasks WHERE run=?)=1
+ AND NOT EXISTS (SELECT 1 FROM json_each(?) p LEFT JOIN operators o ON o.name=json_extract(p.value,'$.actor') WHERE coalesce(o.enabled,0)=0) RETURNING id`,
+        t.run,
+        t.goal,
+        now,
+        now,
+        t.deadline,
+        now,
+        JSON.stringify(children),
+        t.run,
+        JSON.stringify(children),
+      ).all();
+      ensure(
+        result.results.length === children.length,
+        "Já distribuído ou operador inativo",
+      );
+      return reply({ run: t.run });
+    }
+    ensure(
+      op === "execute" &&
+        exact(b, ["op", "id", "model", "cap"]) &&
+        models.includes(b.model) &&
+        t.state === "Aguardando aprovação",
+      "Ação indisponível ou já processada",
+    );
+    ensure(
+      t.mode === "Sonda" || e.AI_ASSISTED_ENABLED === "true",
+      "Somente sonda autorizável",
+    );
+    const operator = await stmt(
+      "SELECT * FROM operators WHERE name=? AND enabled",
+      t.actor,
+    ).first<Row>();
+    ensure(operator, "Agente desativado");
+    const model =
+      t.mode === "Sonda" ? models[0] : operator.model || l.defaultModel;
+    const budget = quote(t.mode, model, l.output);
+    const web = t.mode === "Pesquisa";
+    ensure(b.model === model && b.cap === budget.total, "Teto ou modelo mudou");
+    ensure(
+      enabled(e) &&
+        [2, 3].includes(control.level) &&
+        ["2", "3"].includes(e.MAX_LEVEL || "") &&
+        control.level <= Number(e.MAX_LEVEL),
+      "Exige QA autorizado, rotação, nível e crédito ou verba confirmados",
+    );
+    ensure(
+      e.AI_TASK_USD &&
+        e.AI_RUN_USD &&
+        e.AI_MODEL_USD &&
+        (!web || (l.search && l.web >= b.cap)) &&
+        Math.min(operator.cap, l.task, l.run, l.model, l.daily, l.monthly) >=
+          b.cap,
+      "Teto ou ferramenta bloqueada",
+    );
+    const deps: Row[] = [];
+    for (const parent of JSON.parse(t.parents)) {
+      const p = await stmt(
+        "SELECT actor,kind,result FROM tasks WHERE run=? AND id=? AND state='Concluída'",
+        t.run,
+        parent,
+      ).first<Row>();
+      ensure(p, "Dependência pendente");
+      const { verdict, items } = JSON.parse(p.result);
+      ensure(verdicts.includes(verdict));
+      deps.push({
+        actor: p.actor,
+        kind: p.kind,
+        verdict,
+        origin: items[0]?.origin,
+      });
+    }
+    const first = payload(
+      { ...t, menu: JSON.stringify({ grants, choices }) },
+      model,
+      l.output,
+      deps,
+    );
+    const token = crypto.randomUUID(),
+      until = Math.min(t.deadline, now + 45000);
+    const claim = await stmt(
+      `UPDATE tasks SET state='Em execução',approval=1,owner=?,lease=?,attempts=attempts+1,updated=?
+ WHERE id=? AND state='Aguardando aprovação' AND ${live} AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='Em execução') AND NOT EXISTS(SELECT 1 FROM ledger WHERE task=?)`,
+      token,
+      until,
+      now,
+      id,
+      id,
+    ).run();
+    ensure(claim.meta.changes, "Ocupado, já processado ou pausado");
+    let sent = false;
+    const guard = async () => {
+      ensure(
+        Date.now() < until &&
+          (await stmt(
+            `SELECT 1 FROM tasks t JOIN operators o ON o.name=t.actor WHERE t.id=? AND t.owner=? AND t.state='Em execução' AND t.lease>? AND o.enabled AND ${live} AND (SELECT json_extract(value,'$.level') FROM records WHERE name='control')=?`,
+            id,
+            token,
+            Date.now(),
+            control.level,
+          ).first()),
+        "Interrompida ou prazo esgotado",
+      );
+    };
+    const invoke = async (body: Row, n: number) => {
+      const key = n === 1 ? id : id + ":2";
+      return roundTrip(
+        body,
+        { ...t, key: e.OPENAI_API_KEY },
+        n,
+        until,
+        send,
+        async () => {
+          const today = day();
+          const result = await stmt(
+            reserveFor(n) + (t.mode === "Sonda" ? " AND " + oneShot : ""),
+            id,
+            t.run,
+            t.actor,
+            model,
+            +web,
+            today,
+            today.slice(0, 7),
+            l.fx,
+            budget.reserve,
+            Date.now(),
+            token,
+            l.calls,
+            l.daily,
+            l.monthly,
+            l.run,
+            l.model,
+            l.web,
+            l.task,
+          ).run();
+          ensure(
+            result.meta.changes,
+            "Pausa, limite cumulativo ou reserva anterior",
+          );
+          sent = true;
+        },
+        async (u) => {
+          await stmt(
+            "UPDATE ledger SET status=?,charge=?,inputs=?,outputs=? WHERE task=? AND charge IS NULL",
+            u.status,
+            u.charge,
+            u.inputs,
+            u.outputs,
+            key,
+          ).run();
+        },
+        guard,
+      );
+    };
+    try {
+      const items: Row[] = [];
+      let result = await invoke(first, 1);
+      if (result.call) {
+        await guard();
+        const output = await handle(e, t, result.call);
+        await guard();
+        items.push(output);
+        result = await invoke(continuation(first, result.call, output), 2);
+      }
+      await guard();
+      const saved = { ...result, items, origin: origin(e), model, run: t.run };
+      const success = await e.DB.batch([
+        stmt(
+          `UPDATE tasks SET state='Concluída',result=?,owner=NULL,updated=? WHERE id=? AND owner=? AND ${live} AND lease>?`,
+          JSON.stringify(saved),
+          Date.now(),
+          id,
+          token,
+          Date.now(),
+        ),
+        stmt(
+          "INSERT INTO memory(actor,body,source,confidence,created,expires) SELECT ?,?,?,?, ?,? WHERE changes()=1",
+          t.actor,
+          t.kind + " • " + (result.verdict || "proposta"),
+          id,
+          origin(e) + " • revisar",
+          now,
+          now + 86400000,
+        ),
+      ]);
+      ensure(success[0].meta.changes, "Interrompida");
+      await record(e, "OpenAI", t.mode, "Resposta validada");
+      return reply({ run: t.run });
+    } catch (err) {
+      const reason = err instanceof Stop ? err.message : "Falha controlada";
+      await stmt(
+        "UPDATE tasks SET state=?,owner=NULL,error=?,updated=? WHERE id=? AND owner=?",
+        sent ? "Falhou" : "Aguardando aprovação",
+        reason,
+        Date.now(),
+        id,
+        token,
+      ).run();
+      if (sent) await record(e, "OpenAI", t.mode, reason);
+      return reply({ error: reason }, 409);
+    }
+  } catch (err) {
+    const reason =
+      err instanceof Stop || err instanceof CJError || err instanceof ReadError
+        ? err.message
+        : "Falha controlada";
+    if (service) await record(e, service, mode, reason);
+    return reply({ error: reason }, 409);
+  }
+}
