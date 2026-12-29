@@ -9,17 +9,243 @@ import {
   LockKeyhole,
 } from "lucide-react";
 import type { Row } from "../core";
+import { brazilUFs, nationalMoney, nationalInput } from "./national";
 import "./desk.css";
 const time = (v: number) =>
   new Date(v).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) +
   " BRT";
 const money = (v: number, currency = "BRL") =>
   (v / 100).toLocaleString("pt-BR", { style: "currency", currency });
-const blank = () => ({ url: "", observed: "", price: "", mode: "analog" });
+const blankNational = () => ({
+  availability: "unknown",
+  stockUnits: "",
+  quoteUF: "",
+  businessDays: "",
+  freightCents: "",
+  serviceFeeCents: "",
+  packagingCents: "",
+  invoiceFeeCents: "",
+  subscriptionCents: "",
+  invoiceRateBps: "",
+  packaging: "unknown",
+  invoice: "unknown",
+});
+type NationalForm = ReturnType<typeof blankNational>;
+const blank = () => ({
+  url: "",
+  observed: "",
+  price: "",
+  mode: "analog",
+  national: blankNational(),
+});
+function cents(v: string) {
+  return /^\d{1,6}([.,]\d{1,2})?$/.test(v)
+    ? Number(v.split(/[.,]/)[0]) * 100 +
+        Number((v.split(/[.,]/)[1] || "").padEnd(2, "0"))
+    : null;
+}
+const moneyField = (v: string) => (v === "" ? null : (cents(v) ?? NaN));
+const intField = (v: string) =>
+  v === "" ? null : /^\d{1,7}$/.test(v) ? Number(v) : NaN;
+function serializeNational(n: NationalForm) {
+  return nationalInput({
+    availability: n.availability,
+    stockUnits: intField(n.stockUnits),
+    quoteUF: n.quoteUF || null,
+    businessDays: intField(n.businessDays),
+    freightCents: moneyField(n.freightCents),
+    serviceFeeCents: moneyField(n.serviceFeeCents),
+    packagingCents: moneyField(n.packagingCents),
+    invoiceFeeCents: moneyField(n.invoiceFeeCents),
+    subscriptionCents: moneyField(n.subscriptionCents),
+    invoiceRateBps: moneyField(n.invoiceRateBps),
+    packaging: n.packaging,
+    invoice: n.invoice,
+  });
+}
+function restoreNational(n: Row | undefined): NationalForm {
+  if (!n) return blankNational();
+  return {
+    availability: n.availability,
+    stockUnits: n.stockUnits == null ? "" : String(n.stockUnits),
+    quoteUF: n.quoteUF ?? "",
+    businessDays: n.businessDays == null ? "" : String(n.businessDays),
+    freightCents:
+      n.freightCents == null ? "" : (n.freightCents / 100).toFixed(2),
+    serviceFeeCents:
+      n.serviceFeeCents == null ? "" : (n.serviceFeeCents / 100).toFixed(2),
+    packagingCents:
+      n.packagingCents == null ? "" : (n.packagingCents / 100).toFixed(2),
+    invoiceFeeCents:
+      n.invoiceFeeCents == null ? "" : (n.invoiceFeeCents / 100).toFixed(2),
+    subscriptionCents:
+      n.subscriptionCents == null ? "" : (n.subscriptionCents / 100).toFixed(2),
+    invoiceRateBps:
+      n.invoiceRateBps == null ? "" : (n.invoiceRateBps / 100).toFixed(2),
+    packaging: n.packaging,
+    invoice: n.invoice,
+  };
+}
+const amounts = {
+  freightCents: "Frete anunciado para uma unidade (BRL)",
+  serviceFeeCents: "Taxa por pedido de uma unidade (BRL)",
+  packagingCents: "Embalagem por pedido (BRL)",
+  invoiceFeeCents: "Valor informado de emissão de NF por pedido (BRL)",
+  subscriptionCents: "Mensalidade anunciada (BRL, fora do subtotal)",
+};
+function NationalFields({
+  n,
+  disabled,
+  onChange,
+}: {
+  n: NationalForm;
+  disabled: boolean;
+  onChange: (n: NationalForm) => void;
+}) {
+  const field = (k: keyof NationalForm, label: string) => (
+    <label key={k}>
+      {label}
+      <input
+        disabled={disabled}
+        value={n[k]}
+        inputMode={
+          k === "stockUnits" || k === "businessDays" ? "numeric" : "decimal"
+        }
+        onChange={(e) => onChange({ ...n, [k]: e.target.value })}
+      />
+    </label>
+  );
+  const select = (
+    k: keyof NationalForm,
+    label: string,
+    options: Record<string, string>,
+  ) => (
+    <label>
+      {label}
+      <select
+        disabled={disabled}
+        value={n[k]}
+        onChange={(e) => onChange({ ...n, [k]: e.target.value })}
+      >
+        {Object.entries(options).map(([v, t]) => (
+          <option key={v} value={v}>
+            {t}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  return (
+    <fieldset className="deskNational">
+      <legend>Anúncio de fornecedor nacional · não confirmado</legend>
+      <small>
+        Campos vazios significam N/D. Zero somente se a fonte informou zero.
+        Registre apenas um CEP público de referência na consulta externa, nunca
+        um CEP ou endereço de cliente no diário. Aqui guardamos só a UF.
+      </small>
+      <div className="deskNationalGrid">
+        {select("availability", "Disponibilidade anunciada", {
+          unknown: "N/D",
+          announced: "Disponível no anúncio",
+          unavailable: "Indisponível no anúncio",
+        })}
+        {field("stockUnits", "Unidades anunciadas")}
+        <label>
+          UF do CEP público consultado
+          <select
+            disabled={disabled}
+            value={n.quoteUF}
+            onChange={(e) => onChange({ ...n, quoteUF: e.target.value })}
+          >
+            <option value="">Sem consulta postal</option>
+            {brazilUFs.map((uf) => (
+              <option key={uf}>{uf}</option>
+            ))}
+          </select>
+        </label>
+        {field("businessDays", "Prazo anunciado (dias úteis)")}
+        {nationalMoney.map((k) => field(k, amounts[k]))}
+        {field(
+          "invoiceRateBps",
+          "Taxa de emissão NF anunciada (%) sem base confirmada",
+        )}
+        {select("packaging", "Tipo de embalagem anunciado", {
+          unknown: "N/D",
+          neutral: "Neutra",
+          other: "Outro",
+        })}
+        {select("invoice", "Emissor de NF anunciado", {
+          unknown: "N/D",
+          supplier: "Fornecedor",
+          merchant: "Lojista",
+        })}
+      </div>
+      <small>
+        EAN, NCM, condições fiscais/contratuais e entrega pendentes. A taxa
+        percentual não integra o subtotal sem valor absoluto observado.
+        Mensalidade não é custo unitário.
+      </small>
+    </fieldset>
+  );
+}
+function NationalRead({ r }: { r: Row }) {
+  const n = r.national,
+    s = r.nationalSummary;
+  const amount = (v: number | null) => (v === null ? "N/D" : money(v));
+  return (
+    <div className="deskNationalResult">
+      <small>
+        Disponibilidade anunciada:{" "}
+        {n.availability === "announced"
+          ? "disponível"
+          : n.availability === "unavailable"
+            ? "indisponível"
+            : "N/D"}{" "}
+        · unidades anunciadas: {n.stockUnits ?? "N/D"}. Estoque não confirmado.
+      </small>
+      <small>
+        Frete anunciado: {amount(n.freightCents)} · referência postal:{" "}
+        {n.quoteUF ?? "N/D"} · prazo:{" "}
+        {n.businessDays == null ? "N/D" : n.businessDays + " dias úteis"}.
+      </small>
+      <small>
+        Taxa por pedido: {amount(n.serviceFeeCents)} · embalagem:{" "}
+        {amount(n.packagingCents)} (
+        {n.packaging === "neutral"
+          ? "neutra anunciada"
+          : n.packaging === "other"
+            ? "outra anunciada"
+            : "tipo N/D"}
+        ) · emissão NF: {amount(n.invoiceFeeCents)} (
+        {n.invoiceRateBps === null
+          ? "percentual N/D"
+          : (n.invoiceRateBps / 100).toLocaleString("pt-BR") +
+            "% anunciado; base pendente"}
+        ) · emissor anunciado:{" "}
+        {n.invoice === "supplier"
+          ? "fornecedor"
+          : n.invoice === "merchant"
+            ? "lojista"
+            : "N/D"}
+        .
+      </small>
+      <small>
+        Mensalidade: {amount(n.subscriptionCents)} (fora do subtotal).
+      </small>
+      <b>Custo entregue parcial anunciado: {amount(s.partialDeliveredCents)}</b>
+      <small>
+        Não representa preço final, margem ou prova de entrega. Faltam:{" "}
+        {s.missing.join(", ")}. EAN e NCM pendentes · NO-GO.
+      </small>
+    </div>
+  );
+}
+
 const methods: Record<string, string> = {
   analog: "Varejo · página análoga",
   index: "Varejo · índice de busca",
   listing: "CJ · anúncio público em USD",
+  national: "Nacional · anúncio C7 Drop ou Droyp em BRL",
   match: "Varejo · página para conferir equivalência",
 };
 const dateInput = (n: number) =>
@@ -286,20 +512,29 @@ export function Desk({ api, paused, read }: Row) {
     await load();
   }
   function save() {
-    const offers = rows.map((r) => ({
-      url: r.url,
-      mode: r.mode,
-      currency: r.mode === "listing" ? "USD" : "BRL",
-      observed: Date.parse(r.observed + ":00-03:00"),
-      cents: /^\d{1,6}([.,]\d{1,2})?$/.test(r.price)
-        ? Number(r.price.split(/[.,]/)[0]) * 100 +
-          Number((r.price.split(/[.,]/)[1] || "").padEnd(2, "0"))
-        : null,
-    }));
+    let offers: Row[];
+    try {
+      offers = rows.map((r) => ({
+        url: r.url,
+        mode: r.mode,
+        currency: r.mode === "listing" ? "USD" : "BRL",
+        observed: Date.parse(r.observed + ":00-03:00"),
+        cents: cents(r.price),
+        ...(r.mode === "national"
+          ? { national: serializeNational(r.national) }
+          : {}),
+      }));
+    } catch {
+      say(
+        "Confira estoque anunciado, referência postal pública, prazo, taxas e valores nacionais.",
+      );
+      return;
+    }
     if (
       rows.some(
         (r, i) =>
-          offers[i].cents === null && (r.mode !== "index" || r.price !== ""),
+          offers[i].cents === null &&
+          (!["index", "national"].includes(r.mode) || r.price !== ""),
       )
     ) {
       say("Confira os preços. Use até duas casas decimais.");
@@ -381,7 +616,12 @@ export function Desk({ api, paused, read }: Row) {
                           change(
                             rows.map((v, j) =>
                               j === i
-                                ? { ...v, mode: e.target.value, price: "" }
+                                ? {
+                                    ...v,
+                                    mode: e.target.value,
+                                    price: "",
+                                    national: blankNational(),
+                                  }
                                 : v,
                             ),
                           )
@@ -409,10 +649,15 @@ export function Desk({ api, paused, read }: Row) {
                               ? "Anúncio em USD"
                               : r.mode === "index"
                                 ? "Índice em BRL (opcional)"
-                                : "Preço em BRL"}
+                                : r.mode === "national"
+                                  ? "Preço anunciado em BRL (opcional)"
+                                  : "Preço em BRL"}
                         <input
                           disabled={disabled}
-                          required={k !== "price" || r.mode !== "index"}
+                          required={
+                            k !== "price" ||
+                            !["index", "national"].includes(r.mode)
+                          }
                           type={
                             k === "observed"
                               ? "datetime-local"
@@ -431,6 +676,19 @@ export function Desk({ api, paused, read }: Row) {
                         />
                       </label>
                     ))}
+                    {r.mode === "national" && (
+                      <NationalFields
+                        n={r.national}
+                        disabled={disabled}
+                        onChange={(national) =>
+                          change(
+                            rows.map((v, j) =>
+                              j === i ? { ...v, national } : v,
+                            ),
+                          )
+                        }
+                      />
+                    )}
                     {rows.length > 1 && (
                       <button
                         type="button"
@@ -444,9 +702,10 @@ export function Desk({ api, paused, read }: Row) {
                 ))}
                 <small>
                   Uma URL por domínio comercial, sem parâmetros. CJ ou CJ Europa
-                  em /product/…-p-….html, Magalu, Mercado Livre, Amazon Brasil
-                  ou Shopee. Use índice quando não abriu a página. O valor do
-                  índice fica fora dos cálculos e dos agentes.
+                  em /product/…-p-….html, C7 Drop em /produto/…, Droyp em
+                  /produtos/…, Magalu, Mercado Livre, Amazon Brasil ou Shopee.
+                  Use índice quando não abriu a página. O valor do índice fica
+                  fora dos cálculos e dos agentes.
                 </small>
                 <div>
                   <button
@@ -480,7 +739,9 @@ export function Desk({ api, paused, read }: Row) {
                 Retrato Shopify ·{" "}
                 {state.readAt ? time(state.readAt) : "N/D ou desatualizado"}.
                 Revisar uma observação permite vincular um rascunho. Fornecedor,
-                estoque, frete, custo entregue, demanda e margem continuam N/D.
+                estoque e frete confirmados, custo entregue final, demanda e
+                margem continuam N/D. Anúncios nacionais são observações, não
+                prova de expedição.
               </p>
               {!state.list.length && <small>Sem candidatos registrados.</small>}
               {state.list.map((p: Row) => (
@@ -502,18 +763,21 @@ export function Desk({ api, paused, read }: Row) {
                       <small>
                         {r.mode === "listing"
                           ? "Anúncio público CJ · transcrição manual · identidade não verificada por API"
-                          : r.mode === "index"
-                            ? "Índice · página e preço não verificados · sem equivalência confirmada"
-                            : !r.mode
-                              ? "Método anterior não registrado · sem equivalência confirmada"
-                              : r.mode === "match" && p.spread != null
-                                ? "Página · equivalência conferida pelo titular"
-                                : r.mode === "match" &&
-                                    p.status === "Em revisão"
-                                  ? "Página marcada para conferência · sem equivalência confirmada"
-                                  : "Página de varejo · sem equivalência confirmada"}
+                          : r.mode === "national"
+                            ? "Anúncio público nacional · transcrição manual · sem equivalência confirmada"
+                            : r.mode === "index"
+                              ? "Índice · página e preço não verificados · sem equivalência confirmada"
+                              : !r.mode
+                                ? "Método anterior não registrado · sem equivalência confirmada"
+                                : r.mode === "match" && p.spread != null
+                                  ? "Página · equivalência conferida pelo titular"
+                                  : r.mode === "match" &&
+                                      p.status === "Em revisão"
+                                    ? "Página marcada para conferência · sem equivalência confirmada"
+                                    : "Página de varejo · sem equivalência confirmada"}
                       </small>
                       <small>{r.url}</small>
+                      {r.mode === "national" && <NationalRead r={r} />}
                     </div>
                   ))}
                   {p.spread != null && (
@@ -639,6 +903,7 @@ export function Desk({ api, paused, read }: Row) {
                             mode: r.mode ?? "",
                             price:
                               r.cents == null ? "" : (r.cents / 100).toFixed(2),
+                            national: restoreNational(r.national),
                           })),
                         );
                         document.querySelector(".desk11")?.scrollIntoView();

@@ -118,12 +118,25 @@ export function gapAnswers(t: Row, v: Row): string[] | null {
     if (!v.market) return ["Sem candidato revisado e compartilhado."];
     const rows: Row[] = v.market.observations;
     const listed = rows.some((r) => r.source === "anúncio CJ");
+    const national = rows.some((r) => r.source === "anúncio nacional");
+    const partial = rows.some(
+      (r) =>
+        r.source === "anúncio nacional" &&
+        r.national?.partialDeliveredCents != null,
+    );
     const indexed = rows.some((r) => r.method === "índice");
     const analog = rows.some(
       (r) => r.source === "varejo" && !r.equivalent && r.method !== "índice",
     );
     const comparison = [
       listed ? "O anúncio CJ não valida a variante pela API." : "",
+      national
+        ? "Os anúncios nacionais não confirmam fornecimento ou entrega."
+        : "",
+      national && t.actor === "MERCURY" ? "EAN e NCM pendentes." : "",
+      partial && t.actor === "APOLLO"
+        ? "O custo observado é parcial, sem comprovação fiscal ou comercial."
+        : "",
       indexed ? "O índice não comprova preço nem equivalência." : "",
       analog ? "A referência de varejo não tem equivalência confirmada." : "",
       v.market.spread === null

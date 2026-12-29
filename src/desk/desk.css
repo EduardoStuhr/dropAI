@@ -256,3 +256,27 @@
     transition: none;
   }
 }
+
+.deskNational {
+  grid-column: 1/-1;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--edge);
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+}
+.deskNationalGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.deskNationalGrid select {
+  width: 100%;
+  min-width: 0;
+}
+.deskNationalResult {
+  display: grid;
+  gap: 7px;
+  margin: 7px 0 14px;
+}

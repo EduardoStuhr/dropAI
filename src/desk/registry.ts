@@ -4,6 +4,7 @@ import { exact, check, uuid, day } from "../sources/readers.ts";
 import { live } from "../sources/registry.ts";
 import { shopStatus } from "../shop-store.ts";
 import type { Shop } from "../shopify.ts";
+import { nationalInput, nationalSummary } from "./national.ts";
 
 type Env = Shop & {
   DB: D1Database;
@@ -23,6 +24,11 @@ const markets = [
     "CJ",
     /^https:\/\/(?:eur\.)?cjdropshipping\.com\/product\/[a-z0-9]+(?:-[a-z0-9]+)*-p-[1-9]\d{18}\.html$/,
   ],
+  [
+    "C7 Drop",
+    /^https:\/\/www\.c7drop\.com\.br\/produto\/[a-z0-9]+(?:-[a-z0-9]+)*$/,
+  ],
+  ["Droyp", /^https:\/\/droyp\.com\.br\/produtos\/[1-9]\d{12}$/],
   ["Amazon Brasil", /^https:\/\/www\.amazon\.com\.br\/dp\/[A-Z0-9]{10}$/],
   ["Shopee", /^https:\/\/shopee\.com\.br\/product\/\d{1,16}\/\d{1,16}$/],
 ] as const;
@@ -37,12 +43,14 @@ const validSKU = (s: unknown): s is string =>
 // Missing mode identifies a pre-11.1 entry. Never infer the collection method.
 function rowInput(x: Row) {
   const tagged = Object.hasOwn(x, "mode");
+  const national = x.mode === "national";
   exact(x, [
     "url",
     "observed",
     "cents",
     "currency",
     ...(tagged ? ["mode"] : []),
+    ...(national ? ["national"] : []),
   ]);
   return {
     url: x.url,
@@ -50,6 +58,7 @@ function rowInput(x: Row) {
     cents: x.cents,
     currency: x.currency,
     ...(tagged ? { mode: x.mode } : {}),
+    ...(national ? { national: nationalInput(x.national) } : {}),
   };
 }
 function reviewRows(rows: unknown, at: number) {
@@ -61,15 +70,17 @@ function reviewRows(rows: unknown, at: number) {
       typeof x.url === "string" && x.url.length <= 240 && !/\s/.test(x.url),
     );
     const market = markets.find(([, re]) => re.test(x.url))?.[0];
-    const cj = market === "CJ";
+    const cj = market === "CJ",
+      national = market === "C7 Drop" || market === "Droyp";
     check(market && !seen.has(market));
     if (cj) check(x.mode === "listing");
+    else if (national) check(x.mode === "national");
     else if (Object.hasOwn(x, "mode"))
       check(["analog", "index", "match"].includes(x.mode));
     else check(market !== "Magalu");
     check(
       x.currency === (cj ? "USD" : "BRL") &&
-        ((x.mode === "index" && x.cents === null) ||
+        (((x.mode === "index" || national) && x.cents === null) ||
           (Number.isSafeInteger(x.cents) &&
             x.cents > 0 &&
             x.cents <= 10000000)) &&
@@ -223,16 +234,31 @@ export async function comparison(e: Env) {
     identityVerified: false,
     approved: false,
     observations: item.rows.map(
-      ({ market, mode, cents, currency, observed }) => ({
+      ({ market, mode, cents, currency, observed, national }) => ({
         market,
         observed,
         currency,
-        source: mode === "listing" ? "anúncio CJ" : "varejo",
+        source:
+          mode === "listing"
+            ? "anúncio CJ"
+            : mode === "national"
+              ? "anúncio nacional"
+              : "varejo",
         method:
           mode === "index" ? "índice" : mode ? "página" : "não registrado",
         equivalent: mode === "match" && item.comparable,
         // An index is a lead only. Its indexed price stays in the private journal.
         announcedCents: mode && mode !== "index" ? cents : null,
+        ...(mode === "national"
+          ? {
+              national: {
+                ...national,
+                ...nationalSummary(cents, national),
+                origin:
+                  "Transcrição de página pública; condições anunciadas para envio nacional",
+              },
+            }
+          : {}),
       }),
     ),
     spread: delta,
@@ -353,7 +379,14 @@ export async function desk(e: Env, b: Row | null, owner: boolean) {
             revision: p.rev,
             at: p.at,
             expires: p.expires,
-            rows: p.rows,
+            rows: p.rows.map((r) =>
+              r.mode === "national"
+                ? {
+                    ...r,
+                    nationalSummary: nationalSummary(r.cents, r.national),
+                  }
+                : r,
+            ),
             spread: spread(p),
             shared: p.shared,
             linked: !!p.proof,

@@ -9,6 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { calendar } from "../src/marketing/plan.ts";
 import { pair, settings } from "./access-fixtures.mjs";
+import { nationalFixture } from "./desk-fixture.ts";
 
 export async function accessHTTP(migrations) {
   const qa = JSON.parse(
@@ -801,6 +802,22 @@ export async function accessHTTP(migrations) {
       assert.equal(listing.writeShopify,false);
       assert.equal(listing.list[0].card,null);
       for(const op of ["buy","publish","order","pay","sandbox","writeShopify"])assert.equal((await request(deskPath,jwt,session,{...skuCmd,op})).status,409);
+      // Synthetic national page paths, no provider/customer access.
+      const national={...nationalFixture(),sku:"LAB-34"};
+      assert.equal((await request(deskPath,jwt,session,national,"https://example.invalid")).status,403);
+      assert.equal((await request(deskPath,jwt,session,{...national,rows:[{...national.rows[0],national:{...national.rows[0].national,postalCode:"00000000"}}]})).status,409);
+      assert.ok((await request(deskPath,jwt,session,national)).ok);
+      assert.ok((await (await request(deskPath,jwt,session,national)).json()).replayed);
+      const nReview={sku:national.sku,op:"approve",id:randomUUID(),version:1,checked:true,comparable:false,share:true};
+      assert.ok((await request(deskPath,jwt,session,nReview)).ok);
+      const nListing=(await(await request(deskPath,jwt,session)).json()).list.find(x=>x.sku===national.sku);
+      assert.equal(nListing.shared,true);
+      assert.equal(nListing.spread,null);
+      assert.equal(nListing.rows[0].nationalSummary.partialDeliveredCents,2337);
+      assert.equal(nListing.rows[0].nationalSummary.approval,"NO-GO");
+      assert.equal(nListing.rows[1].nationalSummary.partialDeliveredCents,null);
+      assert.equal(nListing.supplier,null);
+      assert.ok((await request(deskPath,jwt,session,{sku:national.sku,op:"revoke",id:randomUUID(),version:2})).ok);
       const audit="/api/readiness", detail="/api/cj-details";
       const draftAudit=await request(audit,jwt,session);
       assert.equal(draftAudit.status,200);
