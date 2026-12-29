@@ -35,6 +35,7 @@ export const variant = (n: number, tracked = false) => ({
   price: "10.00",
   compareAtPrice: null,
   inventoryQuantity: 4,
+  inventoryPolicy: "DENY",
   updatedAt: now,
   inventoryItem: { id: "I" + n, tracked },
 });

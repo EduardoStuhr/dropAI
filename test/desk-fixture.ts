@@ -41,6 +41,8 @@ export function seedDraft(db: any) {
     sku,
     price: "999.99",
     inventoryQuantity: 42,
+    tracked: true,
+    inventoryPolicy: "DENY",
     item: "gid://shopify/InventoryItem/654",
   });
   return { run, gid, put };

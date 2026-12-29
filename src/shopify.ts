@@ -54,7 +54,7 @@ const queries = {
     info +
     "}}",
   variants:
-    "query Variants($after:String){productVariants(first:50,after:$after){nodes{id title sku price compareAtPrice updatedAt inventoryQuantity product{id} inventoryItem{id tracked}} " +
+    "query Variants($after:String){productVariants(first:50,after:$after){nodes{id title sku price compareAtPrice updatedAt inventoryQuantity inventoryPolicy product{id} inventoryItem{id tracked}} " +
     info +
     "}}",
   locations:
@@ -133,6 +133,7 @@ function project(kind: Kind, n: Row, place?: Row): Row {
       price,
       compareAtPrice,
       inventoryQuantity,
+      inventoryPolicy,
       inventoryItem,
       product,
     } = n;
@@ -144,7 +145,9 @@ function project(kind: Kind, n: Row, place?: Row): Row {
         gid(inventoryItem?.id) &&
         typeof inventoryItem.tracked === "boolean" &&
         gid(product?.id) &&
-        (inventoryQuantity === null || Number.isInteger(inventoryQuantity)),
+        (inventoryQuantity === null ||
+          Number.isSafeInteger(inventoryQuantity)) &&
+        (inventoryPolicy === "DENY" || inventoryPolicy === "CONTINUE"),
     );
     return {
       id,
@@ -157,6 +160,7 @@ function project(kind: Kind, n: Row, place?: Row): Row {
       item: inventoryItem.id,
       tracked: inventoryItem.tracked,
       inventoryQuantity: inventoryItem.tracked ? inventoryQuantity : null,
+      inventoryPolicy,
     };
   }
   const q = n.quantities;

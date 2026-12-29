@@ -265,6 +265,11 @@ export function Operations({ api, paused, read }: Row) {
                 <div className="orderMeta" key={c.label}>
                   <b>{c.label}</b>
                   <small>{c.decision} · NO-GO</small>
+                  {c.alerts.map((a: Row) => (
+                    <p key={a.actor + a.action}>
+                      Revisão interna · {a.actor} — {a.action}
+                    </p>
+                  ))}
                 </div>
               ))}
               <small>

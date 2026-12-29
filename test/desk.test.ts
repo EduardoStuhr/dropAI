@@ -498,3 +498,62 @@ test("11.1 • sem atestado específico ou com índice, o varejo não produz dif
     db.close();
   }
 });
+
+test("11.5 • leitura privada do estoque falha fechada, política e idade sem liberar vendas", async () => {
+  const { db, run, list, approve, link } = setup();
+  try {
+    const { run: catalog } = seedDraft(db);
+    assert.ok((await run(save())).ok);
+    assert.ok((await approve()).ok);
+    assert.ok((await link()).ok);
+    let [entry] = await list();
+    assert.equal(entry.stockGate.configurationObserved, true);
+    assert.equal(entry.stockGate.blocked, true);
+    assert.equal(entry.stockGate.release, false);
+    for (const [change, reason] of [
+      ["json_set(body,'$.inventoryPolicy','CONTINUE')", "Política permite"],
+      ["json_set(body,'$.inventoryQuantity',0)", "não positivo"],
+      ["json_set(body,'$.inventoryQuantity',-5)", "não positivo"],
+      ["json_set(body,'$.inventoryQuantity',json('true'))", "não confirmado"],
+      ["json_set(body,'$.tracked',json('false'))", "Rastreamento"],
+      ["json_remove(body,'$.inventoryPolicy')", "não observada"],
+    ]) {
+      db.exec(
+        "UPDATE shop_rows SET body=json_set(body,'$.inventoryPolicy','DENY','$.inventoryQuantity',42,'$.tracked',json('true')) WHERE kind='variants'",
+      );
+      db.exec("UPDATE shop_rows SET body=" + change + " WHERE kind='variants'");
+      [entry] = await list();
+      assert.equal(entry.stockGate.configurationObserved, false);
+      assert.ok(
+        entry.stockGate.reasons.some((x: string) => x.includes(reason)),
+      );
+      assert.equal(entry.stockGate.blocked, true);
+      assert.ok(entry.card);
+      assert.equal(entry.stockGate.checkoutVerified, false);
+    }
+    db.exec(
+      "UPDATE shop_rows SET body=json_set(body,'$.inventoryPolicy','DENY','$.inventoryQuantity',42,'$.tracked',json('true')) WHERE kind='variants'",
+    );
+    db.prepare("INSERT INTO events(id,topic) VALUES(?,?)").run(
+      domain + "|fixture",
+      "inventory_levels/update",
+    );
+    [entry] = await list();
+    assert.equal(entry.stockGate.configurationObserved, false);
+    assert.match(entry.stockGate.reasons[0], /Mudanças/);
+    db.prepare("UPDATE events SET synced=1 WHERE id=?").run(
+      domain + "|fixture",
+    );
+    db.prepare("UPDATE shop_runs SET started=? WHERE run=?").run(
+      Date.now() - 16 * 60 * 1000,
+      catalog,
+    );
+    [entry] = await list();
+    assert.equal(entry.stockGate.configurationObserved, false);
+    assert.match(entry.stockGate.reasons[0], /vencido/);
+    assert.equal(entry.stockGate.release, false);
+    assert.equal(entry.stockGate.supplierStockVerified, false);
+  } finally {
+    db.close();
+  }
+});

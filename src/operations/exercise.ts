@@ -67,8 +67,59 @@ export function assessExercise(v: Evidence) {
     decision = "ACEITE NÃO COMPROVA EXPEDIÇÃO";
   else if (v.accepted && v.tracking && v.proof)
     decision = "CONFERIR RASTREIO E COMPROVANTE";
+  const alerts: { actor: string; action: string }[] = [];
+  const notify = (actor: string, action: string) =>
+    alerts.push({ actor, action });
+  if (v.test === true)
+    notify("SENTINEL", "Registrar exclusão do teste; não encaminhar.");
+  else if (v.test !== false)
+    notify("NEXUS", "Conferir origem e ambiente com o titular.");
+  else if (v.duplicate)
+    notify(
+      "SENTINEL",
+      "Conferir chave e decisão já registrada; não repetir evento.",
+    );
+  else if (v.uncertainSubmission)
+    notify(
+      "SENTINEL",
+      "Interromper; titular reconcilia resposta na origem antes de retentar.",
+    );
+  else {
+    if (v.displayedPaid !== true || v.reconciled !== true)
+      notify(
+        "APOLLO",
+        "Conferir comprovante, moeda, captura e conciliação no gateway.",
+      );
+    if (
+      v.skuMatched !== true ||
+      v.stockCurrent !== true ||
+      v.quoteCurrent !== true
+    )
+      notify(
+        "TITAN",
+        "Conferir SKU, disponibilidade, reserva, custos e cotação vigente.",
+      );
+    if (v.approvedCost !== true)
+      notify("APOLLO", "Solicitar revisão humana do custo; sem gasto.");
+    if (v.approvedDispatch !== true)
+      notify(
+        "NEXUS",
+        "Solicitar revisão humana de encaminhamento; sem despacho.",
+      );
+    if (!alerts.length && v.accepted)
+      notify(
+        "TITAN",
+        "Conferir aceite, rastreio e comprovante; não inferir expedição.",
+      );
+    if (!alerts.length)
+      notify(
+        "NEXUS",
+        "Consolidar evidências para revisão do titular; sem operação.",
+      );
+  }
   return {
     decision,
+    alerts,
     missing,
     revenue: false,
     supplierOrder: false,
