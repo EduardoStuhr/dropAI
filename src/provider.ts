@@ -15,7 +15,7 @@ export interface Policy {
   AI_WEB_ENABLED?: string;
   AI_BRL_PER_USD?: string;
   AI_REPORT_MODEL?: string;
-  MAX_LEVEL?: string;
+  MAX_LEVEL?: string | number;
 }
 // Optional port only. A binding needs a cost policy of its own before use.
 export interface WorkersAIAdapter {

@@ -1,5 +1,4 @@
 import { repo } from "../db.ts";
-import { owner } from "../reviews.ts";
 import {
   revision,
   letters,
@@ -14,12 +13,12 @@ const response = (data: unknown, status = 200) =>
 const deny = (error: string, status: number) => response({ error }, status);
 export async function designReview(
   r: Request,
-  e: { DB: D1Database; REVIEW_OWNER_SHA256?: string },
+  e: { DB: D1Database },
   role: string,
   b: Row,
+  authorized: boolean,
 ) {
-  const { stmt } = repo(e),
-    authorized = owner(r, e, role);
+  const { stmt } = repo(e);
   const concept = new URL(r.url).searchParams.get("concept");
   if (!letters.some((c) => c === concept))
     return deny("Conceito inválido", 400);

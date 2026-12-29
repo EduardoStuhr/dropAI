@@ -1,0 +1,41 @@
+# Modelo deliberadamente incompleto. Gerar cópia privada com tools/prepare_qa.py.
+name = "dropai-qa"
+main = "src/worker.ts"
+compatibility_date = "2026-07-01"
+compatibility_flags = ["fetch_redirect_error"]
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dropai-qa"
+database_id = "REPLACE_WITH_CHECKED_QA_ID"
+
+[triggers]
+crons = []
+
+[vars]
+AGENT_ENV = "qa"
+QA_ACCESS_AUTH_ENABLED = "true"
+MAX_LEVEL = 1
+AI_ENABLED = "false"
+AI_ROTATED = "false"
+AI_SPEND_CONFIRMED = "false"
+AI_ASSISTED_ENABLED = "false"
+AI_WEB_ENABLED = "false"
+LEGACY_AI_ENABLED = "false"
+SHOP_READ_ENABLED = "false"
+CJ_READ_ENABLED = "false"
+AI_MAX_CALLS_PER_DAY = "0"
+AI_DAILY_BUDGET = "0"
+AI_MONTHLY_BUDGET = "0"
+AI_RUN_USD = "0"
+AI_TASK_USD = "0"
+AI_MODEL_USD = "0"
+AI_WEB_USD = "0"
+OPENAI_MAX_OUTPUT_TOKENS = "128"

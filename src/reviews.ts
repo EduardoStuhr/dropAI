@@ -3,26 +3,12 @@ import type { Row } from "./core.ts";
 import { briefs, dossier, type Dossier } from "./assessment.ts";
 import { revision, products } from "./research.ts";
 
-type Env = { DB: D1Database; REVIEW_OWNER_SHA256?: string };
+type Env = { DB: D1Database };
 const live =
   "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 const reply = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const deny = (error: string, status = 409) => reply({ error }, status);
-export function owner(r: Request, e: Env, role: string) {
-  const pin = e.REVIEW_OWNER_SHA256;
-  const cert = r.cf?.tlsClientAuth as
-    IncomingRequestCfProperties["tlsClientAuth"] | undefined;
-  return (
-    role === "Admin" &&
-    !!pin &&
-    /^[a-f0-9]{64}$/i.test(pin) &&
-    cert?.certVerified === "SUCCESS" &&
-    cert.certRevoked === "0" &&
-    cert.certPresented === "1" &&
-    cert.certFingerprintSHA256?.toLowerCase() === pin.toLowerCase()
-  );
-}
 const reasons = [
   "Custos pendentes",
   "Conflito de evidências",
@@ -30,11 +16,16 @@ const reasons = [
   "Sem fornecedor comprovado",
   "Documentação revisada",
 ];
-export async function review(r: Request, e: Env, role: string, b: Row) {
+export async function review(
+  r: Request,
+  e: Env,
+  role: string,
+  b: Row,
+  authorized: boolean,
+) {
   const { stmt, limit, log } = repo(e);
   const now = Date.now(),
     day = new Date(now).toISOString().slice(0, 10);
-  const authorized = owner(r, e, role);
   if (r.method === "GET") {
     const history = (
       await stmt(

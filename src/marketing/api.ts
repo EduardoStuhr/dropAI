@@ -1,5 +1,4 @@
 import { repo } from "../db.ts";
-import { owner } from "../reviews.ts";
 import type { Row } from "../core.ts";
 import { version, calendar, decisions, reasons, notes } from "./plan.ts";
 import { briefs } from "./jobs.ts";
@@ -18,12 +17,12 @@ const deny = (status = 409) =>
   );
 export async function marketing(
   r: Request,
-  e: { DB: D1Database; REVIEW_OWNER_SHA256?: string },
+  e: { DB: D1Database },
   role: string,
   b: Row,
+  authorized: boolean,
 ) {
   const { stmt } = repo(e),
-    authorized = owner(r, e, role),
     admin = role === "Admin";
   const campaignId = new URL(r.url).searchParams.get("campaign");
   const x = calendar.find((x) => x.id === campaignId);
