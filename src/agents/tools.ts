@@ -1,4 +1,5 @@
-import { directions, palettes, faces } from "../atelier/options.ts";
+import { operationalBoundary } from "../operations/protocol.ts";
+import { creativeContext } from "../editorial/api.ts";
 import { matrices } from "../validation/api.ts";
 import { people } from "../team.ts";
 import { business, records } from "../sources/registry.ts";
@@ -60,6 +61,9 @@ export function plain(s: unknown, max = 320): s is string {
     s.length <= max &&
     s === s.normalize("NFKC") &&
     !risky(s) &&
+    !/\b(?:e-?mail|celular|passaporte|endereco|morada|contatos?|whatsapp|pix|cartao|rg|dados pessoais|dados (?:dos?|de) clientes?|lista de clientes|pedido +[0-9]+|cancelar|cancele|reembolsar|reembolse|estorne|pagar|pague|despache|dispare|ative|publique|publicar|enviar|encomende|comprar|excluir|delete|reserve|envie|execute|refund|checkout|publish|ship|send)\b/.test(
+      s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(),
+    ) &&
     !/(?:sk-|bearer |ghp-|api[- ]?key|access[- ]?token|senha|telefone|passwor[d]|secret|[a-f0-9]{24})/i.test(
       s,
     ) &&
@@ -236,41 +240,27 @@ export async function handle(
   call: Row,
 ) {
   const { name, subject } = argumentsFor(call, t);
-  const source = { tool: name, subject };
+
   const operational =
     e.AGENT_ENV === "qa" && !laboratory(e) && t.input_policy === "live-v1";
+  const operations = operational ? operationalBoundary(t.actor) : undefined;
+  const source = { tool: name, subject, ...(operations ? { operations } : {}) };
   if (
     operational &&
     t.mode === "Assistida" &&
     name === "evidence" &&
-    (t.actor === "PIXEL" || t.actor === "ORION")
+    ["PIXEL", "ORION", "VISION"].includes(t.actor)
   ) {
-    const d = await repo(e)
-      .stmt(
-        "SELECT direction,palette,face,brief,version FROM atelier_drafts ORDER BY version DESC LIMIT 1",
-      )
-      .first<Row>();
-    if (
-      d?.brief === 1 &&
-      Object.hasOwn(directions, d.direction) &&
-      Object.hasOwn(palettes, d.palette) &&
-      Object.hasOwn(faces, d.face)
-    ) {
+    const styleDraft = await creativeContext(e, t.actor);
+    if (styleDraft)
       return {
         ...source,
         origin: "Sem fonte verificada",
         date: null,
         eligible: false,
         retail: null,
-        styleDraft: {
-          kind: "Rascunho visual sem valor comercial",
-          direction: d.direction,
-          palette: d.palette,
-          face: d.face,
-          version: d.version,
-        },
+        styleDraft,
       };
-    }
   }
   if (
     operational &&
@@ -319,7 +309,9 @@ export async function handle(
         date: null,
       };
     }
-    if (data) return { ...source, ...data };
+    // A missing candidate may allow the independent BCB context only.
+    if (data && data.references.every((r) => r.kind === "fx"))
+      return { ...source, ...data };
   }
   switch (name) {
     case "trace": {

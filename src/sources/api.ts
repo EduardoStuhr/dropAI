@@ -260,6 +260,7 @@ export async function sourceAPI(
       const parent = list.find(
         (r) =>
           r.id === b.parent &&
+          !r.rejected &&
           r.status === "Revisada" &&
           r.kind === (kind === "variant" || manual ? "candidate" : "variant") &&
           r.topic === topic,
@@ -329,7 +330,10 @@ export async function sourceAPI(
       );
     } else if (kind === "variant") {
       const v = await variantCache(e);
-      check(v, "C4 sem referência válida no cache");
+      check(
+        v && (parent!.rejectedAt == null || v.observed > parent!.rejectedAt),
+        "C4 sem referência válida no cache",
+      );
       body = v.body;
       external = v.id;
       observed = v.observed;

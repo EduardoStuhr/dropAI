@@ -1,4 +1,10 @@
-import { answerIssue, creativeLine, supported, gapAnswers } from "./answer.ts";
+import {
+  traceAnswers,
+  answerIssue,
+  creativeLine,
+  supported,
+  gapAnswers,
+} from "./answer.ts";
 import { diagnostic, models, price, risky } from "../provider.ts";
 import { profiles, webActors } from "../team.ts";
 import type { Row } from "../core.ts";
@@ -123,7 +129,11 @@ export function continuation(
   output: Row,
   task: Row = {},
 ) {
-  const gaps = gapAnswers(task, output);
+  const trace =
+    task.input_policy === "live-v1" &&
+    output.tool === "trace" &&
+    output.operations;
+  const gaps = trace ? traceAnswers : gapAnswers(task, output);
   const { tools, tool_choice, parallel_tool_calls, ...common } = body;
   // Reasoning disabled. Never replay arbitrary message items or untrusted IDs from another turn.
   return {
@@ -135,7 +145,9 @@ export function continuation(
               ...body.text.format,
               schema: closed({
                 answer: select(gaps),
-                verdict: select(["sem_prova"]),
+                verdict: select(
+                  trace ? ["sem_prova", "revisar"] : ["sem_prova"],
+                ),
               }),
             },
           },

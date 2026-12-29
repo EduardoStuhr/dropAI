@@ -608,9 +608,9 @@ test("05B.12 • ensaio 0011 sem backfill, transação e reaplicação local", a
 test("05B.12 • decisão inválida e diagnóstico arbitrário no banco não são projetados", async (t) => {
   const { approve, db, ok, tool } = setup(t);
   const id = await approve("fx");
-  db.prepare(
-    "UPDATE source_reviews SET reason='withdraw' WHERE fact=?",
-  ).run(id);
+  db.prepare("UPDATE source_reviews SET reason='withdraw' WHERE fact=?").run(
+    id,
+  );
   db.prepare(
     "INSERT INTO source_attempts(id,action,started,state,error) VALUES(?, 'fx:BR:', ?, 'failed', 'texto-injetado')",
   ).run(randomUUID(), Date.now());
@@ -619,4 +619,77 @@ test("05B.12 • decisão inválida e diagnóstico arbitrário no banco não sã
   assert.equal(state.rows.length, 0);
   assert.doesNotMatch(JSON.stringify(state), /texto-injetado/);
   assert.equal((await tool("ATLAS", "evidence", "cabos")).date, null);
+});
+
+test("08B • C4 reprovada não vira subtotal nem revive ao retirar o parecer ou trocar de candidato", async (t) => {
+  const { validationAPI } = await import("../src/validation/api.ts");
+  const { e, ok, tool, approve, setupC4, db, step, run, cmd } = setup(t);
+  const variant = await setupC4();
+  await approve("stock", variant);
+  step(2000);
+  await approve("freight", variant);
+  await approve("fx");
+  const get = async () =>
+    (await (await validationAPI(e, null, true)).json()).list[0];
+  const decide = async (action: string, reason: string) => {
+    const c = await get();
+    assert.ok(
+      (
+        await validationAPI(
+          e,
+          {
+            id: randomUUID(),
+            candidate: c.id,
+            snapshot: c.snapshot,
+            version: c.version,
+            action,
+            reason,
+          },
+          true,
+        )
+      ).ok,
+    );
+  };
+  const old = (await get()).id;
+  assert.ok((await ok(null)).calculation);
+  await decide("reject", "identity");
+  assert.equal((await ok(null)).calculation, null);
+  assert.equal(
+    ((await tool("TITAN", "supplier", "C4")) as any).references,
+    undefined,
+  );
+  await decide("revoke", "withdraw");
+  assert.equal((await ok(null)).calculation, null);
+  assert.equal(
+    ((await tool("TITAN", "supplier", "C4")) as any).references,
+    undefined,
+  );
+  step(31 * day);
+  const next = await approve("candidate");
+  assert.notEqual(next, old);
+  assert.equal((await get()).id, next);
+  assert.equal((await run(cmd("stock", variant))).status, 409);
+  assert.equal(
+    ((await tool("TITAN", "supplier", "C4")) as any).references,
+    undefined,
+  );
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM candidate_checks").get()?.n,
+    2,
+  );
+});
+
+test("08B • um candidato mais recente sem tentativa íntegra não reativa o anterior nem a sua C4", async (t) => {
+  const { e, setupC4, tool, db } = setup(t);
+  await setupC4();
+  assert.ok(((await tool("TITAN", "supplier", "C4")) as any).references.length);
+  db.prepare(
+    `INSERT INTO source_facts(id,kind,topic,parent,external_id,observed,collected,expires,body,fingerprint,digest)
+ SELECT ?,kind,topic,null,null,observed,collected,expires,body,'orphan',digest FROM source_facts WHERE kind='candidate'`,
+  ).run(randomUUID());
+  assert.equal(
+    ((await tool("TITAN", "supplier", "C4")) as any).references,
+    undefined,
+  );
+  assert.equal(business(await records(e), "cabos", "supplier"), null);
 });

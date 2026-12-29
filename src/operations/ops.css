@@ -1,0 +1,78 @@
+.procedures,
+.proc-split,
+.proc-menu {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.proc-split {
+  grid-template-columns: 280px minmax(0, 1fr);
+}
+.procedures h2,
+.proc-gap {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.proc-menu {
+  gap: 6px;
+  margin-top: 16px;
+}
+.proc-menu button {
+  justify-content: space-between;
+  text-align: left;
+}
+.proc-menu button[aria-pressed="true"] {
+  color: #91f1d8;
+  border-color: #5bdcbe;
+  background: #153631;
+}
+.proc-split small {
+  color: var(--mint);
+  letter-spacing: 1px;
+  font-size: 11px;
+  margin-bottom: 14px;
+}
+.proc-split section + section h2 {
+  font-size: 22px;
+}
+.proc-gap {
+  padding: 16px 0;
+  border-top: 1px solid #33404c;
+}
+.proc-gap b {
+  margin-left: auto;
+  font-size: 12px;
+  color: #c4cfe0;
+  flex: none;
+}
+.proc-gap svg {
+  color: #abb8ce;
+  flex: none;
+}
+.proc-note {
+  background: #29241d;
+  color: #fed894;
+  border: 1px solid #514432;
+  padding: 14px;
+  border-radius: 12px;
+  margin: 10px 0 22px;
+}
+.proc-note p {
+  color: inherit;
+  margin: 6px 0 0;
+}
+@media (max-width: 900px) {
+  .proc-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .proc-menu {
+    grid-template-columns: 1fr 1fr;
+  }
+  .proc-menu button {
+    height: 100%;
+    min-width: 0;
+    padding: 9px;
+  }
+}

@@ -24,9 +24,7 @@ async function fingerprint(deps: unknown) {
 export async function matrices(e: Store, rows: Row[], now = Date.now()) {
   const { stmt } = repo(e);
   const candidates = rows.filter((x) => x.kind === "candidate");
-  const latest = candidates.filter(
-    (r, i) => candidates.findIndex((o) => o.topic === r.topic) === i,
-  );
+  const latest = candidates.filter((r) => r.latest);
   return Promise.all(
     latest.map(async (c) => {
       const { dependencies, ...m } = assess(rows, c, now);

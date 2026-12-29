@@ -1,5 +1,7 @@
 # dropAI
 
+> **08B e preparação 09B** · [Agenda privada e consentimento](EDITORIAL.md) · [Procedimentos, validação e reversão](PROCEDURES.md). Sobre 0013, mudanças aditivas 0014 e 0015. Nenhuma autorização de operação ou publicação.
+
 > **06B e preparação 07B** · [Matriz comercial](ELIGIBILITY.md) e [estúdio privado, testes e reversão](PRIVATE-STUDIO.md). Sobre 0011, aplicar 0012 e 0013 somente em QA autorizado. Sem aprovação comercial ou publicação.
 
 > **05B.12 · Fontes em QA.** [Guia, limites, testes e reversão](SOURCES.md). Requer 0011 sobre 0010. Novas leituras desligadas por padrão. Nenhuma ativação ou chamada autorizada por este documento.

@@ -26,7 +26,7 @@ def exercise(browser, width):
             if path == "/api/state":
                 return r.fulfill(json=dict(role="Admin", control=dict(level=2, paused=False, scheduled=False),
                                            realOnly=True, level=2, logs=[]))
-            if path in ("/api/sources", "/api/eligibility", "/api/atelier"):
+            if path in ("/api/sources", "/api/eligibility", "/api/atelier","/api/editorial","/api/procedures"):
                 body = r.request.post_data_json
                 if body:
                     bodies.append(body)
@@ -107,6 +107,53 @@ def exercise(browser, width):
         assert len(bodies)==6,bodies
         assert set(bodies[-1])=={"version","id","palette","face","direction"}
         verify(None)
+        p.get_by_label("Permitir estilo",exact=False).check()
+        button("Salvar direção").click()
+        expect(p.get_by_text("Direção, paleta",exact=False)).to_be_visible()
+        nav("Marketing privado")
+        expect(button("Salvar rascunho")).to_be_disabled()
+        day=p.get_by_label("Data de revisão")
+        day.fill(day.get_attribute("min"))
+        p.get_by_label("Formato",exact=True).select_option("reel")
+        p.get_by_label("Variável A/B").select_option("ending")
+        p.get_by_label("Vincular estilo",exact=False).check()
+        expect(p.get_by_text("11–15 s",exact=True)).to_be_visible()
+        for label in ["Publicar","Ativar anúncio","Gerar mídia"]:
+            expect(button(label)).to_be_disabled()
+        verify("brief")
+        button("Salvar rascunho").press("Enter")
+        expect(button("Aprovar estrutura")).to_be_disabled()
+        for box in ["Conferi a origem","Conferi que","Permitir este briefing"]:
+            p.get_by_label(box,exact=False).check()
+        button("Aprovar estrutura").click()
+        expect(p.get_by_text("Uso conceitual permitido",exact=False)).to_be_visible()
+        button("Editar como nova versão").click()
+        p.get_by_label("Formato",exact=True).select_option("feed")
+        expect(p.get_by_label("Variável A/B")).to_have_value("none")
+        button("Salvar rascunho").click()
+        expect(button("Aprovar estrutura")).to_be_disabled()
+        expect(p.get_by_label("Permitir este briefing",exact=False)).not_to_be_checked()
+        button("Reprovar briefing").click()
+        expect(p.locator(".ed-tag").first).to_have_text("Reprovado")
+        verify("plan")
+        nav("Pedidos")
+        button("Ver procedimentos").press("Enter")
+        expect(button("Registrar leitura")).to_be_enabled()
+        for heading in ["Origem do pedido","Estoque e reserva","Separação e expedição",
+                        "Entrega","Atendimento","Cancelamento","Devolução","Reembolso","Conciliação","Contingência"]:
+            p.locator(".proc-menu").get_by_role("button",name=heading,exact=True).click()
+            expect(p.locator(".proc-gap b")).to_have_text(["N/D","N/D"])
+            assert p.locator(".procedures input, .procedures a, .procedures form").count()==0
+            verify(None)
+        before=len(bodies)
+        button("Registrar leitura").press("Enter")
+        button("Revogar registro").click()
+        expect(p.get_by_text("v2 · Revisão retirada",exact=False)).to_be_visible()
+        assert [x["decision"] for x in bodies[before:]]==["review","revoke"]
+        assert all(set(x)=={"id","edition","version","stage","decision"} for x in bodies[before:])
+        verify("procedures")
+        print("PASS",width,"procedimentos, revisão e retirada sem pedidos ou efeitos externos")
+        print("PASS",width,"agenda, roteiro, estilo, revisão e renovação de consentimento")
         print("PASS",width,"matriz, decisões, cinco páginas × três direções, histórico e zero egress")
     finally:
         p.close()

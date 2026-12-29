@@ -1,3 +1,5 @@
+import { operations } from "./operations/api.ts";
+import { editorial } from "./editorial/api.ts";
 import { atelier } from "./atelier/api.ts";
 import { validationAPI } from "./validation/api.ts";
 import { sourceAPI } from "./sources/api.ts";
@@ -181,6 +183,12 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   const lab = laboratory(e);
+  if (["/api/editorial", "/api/procedures"].includes(path) && u.search)
+    return fail("Consulta indisponível", 400);
+  if (path === "/api/procedures")
+    return operations(e, post ? b : null, access && titular);
+  if (path === "/api/editorial")
+    return editorial(e, post ? b : null, access && titular);
   if (path === "/api/atelier")
     return atelier(e, post ? b : null, access && titular);
   if (path === "/api/eligibility")

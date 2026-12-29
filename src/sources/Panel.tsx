@@ -136,6 +136,7 @@ export function SourcePanel({ page, api, read, paused }: Row) {
       (r: Row) =>
         r.kind === kind &&
         r.status === "Revisada" &&
+        !r.rejected &&
         r.expires > now &&
         r.topic === "cabos",
     );
@@ -145,6 +146,7 @@ export function SourcePanel({ page, api, read, paused }: Row) {
       r.topic === topic &&
       r.kind === "candidate" &&
       r.status === "Revisada" &&
+      !r.rejected &&
       r.expires > now,
   );
   const [whole, part = ""] = price.split(/[.,]/);
@@ -432,6 +434,7 @@ export function SourcePanel({ page, api, read, paused }: Row) {
                   (r: Row) =>
                     r.kind === "fx" &&
                     r.status === "Revisada" &&
+                    !r.rejected &&
                     r.expires > now,
                 )
                   ? state.calculation.brlCents
