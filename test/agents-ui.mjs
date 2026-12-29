@@ -43,14 +43,16 @@ env.cjVault = ownerCJ(
       return Response.json({
         code: 200,
         result: true,
-        data: [
-          {
-            variantSku: "CJGJ1734054-Gray",
-            vid: randomUUID(),
-            variantWeight: 30,
-            variantSellPrice: "3.14",
-          },
-        ],
+        data: process.argv.includes("--empty-c4")
+          ? []
+          : [
+              {
+                variantSku: "CJGJ1734054-Gray",
+                vid: randomUUID(),
+                variantWeight: 30,
+                variantSellPrice: "3.14",
+              },
+            ],
       });
     throw Error("Unexpected transport");
   },

@@ -70,11 +70,21 @@ export function Connect({ s, off, act, open }: Row) {
               <p>
                 {last ? (
                   <>
-                    {last.status}
+                    {i === 2 ? (
+                      <span role="status" aria-label="Diagnóstico C4">
+                        {last.status === "Resposta CJ incompatível"
+                          ? "C4 · Falha anterior sem categoria"
+                          : last.status}
+                      </span>
+                    ) : (
+                      last.status
+                    )}
                     <small>
                       {last.origin} · {last.mode} · {date(last.checked)}
                     </small>
                   </>
+                ) : i === 2 ? (
+                  "Variante C4 sem diagnóstico registrado"
                 ) : (
                   "Acesso não testado nesta versão"
                 )}
@@ -129,13 +139,17 @@ export function Connect({ s, off, act, open }: Row) {
               )}
               {i === 2 && (
                 <>
-                  <b>
-                    {item.used} / {item.daily} pontos reservados · UTC
-                  </b>
+                  <b>{item.used} pontos reservados hoje · UTC</b>
                   <p>
-                    Limite por leitura · {item.single} pts. C4 é uma referência
-                    sem homologação.
+                    Teto diário atual · {item.daily} pts. Por leitura ·{" "}
+                    {item.single} pts. C4 é uma referência sem homologação.
                   </p>
+                  {item.used >= 10 && (
+                    <p>
+                      Reserva de hoje mantida. Outra leitura exige novo dia UTC
+                      e autorização.
+                    </p>
+                  )}
                   <b>Autenticação manual · QA</b>
                   {item.vault === undefined ? (
                     <p>Cofre indisponível neste contexto</p>

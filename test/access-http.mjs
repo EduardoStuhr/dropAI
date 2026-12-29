@@ -124,12 +124,20 @@ export async function accessHTTP(migrations) {
           return Response.json({
             code: 200,
             result: true,
+            requestId: extra,
+            message: extra,
             data: [
               {
-                variantSku: "CJGJ1734054-Gray",
+                variantSku: "synthetic-other",
                 vid: extra,
+                variantWeight: 123,
+                variantSellPrice: 99,
+              },
+              {
+                variantSku: "CJGJ1734054-Gray",
+                vid: extra.padEnd(200, "a"),
                 variantWeight: 30,
-                variantSellPrice: "3.14",
+                variantSellPrice: 3.14,
               },
             ],
           });
@@ -384,6 +392,13 @@ export async function accessHTTP(migrations) {
       const cj = await state();
       assert.equal(cj.used, 10);
       assert.equal(cj.latest.price, 314);
+      assert.equal(cj.latest.grams, 30);
+      assert.equal(
+        await db
+          .prepare("SELECT status FROM provider_checks WHERE service='CJ'")
+          .first("status"),
+        "C4 · Várias variantes · um SKU exato",
+      );
       assert.equal(reads, 1);
       for (const table of [
         "cj_auth",

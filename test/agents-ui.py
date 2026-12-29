@@ -18,7 +18,8 @@ def exercise(browser, width):
     errors, external = [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("dialog", lambda d: d.accept())
-    node = Popen(["node", "--experimental-strip-types", "test/agents-ui.mjs"], stdin=PIPE, stdout=PIPE, text=True)
+    options = ["--empty-c4"] if width == 390 else []
+    node = Popen(["node", "--experimental-strip-types", "test/agents-ui.mjs", *options], stdin=PIPE, stdout=PIPE, text=True)
 
     def route(r):
         url = r.request.url
@@ -74,8 +75,13 @@ def exercise(browser, width):
         p.get_by_text("Par armazenado", exact=False).wait_for()
         p.wait_for_timeout(1200)
         button("Consultar variante C4 · 10 pts").click()
-        p.get_by_text("10 / 10 pontos reservados", exact=False).wait_for()
+        p.get_by_text("10 pontos reservados hoje", exact=False).wait_for()
         assert button("Consultar variante C4 · 10 pts").is_disabled()
+        p.get_by_text("Reserva de hoje mantida", exact=False).wait_for()
+        diagnostic = p.get_by_role("status", name="Diagnóstico C4")
+        diagnostic.wait_for()
+        expected = "C4 · Lista vazia · HTTP 200 · CJ 200" if options else "C4 · Uma variante · SKU exato"
+        assert diagnostic.inner_text() == expected
         verify("cj")
         button("Preparar teste de texto").click()
         assert p.get_by_label("Modo de análise").input_value() == "Sonda"
