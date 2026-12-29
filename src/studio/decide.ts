@@ -1,3 +1,4 @@
+import { live } from "../control.ts";
 import { repo } from "../db.ts";
 import {
   revision,
@@ -66,7 +67,7 @@ export async function designReview(
   const [added] = await e.DB.batch([
     stmt(
       `INSERT OR IGNORE INTO design_reviews(request,concept,revision,topic,seq,reviewer,decision,reason,comment,at)
- SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')
+ SELECT ?,?,?,?,?,?,?,?,?,? WHERE ${live}
  AND (SELECT coalesce(max(seq),0) FROM design_reviews WHERE concept=? AND revision=? AND topic=?)=?
  AND NOT EXISTS(SELECT 1 FROM design_reviews WHERE concept=? AND revision=? AND topic=? AND decision IN ('Aprovar design','Rejeitar design'))`,
       request,

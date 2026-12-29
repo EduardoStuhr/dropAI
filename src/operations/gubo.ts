@@ -1,3 +1,4 @@
+import { manualGuard, readFailure } from "./read-stage.ts";
 // Gubo test-mode transport, deliberately no order, payment, wallet, shipping,
 // tax registration, SKU-link mutation or arbitrary endpoint. No stored payload.
 import type { Row } from "../core.ts";
@@ -149,7 +150,7 @@ function catalog(data: Row) {
 async function run(
   e: GuboBindings,
   scenario: string,
-  guard: () => Promise<void>,
+  guard: ReturnType<typeof manualGuard>["guard"],
   send: typeof fetch,
 ) {
   // URLs are closed constants; never follow Location, pagination or model/user URLs.
@@ -157,7 +158,13 @@ async function run(
     path: "/conexao" | "/catalogo/variantes?limite=10" | "/fretes/cotacoes",
     data?: Row,
   ) {
-    await guard();
+    await guard(
+      path === "/conexao"
+        ? "CONNECTION"
+        : path === "/catalogo/variantes?limite=10"
+          ? "CATALOG"
+          : "FREIGHT",
+    );
     check(path === "/fretes/cotacoes" ? data : data === undefined);
     const res = await send(root + path, {
       method: data ? "POST" : "GET",
@@ -201,8 +208,11 @@ async function run(
       e.GUBO_TEST_API_KEY!.startsWith(connection.chave.prefixo) &&
       (connection.chave.expira_em === null ||
         (typeof connection.chave.expira_em === "string" &&
-          Date.parse(connection.chave.expira_em) > Date.now() + 30000)) &&
-      Array.isArray(scopes) &&
+          Date.parse(connection.chave.expira_em) > Date.now() + 30000)),
+  );
+  await guard("SCOPES");
+  check(
+    Array.isArray(scopes) &&
       scopes.length >= 1 &&
       scopes.length <= 2 &&
       new Set(scopes).size === scopes.length &&
@@ -317,6 +327,8 @@ export async function guboRead(
 ) {
   if (!owner || e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true")
     return reply({ error: "Sandbox exclusivo do titular no QA." }, 403);
+  const { get, stmt, limit } = repo(e);
+  const { guard, failure } = manualGuard(get, () => guboConfigured(e));
   try {
     exact(b, ["op", "id", "confirmation", "scenario"]);
     check(
@@ -324,16 +336,9 @@ export async function guboRead(
         uuid.test(b.id) &&
         typeof b.id === "string" &&
         b.confirmation === "GUBO_SANDBOX_READ_ONCE" &&
-        ["catalog", "freight_unavailable"].includes(b.scenario) &&
-        guboConfigured(e),
+        ["catalog", "freight_unavailable"].includes(b.scenario),
     );
-    const { get, stmt, limit } = repo(e);
-    const guard = async () => {
-      check(guboConfigured(e));
-      const c = await get("control");
-      check(c?.paused === false && c?.scheduled === false);
-    };
-    await guard();
+    await guard("QUOTA");
     const now = Date.now(),
       day = new Date(now).toISOString().slice(0, 10);
     const lease = await stmt(
@@ -342,23 +347,11 @@ export async function guboRead(
       now - 60000,
     ).first();
     if (!lease || !(await limit("gubo-test/day/" + day, 3)))
-      return reply(
-        {
-          error: "Limite sandbox: três tentativas por dia UTC, uma por minuto.",
-        },
-        429,
-      );
+      return reply(readFailure("QUOTA"), 429);
     if (!(await limit("gubo-test/intent/" + day + "/" + b.id, 1)))
-      return reply({ error: "Intenção já solicitada." }, 409);
+      return reply(readFailure("INTENT"), 409);
     return reply(await run(e, b.scenario, guard, send));
   } catch {
-    // Do not echo response, key, prefix, catalog IDs or provider errors.
-    return reply(
-      {
-        error:
-          "Sandbox não confirmado ou consulta bloqueada. Conferir escopo, modo e autorização; sem dados parciais.",
-      },
-      409,
-    );
+    return reply(failure(), 409);
   }
 }

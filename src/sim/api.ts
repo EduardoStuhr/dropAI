@@ -1,3 +1,4 @@
+import { live } from "../control.ts";
 import { repo } from "../db.ts";
 import type { Row } from "../core.ts";
 import {
@@ -16,8 +17,6 @@ import {
   validRun,
   version,
 } from "./fixtures.ts";
-const live =
-  "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 const reply = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const deny = (error: string, status = 409) => reply({ error }, status);

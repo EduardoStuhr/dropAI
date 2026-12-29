@@ -129,6 +129,12 @@ async function api(path: string, body?: any) {
       "Sessão ou resposta inválida. Atualize o painel antes de tentar novamente.",
     );
   });
+  if (
+    !r.ok &&
+    path === "procedures" &&
+    ["guboRead", "readOrders"].includes(body?.op)
+  )
+    throw Error(typeof j?.stage === "string" ? j.stage : "");
   if (!r.ok) throw Error(j.error || "Erro de conexão");
   return j;
 }
@@ -861,7 +867,13 @@ function App() {
             <Readiness api={api} paused={control.paused} read={read} />
           )}
           {page === 20 && (
-            <Operations api={api} paused={control.paused} read={read} />
+            <Operations
+              api={api}
+              paused={control.paused}
+              scheduled={control.scheduled}
+              invalidControl={control.invalidControl}
+              read={read}
+            />
           )}
           {page === 19 && (
             <Editor api={api} paused={control.paused} read={read} nav={nav} />

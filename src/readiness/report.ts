@@ -157,8 +157,8 @@ export async function report(e: Runtime, enabled: boolean) {
   ]);
   const now = Date.now(),
     l = limits(e),
-    paused = control?.paused === true,
-    off = control?.scheduled === false;
+    paused = !control?.invalidControl && control?.paused === true,
+    off = !control?.invalidControl && control?.scheduled === false;
   const dayLimit = cfg ? Math.min(cfg.daily, l.daily) : null,
     monthLimit = cfg ? Math.min(cfg.monthly, l.monthly) : null;
   const usd = (n: number | null) =>

@@ -1,3 +1,4 @@
+import { live } from "../control.ts";
 import { edition } from "./skills.ts";
 import { comparison } from "../desk/registry.ts";
 import { laboratory, policy, type Lab } from "../policy.ts";
@@ -51,8 +52,6 @@ export type Runtime = Lab &
     viewer?: boolean;
     testTransport?: () => boolean;
   };
-const live =
-  "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 const restricted = "mode IN ('Assistida','Proposta','Sonda','Pesquisa')";
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const reply = (data: Row, status = 200) =>

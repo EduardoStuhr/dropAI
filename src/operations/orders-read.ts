@@ -1,3 +1,4 @@
+import { manualGuard, readFailure } from "./read-stage.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
 import { VERSION, type Shop } from "../shopify.ts";
@@ -239,7 +240,7 @@ async function project(data: Row, at: number) {
 // One grant + scope inspection + one GraphQL page. All outputs are transient.
 async function readOrders(
   e: OrderBindings,
-  guard: () => Promise<void>,
+  guard: ReturnType<typeof manualGuard>["guard"],
   send: typeof fetch,
 ) {
   check(ordersConfigured(e));
@@ -248,7 +249,7 @@ async function readOrders(
     expires = 0,
     cost = 0,
     available = 0;
-  await guard();
+  await guard("GRANT");
   const grant = await jsonBody(
     await send(root + "/admin/oauth/access_token", {
       method: "POST",
@@ -275,7 +276,7 @@ async function readOrders(
   token = grant.access_token;
   expires = Date.now() + grant.expires_in * 1000;
   async function request(query: string) {
-    await guard();
+    await guard(query === scopeQuery ? "SCOPES" : "ORDERS");
     check(token && expires > Date.now() + 10000);
     const response = await send(
       root + "/admin/api/" + VERSION + "/graphql.json",
@@ -351,22 +352,17 @@ export async function orderRead(
 ) {
   if (!owner || e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true")
     return response({ error: "Leitura exclusiva do titular em QA." }, 403);
+  const { get, stmt, limit } = repo(e);
+  const { guard, failure } = manualGuard(get, () => ordersConfigured(e));
   try {
     exact(b, ["op", "id", "confirmation"]);
     check(
       b.op === "readOrders" &&
         typeof b.id === "string" &&
         uuid.test(b.id) &&
-        b.confirmation === "READ_ORDER_METADATA_ONCE" &&
-        ordersConfigured(e),
+        b.confirmation === "READ_ORDER_METADATA_ONCE",
     );
-    const { get, stmt, limit } = repo(e);
-    const guard = async () => {
-      check(ordersConfigured(e));
-      const c = await get("control");
-      check(c?.paused === false && c?.scheduled === false);
-    };
-    await guard();
+    await guard("QUOTA");
     const now = Date.now(),
       day = new Date(now).toISOString().slice(0, 10);
     // Reserve attempts before external transport. At most 3 attempts/day, a
@@ -376,24 +372,13 @@ export async function orderRead(
       now,
       now - 60000,
     ).first();
-    if (!lease)
-      return response({ error: "Limite manual. Aguarde um minuto." }, 429);
+    if (!lease) return response(readFailure("QUOTA"), 429);
     if (!(await limit("orders-read/day/" + day, 3)))
-      return response({ error: "Limite de três tentativas por dia UTC." }, 429);
+      return response(readFailure("QUOTA"), 429);
     if (!(await limit("orders-read/intent/" + day + "/" + b.id, 1)))
-      return response(
-        { error: "Nesta janela a leitura já foi solicitada." },
-        409,
-      );
+      return response(readFailure("INTENT"), 409);
     return response(await readOrders(e, guard, send));
   } catch {
-    // No upstream body, request, error, credential, ID or order data in logs.
-    return response(
-      {
-        error:
-          "Leitura bloqueada ou indisponível. Confira a configuração e a revisão humana; sem dados parciais.",
-      },
-      409,
-    );
+    return response(failure(), 409);
   }
 }

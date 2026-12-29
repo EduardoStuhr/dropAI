@@ -162,6 +162,8 @@ def exercise(browser, width):
         assert set(bodies[-1])=={"op","id","confirmation","scenario"}
         button("Ocultar consulta Gubo").click()
         expect(p.locator(".guboPanel .orderPreview")).to_have_count(0)
+        button("Consultar catálogo Gubo de teste").click()
+        expect(p.locator(".guboPanel [role=alert]")).to_contain_text("limite de tentativas ou intervalo")
         print("PASS",width,"Gubo sandbox: catálogo e frete indisponível, sem egress")
         button("Ver exercício dos quatro agentes").click()
         expect(p.get_by_text("checkout-pix-qa-001",exact=False)).to_be_visible()
@@ -182,6 +184,8 @@ def exercise(browser, width):
         assert set(bodies[before])=={"op","id","confirmation"}
         button("Atualizar checklist").click()
         expect(p.locator(".orderPreview")).to_have_count(0)
+        button("Consultar metadados de pedidos").click()
+        expect(p.locator(".procedures [role=alert]").filter(has_text="limite de tentativas ou intervalo")).to_have_count(1)
         print("PASS",width,"leitura pontual sintética, teste excluído, indefinido e limpeza")
         nav("Prontidão")
         expect(p.get_by_text("NO-GO",exact=True)).to_be_visible()
@@ -203,7 +207,7 @@ def exercise(browser, width):
             button("Exportar JSON").click()
         audit=json.loads(file.value.path().read_text())
         assert audit["verdict"]=="NO-GO" and audit["release"] is False
-        assert len(audit["profiles"])==10 and len(audit["areas"])==15 and len(bodies)==before+1
+        assert len(audit["profiles"])==10 and len(audit["areas"])==15 and [x["op"] for x in bodies[before:]]==["readOrders","readOrders"]
         assert not errors,errors
         nav("Mesa e tech")
         expect(p.get_by_text("Sem rascunhos vinculados",exact=False)).to_be_visible()
