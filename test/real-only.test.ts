@@ -137,7 +137,9 @@ test("05B.11 • isolamento dos dez perfis, inclusive em QA com dados importados
               { ...t, evidence: v },
               name === "economics"
                 ? "Não há base para calcular margem. Faltam custos e receita verificáveis."
-                : "Sem dados verificados.",
+                : actor === "ORION"
+                  ? "A campanha é uma hipótese privada. Esta leitura não comprova demanda."
+                  : "Sem dados verificados.",
               "sem_prova",
             ),
             true,

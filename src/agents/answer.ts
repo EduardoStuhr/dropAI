@@ -182,11 +182,14 @@ export function gapAnswers(t: Row, v: Row): string[] | null {
     return ["O retrato está desatualizado. Saldo atual indisponível."];
   if (v.tool === "catalog" && v.origin === "sincronizado")
     return ["O retrato da loja não comprova disponibilidade no fornecedor."];
-  if (
-    v.origin !== "Sem fonte verificada" ||
-    ["ORION", "PIXEL", "VISION"].includes(t.actor)
-  )
-    return null;
+  if (v.origin !== "Sem fonte verificada") return null;
+  // The same singleton drives the R2 enum and the independent exact-match
+  // check in supported(). A shared style draft is never evidence of demand.
+  if (t.actor === "ORION" && v.tool === "evidence")
+    return [
+      "A campanha é uma hipótese privada. Esta leitura não comprova demanda.",
+    ];
+  if (["PIXEL", "VISION"].includes(t.actor)) return null;
   return v.tool === "economics"
     ? [
         "Não há base para calcular margem. Faltam custos e receita verificáveis.",
