@@ -414,7 +414,7 @@ export async function manual(
     if (focused)
       ensure(
         benchmark && benchmark.reviewedAt <= t.created,
-        "Sem foco vigente. Confira a revisão antes de preparar outra tarefa.",
+        "Sem foco vigente. Sem fonte revisada e compartilhada para esta tarefa. Confira a revisão antes de preparar outra tarefa.",
       );
     const deps: Row[] = [];
     for (const parent of JSON.parse(t.parents)) {

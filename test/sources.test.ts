@@ -12,7 +12,7 @@ import { handle } from "../src/agents/tools.ts";
 import { supported, gapAnswers } from "../src/agents/answer.ts";
 import { engine } from "../src/engine.ts";
 import { quote } from "../src/agents/responses.ts";
-import { message } from "./profile-fixtures.ts";
+import { reviewedMessage } from "./profile-fixtures.ts";
 let outbound = 0;
 globalThis.fetch = async () => {
   outbound++;
@@ -408,7 +408,7 @@ test("05B.12 • segundo turno ATLAS recebe só projeção válida e revalida ap
       assert.ok(!JSON.stringify(data).includes(fact));
       const text = gapAnswers({ input_policy: "live-v1" }, data)![0];
       if (revoke) await ok(review(fact, 1));
-      return deliver(message(text, "sem_prova"));
+      return deliver(reviewedMessage(payload, text));
     };
     const r = await call({
       op: "execute",

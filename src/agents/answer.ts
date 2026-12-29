@@ -180,6 +180,8 @@ export function gapAnswers(t: Row, v: Row): string[] | null {
     return ["Catálogo indisponível. Falta um retrato completo."];
   if (v.origin === "desatualizado")
     return ["O retrato está desatualizado. Saldo atual indisponível."];
+  if (v.tool === "catalog" && v.origin === "sincronizado")
+    return ["O retrato da loja não comprova disponibilidade no fornecedor."];
   if (
     v.origin !== "Sem fonte verificada" ||
     ["ORION", "PIXEL", "VISION"].includes(t.actor)
@@ -199,12 +201,9 @@ export function gapAnswers(t: Row, v: Row): string[] | null {
 export function supported(t: Row, answer: string, verdict: string) {
   const v = t.evidence;
   if (!v || v.tool + ":" + v.subject !== t.kind) return false;
+  if (t.input_policy === "live-v1" && v.tool === "trace")
+    return traceAnswers.includes(answer) && verdict === "sem_prova";
   if (t.input_policy === "live-v1" && v.operations) {
-    if (v.tool === "trace")
-      return (
-        traceAnswers.includes(answer) &&
-        ["sem_prova", "revisar"].includes(verdict)
-      );
     if (
       /\b(?:reembols\w*|estorn\w*|pedido[s]?|pagamento[s]?|cliente[s]?|rastreio|cancelamento|despach\w*|checkout|contato[s]?)\b/i.test(
         answer,
