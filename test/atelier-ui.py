@@ -156,9 +156,9 @@ def exercise(browser, width):
         button("Testar frete indisponível Gubo").click()
         expect(p.get_by_text("Modo teste confirmado nesta consulta",exact=False)).to_be_visible()
         expect(p.get_by_text("Frete indisponível · cenário documentado",exact=False)).to_be_visible()
-        expect(p.get_by_text("LAB-PT-M",exact=True)).to_be_visible()
+        expect(p.get_by_text("DROPAI-ECO-ESS01-ALG-ÚNICO",exact=True)).to_be_visible()
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        assert "PRIVATE_SKU" not in p.locator(".guboPanel").inner_text()
+        assert "DROPAI-ECO-ESS01-CRU-U" not in p.locator(".guboPanel").inner_text()
         assert set(bodies[-1])=={"op","id","confirmation","scenario"}
         button("Ocultar consulta Gubo").click()
         expect(p.locator(".guboPanel .orderPreview")).to_have_count(0)

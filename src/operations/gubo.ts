@@ -41,6 +41,31 @@ const safeCode = (x: unknown): x is string =>
   typeof x === "string" &&
   /^[A-Za-z0-9_-]{1,64}$/.test(x) &&
   !/\d{7,}|gubo_(?:test|live)_|(?:sk-|ghp_)/i.test(x);
+// The standard SKU is product-color-size (Gubo catalog contract).
+// The observed provider size ÚNICO is exactly NFC and uppercase. Do not
+// admit general Unicode letters, combining marks or normalized substitutes.
+function safeStandardSku(v: Row) {
+  if (
+    !safeCode(v.produto) ||
+    !safeCode(v.cor?.codigo) ||
+    !(safeCode(v.tamanho) || v.tamanho === "ÚNICO") ||
+    typeof v.sku_padrao !== "string" ||
+    v.sku_padrao !== [v.produto, v.cor.codigo, v.tamanho].join("-")
+  )
+    return false;
+  // Validate all original ASCII components and the total 64-char limit,
+  // digit-run and secret patterns; the one observed literal has equal length.
+  // The substitution is validation only, never transport or display.
+  const checked =
+    v.tamanho === "ÚNICO"
+      ? v.sku_padrao.slice(0, -"ÚNICO".length) + "UNICO"
+      : v.sku_padrao;
+  return (
+    safeCode(checked) &&
+    v.sku_padrao === v.sku_padrao.normalize("NFC") &&
+    (v.sku === v.sku_padrao || safeCode(v.sku))
+  );
+}
 const cents = (x: unknown): x is number =>
   typeof x === "number" && Number.isSafeInteger(x) && x > 0 && x <= 100000000;
 async function body(res: Response) {
@@ -99,12 +124,7 @@ function catalog(data: Row) {
   return data.dados.map((v: Row) => {
     check(
       v.objeto === "variante" &&
-        safeCode(v.sku) &&
-        safeCode(v.sku_padrao) &&
-        safeCode(v.produto) &&
-        safeCode(v.cor?.codigo) &&
-        safeCode(v.tamanho) &&
-        v.sku_padrao === [v.produto, v.cor.codigo, v.tamanho].join("-") &&
+        safeStandardSku(v) &&
         !used.has(v.sku_padrao.toUpperCase()) &&
         typeof v.disponivel === "boolean" &&
         (v.disponivel
