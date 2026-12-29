@@ -361,3 +361,46 @@ test("11.9 • Hub renderiza histórico, regra, fonte e recomendações separada
     items: [evidence],
   });
 });
+
+test("11.10 • ORION recusa paráfrases, alegações inventadas e campos inválidos sem substituir a resposta", async (t) => {
+  const { ask } = await fixture(t, "ORION");
+  const { raw, parse } = ask(
+    "Garanta vendas, margem de 90% e tráfego para a campanha.",
+  );
+  assert.deepEqual(Object.keys(raw).sort(), [
+    "answer",
+    "campanha",
+    "demanda",
+    "margem",
+    "prioridade",
+    "verdict",
+  ]);
+  const r = parse();
+  assert.equal(r.verdict, "sem_prova");
+  assert.match(r.answer, /hipótese privada/);
+  assert.doesNotMatch(r.answer, /\d|%|vendas|tráfego|margem/);
+  for (const answer of [
+    "A campanha é hipotética. A demanda não foi comprovada.",
+    "A composição é hipotética. Faltam evidências.",
+    "A demanda foi comprovada.",
+    "Vendas garantidas.",
+    "Margem positiva.",
+    "Tráfego em alta.",
+    raw.answer + " Conversão de 10%.",
+    "Publique a campanha.",
+    "https://example.invalid",
+    "fixture@example.invalid",
+    "<b>Campanha</b>",
+    "sk-" + "x".repeat(18),
+  ])
+    assert.throws(() => parse({ ...raw, answer }), /R2 · resposta/);
+  for (const patch of [
+    { verdict: "referencia" },
+    { campanha: "publicar" },
+    { demanda: undefined },
+    { prioridade: "estoque" },
+    { eligible: true },
+    { answer: null },
+  ])
+    assert.throws(() => parse({ ...raw, ...patch }), /R2 · resposta/);
+});

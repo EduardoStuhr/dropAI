@@ -6,6 +6,7 @@ import { editorial } from "../src/editorial/api.ts";
 import { outline, validPlan, brDay, deadline } from "../src/editorial/plan.ts";
 import { atelier } from "../src/atelier/api.ts";
 import { handle } from "../src/agents/tools.ts";
+import { gapAnswers, supported } from "../src/agents/answer.ts";
 globalThis.fetch = async () => {
   throw Error("no network");
 };
@@ -238,4 +239,38 @@ test("08B • intervalos contínuos, data BRT e uma variável por plano", () => 
   assert.deepEqual(outline(p).pair, ["Dissolver", "Corte direto"]);
   assert.ok(!validPlan({ ...p, format: "story" }));
   assert.equal(outline({ ...p, experiment: "none" }).pair, null);
+});
+
+test("11.10 • direção privada aprovada ou vencida nunca comprova demanda para ORION", async (t) => {
+  const { style, send, save, decide, tool, expire } = lab(t);
+  await style();
+  const brief = save();
+  assert.ok((await send(brief)).ok);
+  assert.ok((await send(decide(brief.id))).ok);
+  for (const current of [true, false]) {
+    if (!current) expire();
+    const evidence = await tool("ORION");
+    assert.equal(!!evidence.styleDraft?.proposal, current);
+    assert.equal(evidence.eligible, false);
+    const task = {
+      actor: "ORION",
+      mode: "Assistida",
+      kind: "evidence:cabos",
+      input_policy: "live-v1",
+      evidence,
+    };
+    const answers = gapAnswers(task, evidence)!;
+    assert.equal(answers.length, 1);
+    assert.match(answers[0], /hipótese privada/);
+    assert.ok(supported(task, answers[0], "sem_prova"));
+    assert.ok(!supported(task, answers[0], "referencia"));
+    assert.ok(!supported(task, "Demanda confirmada.", "sem_prova"));
+    assert.ok(
+      !supported(
+        { ...task, evidence: { ...evidence, validation: { blocked: true } } },
+        answers[0],
+        "sem_prova",
+      ),
+    );
+  }
 });
