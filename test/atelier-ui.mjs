@@ -1,3 +1,4 @@
+import {readiness} from "../src/readiness/api.ts";
 // Private, disposable SQLite only. No server socket or external transport.
 import { createInterface } from "node:readline";
 import { sandbox } from "./agent-db.ts";
@@ -19,6 +20,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     atelier,
     editorial,
     procedures: operations,
+    readiness,
   }[path];
   const response = await handler(e, body, true);
   console.log(

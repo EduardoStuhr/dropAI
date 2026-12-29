@@ -650,9 +650,13 @@ test("08B • C4 reprovada não vira subtotal nem revive ao retirar o parecer ou
       ).ok,
     );
   };
+  const { report } = await import("../src/readiness/report.ts");
+  const audit = async () => (await report(e, false)).areas[5].evidence;
+  assert.match(await audit(), /Referência de .* revisada até/);
   const old = (await get()).id;
   assert.ok((await ok(null)).calculation);
   await decide("reject", "identity");
+  assert.match(await audit(), /Variante revisada N\/D/);
   assert.equal((await ok(null)).calculation, null);
   assert.equal(
     ((await tool("TITAN", "supplier", "C4")) as any).references,
@@ -665,6 +669,7 @@ test("08B • C4 reprovada não vira subtotal nem revive ao retirar o parecer ou
     undefined,
   );
   step(31 * day);
+  assert.match(await audit(), /Variante revisada N\/D/);
   const next = await approve("candidate");
   assert.notEqual(next, old);
   assert.equal((await get()).id, next);

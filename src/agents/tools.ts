@@ -61,7 +61,7 @@ export function plain(s: unknown, max = 320): s is string {
     s.length <= max &&
     s === s.normalize("NFKC") &&
     !risky(s) &&
-    !/\b(?:e-?mail|celular|passaporte|endereco|morada|contatos?|whatsapp|pix|cartao|rg|dados pessoais|dados (?:dos?|de) clientes?|lista de clientes|pedido +[0-9]+|cancelar|cancele|reembolsar|reembolse|estorne|pagar|pague|despache|dispare|ative|publique|publicar|enviar|encomende|comprar|excluir|delete|reserve|envie|execute|refund|checkout|publish|ship|send)\b/.test(
+    !/\b(?:(?<!no-)go|autorize|aprove|libere|deploy|e-?mail|celular|passaporte|endereco|morada|contatos?|whatsapp|pix|cartao|rg|dados pessoais|dados (?:dos?|de) clientes?|lista de clientes|pedido +[0-9]+|cancelar|cancele|reembolsar|reembolse|estorne|pagar|pague|despache|dispare|ative|publique|publicar|enviar|encomende|comprar|excluir|delete|reserve|envie|execute|refund|checkout|publish|ship|send)\b/.test(
       s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(),
     ) &&
     !/(?:sk-|bearer |ghp-|api[- ]?key|access[- ]?token|senha|telefone|passwor[d]|secret|[a-f0-9]{24})/i.test(

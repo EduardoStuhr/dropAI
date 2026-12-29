@@ -1,3 +1,4 @@
+import { Readiness } from "./readiness/Readiness";
 import { Operations } from "./operations/Operations";
 import { Editor } from "./editorial/Editor";
 import { Atelier } from "./atelier/Atelier";
@@ -67,6 +68,7 @@ const pages = [
   "Estúdio privado",
   "Marketing privado",
   "Operações",
+  "Prontidão",
 ];
 const icons = [
   LayoutDashboard,
@@ -90,6 +92,7 @@ const icons = [
   Layers3,
   CalendarDays,
   ListChecks,
+  FileChartColumn,
 ];
 const money = (x: number) =>
   x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -708,8 +711,8 @@ function App() {
         <Brand />
         <nav>
           {[
-            0, 1, 2, 3, 4, 5, 17, 6, 7, 8, 16, 20, 18, 19, 9, 10, 11, 12, 13,
-            14, 15,
+            0, 1, 21, 2, 3, 4, 5, 17, 6, 7, 8, 16, 20, 18, 19, 9, 10, 11, 12,
+            13, 14, 15,
           ].map((i) => {
             const a = pages[i];
             const Icon = icons[i];
@@ -847,6 +850,9 @@ function App() {
               paused={control.paused}
               read={read}
             />
+          )}
+          {page === 21 && (
+            <Readiness api={api} paused={control.paused} read={read} />
           )}
           {page === 20 && (
             <Operations api={api} paused={control.paused} read={read} />
