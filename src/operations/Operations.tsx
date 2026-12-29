@@ -13,7 +13,8 @@ export function Operations({ api, paused, read }: Row) {
     [stage, select] = useState("intake"),
     [error, warn] = useState(""),
     [busy, wait] = useState(false),
-    [orderSnapshot, setOrderSnapshot] = useState<Row>();
+    [orderSnapshot, setOrderSnapshot] = useState<Row>(),
+    [showTraining, setShowTraining] = useState(false);
   const generation = useRef(0);
   async function load() {
     generation.current++;
@@ -220,6 +221,60 @@ export function Operations({ api, paused, read }: Row) {
           </section>
         )}
       </section>
+      {state?.training && (
+        <section className="proc-training">
+          <h2>Exercício de recebimento e fornecedor</h2>
+          <small>
+            {state.training.id} · {state.training.mode}
+          </small>
+          <p>
+            Observação sanitizada do checkout de teste · Mercado Pago Pix · Pago
+            na Shopify · 1 item não comercial · Não processado · Sem frete.
+          </p>
+          <p>
+            Sem crédito em carteira comprovado, receita, pedido ao fornecedor ou
+            expedição. {state.training.actual.decision} · NO-GO.
+          </p>
+          <button
+            aria-expanded={showTraining}
+            onClick={() => setShowTraining(!showTraining)}
+          >
+            {showTraining
+              ? "Ocultar exercício"
+              : "Ver exercício dos quatro agentes"}
+          </button>
+          {showTraining && (
+            <>
+              <p>
+                Valor exibido:{" "}
+                {(state.training.observation.amountCents / 100).toLocaleString(
+                  "pt-BR",
+                  { style: "currency", currency: "BRL" },
+                )}{" "}
+                · não é receita.
+              </p>
+              {state.training.duties.map((d: Row) => (
+                <div className="orderMeta" key={d.actor}>
+                  <b>{d.actor}</b>
+                  <p>{d.instruction}</p>
+                </div>
+              ))}
+              <p>{state.training.retry}</p>
+              <h3>Cenários hipotéticos · não são pedidos</h3>
+              {state.training.counterfactuals.map((c: Row) => (
+                <div className="orderMeta" key={c.label}>
+                  <b>{c.label}</b>
+                  <small>{c.decision} · NO-GO</small>
+                </div>
+              ))}
+              <small>
+                Regras determinísticas e instruções de contexto. Nenhum modelo
+                foi executado ou retreinado, nenhuma ação comercial autorizada.
+              </small>
+            </>
+          )}
+        </section>
+      )}
       {error && (
         <p role="alert" className="neg">
           {error}

@@ -1,3 +1,4 @@
+import { trainingBoundary } from "./exercise.ts";
 // These are requirements, never attestations. Change the edition when changing a checklist.
 export const edition = 1;
 export const procedures = {
@@ -103,6 +104,7 @@ export function operationalBoundary(actor: string) {
         scope: "Somente análise",
         gap: "Pedidos não integrados",
         proposal: areas.map((p) => p.stop),
+        training: trainingBoundary(actor),
       }
     : undefined;
 }
