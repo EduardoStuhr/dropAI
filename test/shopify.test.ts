@@ -97,7 +97,9 @@ test("Locais opcionais • ausência não autoriza localização nem invalida es
   assert.deepEqual(c.policy.missing, ["read_locations"]);
   await assert.rejects(c.page("locations", null), /escopos/);
   await assert.rejects(c.page("levels", null, { item: "I1" }), /escopos/);
-  assert.equal((await c.page("variants", null)).rows[0].inventoryQuantity, 4);
+  const v = (await c.page("variants", null)).rows[0];
+  assert.equal(v.inventoryQuantity, 4);
+  assert.equal(v.inventoryPolicy, "DENY");
   assert.equal(calls.length, 2);
   assert.deepEqual(access([...grants, "write_inventory"]).extra, [
     "write_inventory",
@@ -119,6 +121,22 @@ test("Campos incompletos, cursor ausente ou repetido, ID duplicado ou item diver
     [
       "variants",
       page([{ ...variant(1), price: null }], null, "productVariants"),
+    ],
+    [
+      "variants",
+      page(
+        [{ ...variant(1), inventoryPolicy: undefined }],
+        null,
+        "productVariants",
+      ),
+    ],
+    [
+      "variants",
+      page(
+        [{ ...variant(1), inventoryPolicy: "UNKNOWN" }],
+        null,
+        "productVariants",
+      ),
     ],
     ["locations", page([{ ...location, isActive: null }], null, "locations")],
     ["levels", page([{ ...level, quantities: [] }], null, "levels")],

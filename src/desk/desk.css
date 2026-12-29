@@ -280,3 +280,15 @@
   gap: 7px;
   margin: 7px 0 14px;
 }
+
+.desk-stock-gate {
+  display: grid;
+  gap: 8px;
+  border: 1px solid #675536;
+  background: #29241d;
+  color: #fed894;
+  border-radius: 10px;
+  padding: 14px;
+  min-width: 0;
+}
+.desk-stock-gate p { margin: 0; color: inherit; }

@@ -106,7 +106,7 @@ export async function shopStatus(e: Env) {
        OR EXISTS(SELECT 1 FROM json_each(r.body) j WHERE j.key NOT IN ('id') AND NOT (
           (r.kind='locations' AND j.key IN ('name','isActive'))
           OR (r.kind='products' AND j.key IN ('title','description','status','productType','vendor','tags','image','updatedAt'))
-          OR (r.kind='variants' AND j.key IN ('title','sku','price','compareAtPrice','updatedAt','product','item','tracked','inventoryQuantity'))
+          OR (r.kind='variants' AND j.key IN ('title','sku','price','compareAtPrice','updatedAt','product','item','tracked','inventoryQuantity','inventoryPolicy'))
           OR (r.kind='levels' AND j.key IN ('updatedAt','item','location','available','committed','tracked','variant'))
        ))) LIMIT 1`,
       s,

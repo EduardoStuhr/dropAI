@@ -21,6 +21,12 @@ test("sanitized observed Pix test is excluded; all hypothetical cases stay NO-GO
   assert.equal(x.weightsTrained, false);
   for (const c of [x.actual, ...x.counterfactuals]) {
     assert.equal(c.verdict, "NO-GO");
+    assert.ok(c.alerts.length);
+    assert.ok(
+      c.alerts.every((a) =>
+        ["NEXUS", "TITAN", "APOLLO", "SENTINEL"].includes(a.actor),
+      ),
+    );
     for (const key of [
       "revenue",
       "dispatch",
@@ -30,6 +36,9 @@ test("sanitized observed Pix test is excluded; all hypothetical cases stay NO-GO
       assert.equal(c[key], false);
   }
   assert.equal(x.counterfactuals.length, 12);
+  assert.equal(x.actual.alerts[0].actor, "SENTINEL");
+  assert.equal(x.counterfactuals[3].alerts[0].actor, "TITAN");
+  assert.equal(x.counterfactuals[8].alerts[0].actor, "SENTINEL");
   assert.equal(x.counterfactuals[0].decision, "ORIGEM INDETERMINADA");
   assert.equal(x.counterfactuals[7].decision, "DUPLICADO · NÃO REPETIR");
   assert.match(x.counterfactuals[8].decision, /CONCILIAR/);

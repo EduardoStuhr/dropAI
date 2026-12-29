@@ -1,3 +1,4 @@
+import { stockGate } from "./stock-gate.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
 import { exact, check, uuid, day } from "../sources/readers.ts";
@@ -284,7 +285,7 @@ async function snapshot(e: Env) {
   const rows = (
     await repo(e)
       .stmt(
-        `SELECT v.id variant,json_extract(v.body,'$.sku') sku,p.id product,json_extract(p.body,'$.status') status,json_extract(p.body,'$.title') title,json_extract(p.body,'$.updatedAt') updated
+        `SELECT v.id variant,json_extract(v.body,'$.sku') sku,p.id product,json_extract(p.body,'$.status') status,json_extract(p.body,'$.title') title,json_extract(p.body,'$.updatedAt') updated,json_type(v.body,'$.tracked') trackedType,CASE WHEN json_type(v.body,'$.inventoryQuantity')='integer' THEN json_extract(v.body,'$.inventoryQuantity') ELSE NULL END quantity,json_extract(v.body,'$.inventoryPolicy') inventoryPolicy
  FROM shop_rows v JOIN shop_active a USING(store,run)
  JOIN shop_rows p ON p.store=v.store AND p.run=v.run AND p.kind='products' AND p.id=json_extract(v.body,'$.product')
  WHERE a.store=? AND a.run=? AND v.kind='variants' LIMIT 2001`,
@@ -295,7 +296,25 @@ async function snapshot(e: Env) {
   ).results;
   if (rows.length > 2000 || rows.length !== status.totals?.variants)
     return null;
-  return { run: status.run, at: status.at, rows };
+  const pending = await repo(e)
+    .stmt(
+      "SELECT 1 FROM events WHERE synced=0 AND id GLOB ? AND topic IN ('products/create','products/update','products/delete','inventory_levels/update') LIMIT 1",
+      e.SHOP_DOMAIN + "|*",
+    )
+    .first();
+  const started =
+    Number.isSafeInteger(status.last.started) &&
+    status.last.started > 0 &&
+    status.last.started <= status.at
+      ? status.last.started
+      : null;
+  return {
+    run: status.run,
+    at: status.at,
+    started,
+    pendingChanges: !!pending,
+    rows,
+  };
 }
 function draft(
   s: Awaited<ReturnType<typeof snapshot>>,
@@ -334,7 +353,18 @@ function draft(
     )
   )
     return null;
-  return { variant: v.variant, title: v.title.slice(0, 120), at: s.at };
+  return {
+    variant: v.variant,
+    title: v.title.slice(0, 120),
+    at: s.at,
+    stock: {
+      at: s.started,
+      pendingChanges: s.pendingChanges,
+      tracked: v.trackedType === "true",
+      quantity: v.quantity,
+      policy: v.inventoryPolicy,
+    },
+  };
 }
 const reply = (value: Row, status = 200) =>
   Response.json(value, {
@@ -391,6 +421,7 @@ export async function desk(e: Env, b: Row | null, owner: boolean) {
             shared: p.shared,
             linked: !!p.proof,
             card,
+            stockGate: stockGate(card ? d!.stock : null),
             supplier: null,
           };
         }),

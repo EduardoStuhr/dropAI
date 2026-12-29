@@ -471,7 +471,11 @@ export function Desk({ api, paused, read }: Row) {
   }, []);
   useEffect(() => {
     const dates = state?.list
-      .flatMap((p: Row) => [p.expires, p.card?.validUntil])
+      .flatMap((p: Row) => [
+        p.expires,
+        p.card?.validUntil,
+        p.stockGate?.validUntil,
+      ])
       .filter((x: number) => x > Date.now());
     if (dates?.length) {
       const timer = setTimeout(
@@ -860,6 +864,21 @@ export function Desk({ api, paused, read }: Row) {
                         Vincular rascunho existente
                       </button>
                     </form>
+                  )}
+                  {p.linked && (
+                    <section className="desk-stock-gate">
+                      <b>{p.stockGate.assessment}</b>
+                      <small>{p.stockGate.responsible}</small>
+                      {p.stockGate.reasons.map((reason: string) => (
+                        <p key={reason}>{reason}</p>
+                      ))}
+                      <p>{p.stockGate.next}</p>
+                      <small>
+                        NO-GO · Reserva, estoque de fornecedor e bloqueio
+                        efetivo do checkout não verificados. Sem autorização de
+                        venda.
+                      </small>
+                    </section>
                   )}
                   {p.linked && (
                     <span>

@@ -1,0 +1,17 @@
+# 11.5 · Verificação privada de estoque e triagem de exceções
+
+Base exata PR28 58ad97b506d815873b3a63c069752fcacb691144. Checklist 03.6, 08.1, 08.3 e 08.5: avanço técnico offline; 05.8, 08.2 e 08.4 aguardam testes reais conjuntos. Não altera o estado da loja, estoque, fornecedor ou pedidos.
+
+## Estoque (leitura existente, sem novos escopos ou request adicional)
+
+A [Admin GraphQL 2026-10 ProductVariant](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/ProductVariant) expõe inventoryPolicy via read_products. [Enum oficial](https://shopify.dev/docs/api/admin-graphql/2026-10/enums/ProductVariantInventoryPolicy): DENY bloqueia venda sem estoque na configuração do Shopify; CONTINUE permite continuar. O campo foi acrescentado à página de variantes do leitor atual, com validação de enum e quantidades inteiras seguras. Retratos antigos sem o campo continuam legíveis, mas ausência é alerta. Não escreve política, rastreamento, publicação ou quantidades.
+
+Pesquisa por SKU → rascunho vinculado: diagnóstico conservador verifica rastreamento ativo, política DENY, saldo Shopify estritamente positivo, retrato integral iniciado nos últimos 15 min, inexistência de eventos de catálogo pendentes na trilha já disponível. Não há solicitação extra de Shopify, CJ, IA ou fornecedor. Nenhum estoque afirmado como reservado; todos os resultados mantêm **NO-GO**, release false, estoque fornecedor/reserva/checkout não verificados. Mesmo configuração observada não confirma comportamento real do checkout, saldo do fornecedor ou atualização posterior. A versão privada do quadro não divulga quantidades brutas, preço, IDs ou PII. A UI renova a avaliação ao vencer. Pendência direcionada a MERCURY/TITAN/SENTINEL/titular, sem notificação externa automática. Não usar para venda ou expedição. Futuro teste conjunto deve conferir política e comportamento de item sem estoque no Admin/checkout autorizados sem criar venda real.
+
+## Conciliação e treinamento
+
+Já existem cenários sintéticos de reserva, disputa pela última unidade, bloqueio de quantidade insuficiente, entrega, retorno/estorno, conciliação, replays, CAS/idempotência, fila de falhas, interrupção e operador SENTINEL (src/sim, test/sim-http.mjs, test/simulator.test.ts). O observador offline test/reconciliation.test.ts verifica HMAC, sequência, estoque, quote, capital, aceite, autorização, custo e repasse, rastreio, retorno, estorno, duplicata simultânea e rejeição sem efeito. Não é executor ou homologação comercial; não duplicar nem usar dados de cliente.
+
+Ampliação do exercício checkout-pix-qa-001 do PR28: cada falha aponta responsável e ação interna fixa. Teste excluído e duplicata/resultado incerto → SENTINEL; origem desconhecida/aprovação humana/encaminhamento → NEXUS; SKU/estoque/cotação/rastreio → TITAN; pagamento/gasto → APOLLO. Nenhuma mensagem externa, tarefa de IA, despesa ou transação é disparada. O estado permanece NO-GO. O caso observado é Pix de teste, sem fornecedor, receita ou expedição.
+
+Validação: npm run check, HTTP local e Chromium offline. Só fixtures etiquetadas, sem novas consultas/credenciais, sem escrita, compra, merge ou deploy. As lacunas reais (read_orders autorizado, vínculo SKU, estoque e reserva do fornecedor, teste do checkout e contato/captura de envio) são separadas e exigem autorização/teste conjunto. Sem migração; rollback ao Worker/assets PR28 apenas se implantação vier a ser autorizada.
