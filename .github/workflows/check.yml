@@ -2,6 +2,7 @@ name: dropAI offline checks
 on:
   pull_request:
     branches:
+      - fix/11-7-gubo-canonical-unicode
       - feat/11-7-agent-academy
       - feat/11-6-gubo-sandbox
       - feat/11-5-operational-safeguards

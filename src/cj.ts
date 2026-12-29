@@ -1,3 +1,4 @@
+import { live as scopeLive } from "./control.ts";
 import { laboratory, type Lab } from "./policy.ts";
 import { repo } from "./db.ts";
 import type { Row } from "./core.ts";
@@ -97,8 +98,6 @@ const money = (v: unknown) => {
   return Number(whole) * 100 + Number(part.padEnd(2, "0"));
 };
 const scope = (k: Kind) => "C4:CN-BR:1:" + k;
-const scopeLive =
-  "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 export async function cachedCJ(e: Env, k: Kind) {
   const row = await repo(e)
     .stmt(

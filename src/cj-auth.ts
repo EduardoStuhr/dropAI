@@ -1,3 +1,4 @@
+import { live } from "./control.ts";
 // Capability created only after Access and the independent Admin session.
 // Never expose an unseal primitive, a generic URL, or provider replies to agents.
 import {
@@ -35,8 +36,6 @@ type Env = CJ & IdentityBindings & CJBindings & { DB: D1Database };
 type Mode = "issue" | "refresh";
 const day = 86400000,
   minute = 60000;
-const live =
-  "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 const encoder = new TextEncoder();
 const b64 = (data: Uint8Array) => btoa(String.fromCharCode(...data));
 const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));

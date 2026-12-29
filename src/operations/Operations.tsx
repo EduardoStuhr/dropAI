@@ -1,3 +1,4 @@
+import { readNotice, readFailure } from "./read-stage";
 import { GuboPanel } from "./GuboPanel";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -9,7 +10,14 @@ import {
 } from "lucide-react";
 import type { Row } from "../core";
 import "./ops.css";
-export function Operations({ api, paused, read }: Row) {
+export function Operations({
+  api,
+  paused,
+  scheduled,
+  invalidControl,
+  read,
+}: Row) {
+  const blocked = invalidControl || paused !== false || scheduled !== false;
   const [state, set] = useState<Row>(),
     [stage, select] = useState("intake"),
     [error, warn] = useState(""),
@@ -34,7 +42,7 @@ export function Operations({ api, paused, read }: Row) {
   useEffect(() => {
     generation.current++;
     setOrderSnapshot(undefined);
-  }, [paused, read]);
+  }, [blocked, read]);
   useEffect(() => {
     const hide = () => {
       if (document.visibilityState === "hidden") {
@@ -53,7 +61,7 @@ export function Operations({ api, paused, read }: Row) {
   async function readOrders() {
     if (
       !state?.orderRead?.configured ||
-      paused ||
+      blocked ||
       read ||
       busy ||
       !confirm(
@@ -72,10 +80,8 @@ export function Operations({ api, paused, read }: Row) {
         confirmation: "READ_ORDER_METADATA_ONCE",
       });
       if (generation.current === attempt) setOrderSnapshot(result);
-    } catch {
-      warn(
-        "Leitura não concluída. Confira autorização, limite e pausa; nenhum dado parcial.",
-      );
+    } catch (err) {
+      if (attempt === generation.current) warn(readNotice(err));
     } finally {
       wait(false);
     }
@@ -132,9 +138,20 @@ export function Operations({ api, paused, read }: Row) {
           Revisão privada de procedimentos. Sem simulação, envio, alteração de
           estoque ou movimentação financeira.
         </small>
+        {blocked &&
+          (state?.orderRead?.configured || state?.gubo?.configured) && (
+            <p role="status">
+              {
+                readFailure(
+                  invalidControl ? "CONTROL" : paused ? "PAUSED" : "SCHEDULED",
+                ).error
+              }{" "}
+              A leitura manual exige fila retomada e agenda desligada.
+            </p>
+          )}
         {state?.orderRead?.configured && (
           <div className="orderReadActions">
-            <button disabled={read || paused || busy} onClick={readOrders}>
+            <button disabled={read || blocked || busy} onClick={readOrders}>
               Consultar metadados de pedidos
             </button>
             <small>
@@ -143,7 +160,7 @@ export function Operations({ api, paused, read }: Row) {
             </small>
           </div>
         )}
-        {orderSnapshot && !paused && !read && (
+        {orderSnapshot && !blocked && !read && (
           <section
             className="orderPreview"
             aria-label="Leitura pontual de pedidos"
@@ -223,7 +240,7 @@ export function Operations({ api, paused, read }: Row) {
         )}
       </section>
       {state?.gubo && (
-        <GuboPanel status={state.gubo} api={api} paused={paused} read={read} />
+        <GuboPanel status={state.gubo} api={api} paused={blocked} read={read} />
       )}
       {state?.training && (
         <section className="proc-training">

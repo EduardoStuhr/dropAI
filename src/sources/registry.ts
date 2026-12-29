@@ -1,3 +1,4 @@
+export { live } from "../control.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
 import { cachedCJ } from "../cj.ts";
@@ -355,8 +356,6 @@ export const actionKey = (
     parent || "",
     ...(kind === "operator" ? [fields?.date, fields?.price] : []),
   ].join(":");
-export const live =
-  "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 export function subtotal(
   product: Row | null,
   freight: Row | null,

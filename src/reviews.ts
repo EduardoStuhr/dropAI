@@ -1,11 +1,10 @@
+import { live } from "./control.ts";
 import { repo } from "./db.ts";
 import type { Row } from "./core.ts";
 import { briefs, dossier, type Dossier } from "./assessment.ts";
 import { revision, products } from "./research.ts";
 
 type Env = { DB: D1Database };
-const live =
-  "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 const reply = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const deny = (error: string, status = 409) => reply({ error }, status);

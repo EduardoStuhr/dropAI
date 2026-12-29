@@ -1,3 +1,4 @@
+import { live } from "./control.ts";
 import { operationalBoundary } from "./operations/protocol.ts";
 import { archive, archiveTask, laboratory, policy } from "./policy.ts";
 import { plain } from "./agents/tools.ts";
@@ -22,8 +23,6 @@ const reject = (error = "Dados inválidos", status = 400) =>
   ok({ error }, status);
 const active =
   "('Na fila','Pendente','Aguardando integração','Aguardando aprovação','Pausada')";
-const live =
-  "(SELECT NOT json_extract(value,'$.paused') FROM records WHERE name='control')";
 const valid = (s: unknown) =>
   typeof s === "string" && s.trim().length > 0 && s.length <= 1000 && !risky(s);
 // Insert one batch atomically. Never append to an existing manual run, even
@@ -413,9 +412,9 @@ function reservation(guided: boolean, second = false) {
   return `INSERT OR IGNORE INTO ledger(task,run,actor,model,web,day,month,fx,reserved,status,created)
  SELECT ${second ? "?1||':2'" : "?1"},?2,?3,?4,?5,?6,?7,?8,?9,'Reservado',?10 FROM engine_config cfg
  JOIN operators o ON o.name=?3 JOIN tasks t ON t.id=?1 JOIN records c ON c.name='control'
- WHERE o.enabled AND t.owner=?11 AND t.state='Em execução' AND NOT json_extract(c.value,'$.paused')
+ WHERE o.enabled AND t.owner=?11 AND t.state='Em execução' AND ${live}
  AND json_extract(c.value,'$.level')>=2 AND (json_extract(c.value,'$.level')<3 OR t.approval=1)
- AND (t.run NOT LIKE 'day-%' OR json_extract(c.value,'$.scheduled'))
+ AND (t.run NOT LIKE 'day-%' OR json_extract(c.value,'$.scheduled')=1)
  AND (SELECT count(*) FROM ledger WHERE day=?6)<min(cfg.calls,?12)
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6)<=min(cfg.daily,?13)
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE month=?7)<=min(cfg.monthly,?14)
@@ -499,7 +498,7 @@ export async function tick(e: Runtime, cron: boolean) {
   const t = await stmt(
     `UPDATE tasks SET owner=?,lease=?,attempts=attempts+1,state='Em execução',updated=? WHERE id=(
  SELECT t.id FROM tasks t JOIN operators o ON t.actor=o.name WHERE o.enabled AND t.input_policy='${source}' AND t.mode IN ('Local','IA','Web') AND t.state='Na fila' AND ${live}
- AND (t.run NOT LIKE 'day-%' OR (SELECT json_extract(value,'$.scheduled') FROM records WHERE name='control'))
+ AND (t.run NOT LIKE 'day-%' OR (SELECT json_extract(value,'$.scheduled')=1 FROM records WHERE name='control'))
  AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='Em execução' AND (input_policy='${source}' OR lease>?)) ORDER BY priority DESC,due,t.rowid LIMIT 1) AND state='Na fila' RETURNING *`,
     token,
     now + 90000,

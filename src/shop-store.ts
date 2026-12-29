@@ -1,3 +1,4 @@
+import { live } from "./control.ts";
 import { laboratory, type Lab } from "./policy.ts";
 import { repo } from "./db.ts";
 import {
@@ -12,8 +13,6 @@ import {
 } from "./shopify.ts";
 import type { Row } from "./core.ts";
 type Env = Shop & Lab & { DB: D1Database };
-const live =
-  "(SELECT json_extract(value,'$.paused')=0 FROM records WHERE name='control')";
 const fence =
   "store=? AND run=? AND owner=? AND state='open' AND lease>? AND " + live;
 const limit = 2000;

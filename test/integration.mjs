@@ -366,17 +366,18 @@ try {
     assert.equal(f.history.length, 1);
     assert.ok((await batchShop(e, run, 0, f.send)).replayed);
     await assert.rejects(batchShop(e, randomUUID(), 0, f.send), /Aguarde/);
-    const pause = async (n) =>
+    // D1 binds JS numbers as REAL. Exercise a genuine pause, not malformed storage.
+    const pause = async (paused) =>
       DB.prepare(
-        "UPDATE records SET value=json_set(value,'$.paused',?) WHERE name='control'",
+        "UPDATE records SET value=json_set(value,'$.paused',json(?)) WHERE name='control'",
       )
-        .bind(n)
+        .bind(JSON.stringify(paused))
         .run();
-    const mid = fake(sequence().slice(1), () => pause(1));
+    const mid = fake(sequence().slice(1), () => pause(true));
     await assert.rejects(batchShop(e, run, 1, mid.send), /interrompida/);
     assert.equal((await shopStatus(e)).last.pages, 1);
     await assert.rejects(batchShop(e, run, 1, f.send), /Aguarde/);
-    await pause(0);
+    await pause(false);
     await DB.prepare("UPDATE shop_runs SET owner='fixture',lease=1 WHERE run=?")
       .bind(run)
       .run();

@@ -1,3 +1,4 @@
+import { readNotice } from "./read-stage";
 import { useEffect, useRef, useState } from "react";
 import type { Row } from "../core";
 
@@ -49,11 +50,8 @@ export function GuboPanel({ status, api, paused, read }: Row) {
         scenario,
       });
       if (attempt === generation.current) setResult(value);
-    } catch {
-      if (attempt === generation.current)
-        setError(
-          "Consulta não confirmada. Confira chave e escopos de teste; sem dados parciais.",
-        );
+    } catch (err) {
+      if (attempt === generation.current) setError(readNotice(err));
     } finally {
       setBusy(false);
     }

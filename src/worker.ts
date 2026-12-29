@@ -1,3 +1,4 @@
+import { updateControl } from "./control.ts";
 import { desk } from "./desk/registry.ts";
 import { readiness } from "./readiness/api.ts";
 import { operations } from "./operations/api.ts";
@@ -47,7 +48,7 @@ const utc = () => new Date().toISOString().slice(0, 10);
 async function route(r: Request, e: Env) {
   const u = new URL(r.url),
     path = u.pathname,
-    { get, put, limit, stmt, log, load } = repo(e);
+    { get, limit, stmt, log, load } = repo(e);
   const principal = await identity(r, e);
   if (!principal) return fail("Acesso recusado", 403);
   const access = principal === "access";
@@ -293,6 +294,7 @@ async function route(r: Request, e: Env) {
       control: lab
         ? control
         : {
+            ...(control.invalidControl ? { invalidControl: true } : {}),
             paused: control.paused,
             scheduled: control.scheduled,
             level: control.level,
@@ -369,7 +371,6 @@ async function route(r: Request, e: Env) {
   if (path === "/api/control") {
     if (e.AGENT_ENV === "qa" && b.key === "scheduled" && b.value === true)
       return fail("Agenda desativada em QA", 403);
-    const c = await get("control");
     if (!["level", "scheduled", "paused", "market"].includes(b.key))
       return fail("Configuração inválida");
     if (
@@ -384,15 +385,22 @@ async function route(r: Request, e: Env) {
       return fail("Mercado inválido");
     if (["scheduled", "paused"].includes(b.key) && typeof b.value !== "boolean")
       return fail("Valor inválido");
-    if (b.key === "scheduled" && b.value === true)
-      await put("since", Date.now()).run();
-    const changed = { ...c, [b.key]: b.value };
-    await e.DB.batch([
+    const [updated] = await e.DB.batch([
+      stmt(updateControl, "$." + b.key, JSON.stringify(b.value)),
       stmt(
-        "UPDATE records SET value=json_set(value,?,json_extract(?,'$')) WHERE name='control'",
-        "$." + b.key,
-        JSON.stringify(b.value),
+        "INSERT INTO activity(actor,task,status,result) SELECT ?,?,'Concluído',? WHERE changes()=1",
+        role,
+        "Controle • " + b.key,
+        JSON.stringify({ summary: String(b.value) }),
       ),
+      ...(b.key === "scheduled" && b.value === true
+        ? [
+            stmt(
+              "INSERT OR REPLACE INTO records SELECT 'since',? WHERE changes()=1",
+              JSON.stringify(Date.now()),
+            ),
+          ]
+        : []),
       ...(b.key === "paused" && b.value
         ? [
             stmt(
@@ -401,10 +409,9 @@ async function route(r: Request, e: Env) {
             ),
           ]
         : []),
-      log(role, "Controle • " + b.key, "Concluído", {
-        summary: String(changed[b.key]),
-      }),
     ]);
+    if (updated.meta.changes !== 1)
+      return fail("Controle inválido. Operação bloqueada para revisão.", 409);
   } else if (path === "/api/decision") {
     if (!["Aprovada", "Recusada"].includes(b.value))
       return fail("Decisão inválida");
