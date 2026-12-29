@@ -2,6 +2,7 @@ name: dropAI offline checks
 on:
   pull_request:
     branches:
+      - feat/11-sku-drafts-reconciliation
       - feat/10b-readiness-cj-diagnostic
       - feat/08b-09b-private-briefs-operations
       - feat/06b-07b-eligibility-private-studio

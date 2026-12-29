@@ -116,15 +116,27 @@ export function gapAnswers(t: Row, v: Row): string[] | null {
   if (t.input_policy !== "live-v1") return null;
   if (v.tool === "bench") {
     if (!v.market) return ["Sem candidato revisado e compartilhado."];
-    const comparison =
+    const rows: Row[] = v.market.observations;
+    const listed = rows.some((r) => r.source === "anúncio CJ");
+    const indexed = rows.some((r) => r.method === "índice");
+    const analog = rows.some(
+      (r) => r.source === "varejo" && !r.equivalent && r.method !== "índice",
+    );
+    const comparison = [
+      listed ? "O anúncio CJ não valida a variante pela API." : "",
+      indexed ? "O índice não comprova preço nem equivalência." : "",
+      analog ? "A referência de varejo não tem equivalência confirmada." : "",
       v.market.spread === null
-        ? "Só há uma referência pública."
+        ? ""
         : v.market.spread === 0
-          ? "Os valores observados coincidem."
-          : "Os valores observados diferem.";
+          ? "Os preços de varejo conferidos coincidem."
+          : "Os preços de varejo conferidos diferem.",
+    ]
+      .filter(Boolean)
+      .join(" ");
     const gaps: Record<string, string> = {
       ATLAS: "A demanda continua sem prova.",
-      MERCURY: "A equivalência física ainda exige verificação.",
+      MERCURY: "A identidade do item ainda exige validação independente.",
       TITAN: "Faltam estoque e frete confirmados.",
       APOLLO: "Faltam custos para calcular a margem.",
     };

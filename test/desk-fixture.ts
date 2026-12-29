@@ -57,12 +57,42 @@ export function save() {
         observed: stamp(),
         cents: 2875,
         currency: "BRL",
+        mode: "match",
       },
       {
         url: "https://shopee.com.br/product/123/456",
         observed: stamp(),
         cents: 2825,
         currency: "BRL",
+        mode: "match",
+      },
+    ],
+  };
+}
+
+// Synthetic URLs, IDs and SKU. Prices are scenario inputs, never a live listing.
+export function observations(method: "analog" | "index") {
+  const kit = method === "index";
+  return {
+    ...save(),
+    rows: [
+      {
+        mode: "listing",
+        url: kit
+          ? "https://eur.cjdropshipping.com/product/kit-lab-11-in-1-p-2000000000000000002.html"
+          : "https://cjdropshipping.com/product/stand-lab-360-p-1000000000000000001.html",
+        observed: stamp(),
+        currency: "USD",
+        cents: kit ? 145 : 174,
+      },
+      {
+        mode: method,
+        url: kit
+          ? "https://www.mercadolivre.com.br/p/MLB10000000"
+          : "https://www.magazineluiza.com.br/suporte-de-mesa-360o-lab/p/ab90xy6f5z/te/spcl/",
+        observed: stamp(),
+        currency: "BRL",
+        cents: kit ? 1841 : 3490,
       },
     ],
   };

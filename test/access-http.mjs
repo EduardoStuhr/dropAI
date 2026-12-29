@@ -784,12 +784,20 @@ export async function accessHTTP(migrations) {
       assert.ok((await request(editorial,jwt,session,brief)).ok);
       assert.equal((await(await request(editorial,jwt,session)).json()).list.length,1);
       const deskPath="/api/desk";
-      const skuCmd={sku:"LAB-33",op:"save",version:0,id:randomUUID(),rows:[{url:"https://www.amazon.com.br/dp/B0000000XX",observed:Date.now()-10000,cents:1200,currency:"BRL"}]};
+      const skuCmd={sku:"LAB-33",op:"save",version:0,id:randomUUID(),rows:[
+        {mode:"listing",url:"https://cjdropshipping.com/product/lab-p-1000000000000000001.html",observed:Date.now()-10000,cents:174,currency:"USD"},
+        {mode:"index",url:"https://www.mercadolivre.com.br/p/MLB10000000",observed:Date.now()-10000,cents:null,currency:"BRL"}]};
       assert.equal((await request(deskPath,"",session)).status,403);
       assert.equal((await request(deskPath,jwt,"")).status,401);
       assert.equal((await request(deskPath,jwt,session,skuCmd,"https://example.invalid")).status,403);
       assert.equal((await request(deskPath,jwt,session,skuCmd)).status,200);
+      const skuReview={sku:skuCmd.sku,op:"approve",version:1,id:randomUUID(),checked:true,comparable:false,share:false};
+      assert.equal((await request(deskPath,jwt,session,{...skuReview,comparable:true})).status,409);
+      assert.ok((await request(deskPath,jwt,session,skuReview)).ok);
       const listing=await(await request(deskPath,jwt,session)).json();
+      assert.equal(listing.list[0].spread,null);
+      assert.equal(listing.list[0].shared,false);
+      assert.equal(listing.list[0].status,"Revisado");
       assert.equal(listing.writeShopify,false);
       assert.equal(listing.list[0].card,null);
       for(const op of ["buy","publish","order","pay","sandbox","writeShopify"])assert.equal((await request(deskPath,jwt,session,{...skuCmd,op})).status,409);

@@ -15,6 +15,14 @@ const markets = [
     "Mercado Livre",
     /^https:\/\/(?:www\.mercadolivre\.com\.br\/p\/MLB\d{5,15}|produto\.mercadolivre\.com\.br\/MLB-\d{5,15}-[A-Za-z0-9_-]{1,160})$/,
   ],
+  [
+    "Magalu",
+    /^https:\/\/www\.magazineluiza\.com\.br\/[a-z0-9]+(?:-[a-z0-9]+)*\/p\/[a-z0-9]{8,12}\/[a-z0-9]{2}\/[a-z0-9]{4}\/$/,
+  ],
+  [
+    "CJ",
+    /^https:\/\/(?:eur\.)?cjdropshipping\.com\/product\/[a-z0-9]+(?:-[a-z0-9]+)*-p-[1-9]\d{18}\.html$/,
+  ],
   ["Amazon Brasil", /^https:\/\/www\.amazon\.com\.br\/dp\/[A-Z0-9]{10}$/],
   ["Shopee", /^https:\/\/shopee\.com\.br\/product\/\d{1,16}\/\d{1,16}$/],
 ] as const;
@@ -26,35 +34,82 @@ const validSKU = (s: unknown): s is string =>
   !/(?:^demo|fixture|sample|test[e_-]|secret|token|^sk-|ghp_|password|\d{11})/i.test(
     s,
   );
+// Missing mode identifies a pre-11.1 entry. Never infer the collection method.
+function rowInput(x: Row) {
+  const tagged = Object.hasOwn(x, "mode");
+  exact(x, [
+    "url",
+    "observed",
+    "cents",
+    "currency",
+    ...(tagged ? ["mode"] : []),
+  ]);
+  return {
+    url: x.url,
+    observed: x.observed,
+    cents: x.cents,
+    currency: x.currency,
+    ...(tagged ? { mode: x.mode } : {}),
+  };
+}
 function reviewRows(rows: unknown, at: number) {
   check(Array.isArray(rows) && rows.length > 0 && rows.length <= 3);
   const seen = new Set<string>();
   return rows.map((x) => {
-    exact(x, ["url", "observed", "cents", "currency"]);
+    const input = rowInput(x);
     check(
       typeof x.url === "string" && x.url.length <= 240 && !/\s/.test(x.url),
     );
     const market = markets.find(([, re]) => re.test(x.url))?.[0];
+    const cj = market === "CJ";
+    check(market && !seen.has(market));
+    if (cj) check(x.mode === "listing");
+    else if (Object.hasOwn(x, "mode"))
+      check(["analog", "index", "match"].includes(x.mode));
+    else check(market !== "Magalu");
     check(
-      market &&
-        !seen.has(market) &&
-        x.currency === "BRL" &&
-        Number.isSafeInteger(x.cents) &&
-        x.cents > 0 &&
-        x.cents <= 10000000 &&
+      x.currency === (cj ? "USD" : "BRL") &&
+        ((x.mode === "index" && x.cents === null) ||
+          (Number.isSafeInteger(x.cents) &&
+            x.cents > 0 &&
+            x.cents <= 10000000)) &&
         Number.isSafeInteger(x.observed) &&
         x.observed <= at &&
         x.observed > at - 7 * day,
     );
     seen.add(market);
-    return {
-      market,
-      url: x.url,
-      observed: x.observed,
-      cents: x.cents,
-      currency: "BRL",
-    };
+    return { market, ...input };
   });
+}
+function confirm(rows: Row[], decision: Row) {
+  const modern = Object.hasOwn(decision, "checked");
+  exact(
+    decision,
+    modern ? ["share", "comparable", "checked"] : ["share", "comparable"],
+  );
+  check(
+    typeof decision.share === "boolean" &&
+      typeof decision.comparable === "boolean",
+  );
+  // Replay the original attestation, but it did not record how a price was collected.
+  if (!modern) {
+    check(decision.comparable === true && rows.every((r) => !r.mode));
+    return false;
+  }
+  check(decision.checked === true);
+  if (decision.comparable)
+    check(rows.filter((r) => r.mode === "match").length >= 2);
+  return decision.comparable;
+}
+function spread(p: SkuEntry) {
+  if (p.status !== "Revisado" || p.expires <= Date.now() || !p.comparable)
+    return null;
+  const prices = p.rows
+    .filter(
+      (r) => r.mode === "match" && r.currency === "BRL" && r.market !== "CJ",
+    )
+    .map((r) => r.cents);
+  return prices.length >= 2 ? Math.max(...prices) - Math.min(...prices) : null;
 }
 type SkuEntry = {
   sku: string;
@@ -63,6 +118,8 @@ type SkuEntry = {
   status: string;
   expires: number;
   rows: Row[];
+  reviewedAt: number | null;
+  comparable: boolean;
   shared: boolean;
   proof: Row | null;
   rev: number;
@@ -102,6 +159,8 @@ async function load(e: Env) {
         rows: reviews,
         status: "Em revisão",
         expires: Math.min(...reviews.map((a) => a.observed)) + 7 * day,
+        reviewedAt: null,
+        comparable: false,
         shared: false,
         proof: null,
       });
@@ -109,18 +168,15 @@ async function load(e: Env) {
     }
     check(p);
     if (r.op === "approve") {
-      exact(x, ["share", "comparable"]);
-      check(
-        p.status === "Em revisão" &&
-          typeof x.share === "boolean" &&
-          x.comparable === true &&
-          r.at < p.expires,
-      );
+      p.comparable = confirm(p.rows, x);
+      check(p.status === "Em revisão" && r.at < p.expires);
+      p.reviewedAt = r.at;
       p.status = "Revisado";
       p.shared = x.share;
       if (x.share) focus = r.sku;
     } else if (r.op === "reject" || r.op === "revoke") {
       p.status = r.op === "reject" ? "Rejeitado" : "Revogado";
+      p.comparable = false;
       p.shared = false;
       p.proof = null;
     } else if (r.op === "link") {
@@ -156,23 +212,32 @@ async function load(e: Env) {
 // Agent receives a closed, time-bounded projection, never SKU, URL, title or shop identifiers.
 export async function comparison(e: Env) {
   const item = (await load(e)).list.find((p) => p.shared);
-  if (!item) return null;
-  const prices = item.rows.map((r) => r.cents);
+  if (!item || !item.reviewedAt) return null;
+  const delta = spread(item);
   return {
-    revision: item.rev,
-    version: item.version,
-    reviewedAt: item.at,
+    reviewedAt: item.reviewedAt,
     expires: item.expires,
-    origin: "Varejo público • conferência manual",
-    currency: "BRL",
+    origin: "Transcrição manual de fontes públicas",
     unit: "centavos por peça",
-    observations: item.rows.map(({ market, cents, observed }) => ({
-      market,
-      cents,
-      observed,
-    })),
-    spread:
-      prices.length >= 2 ? Math.max(...prices) - Math.min(...prices) : null,
+    apiVerified: false,
+    identityVerified: false,
+    approved: false,
+    observations: item.rows.map(
+      ({ market, mode, cents, currency, observed }) => ({
+        market,
+        observed,
+        currency,
+        source: mode === "listing" ? "anúncio CJ" : "varejo",
+        method:
+          mode === "index" ? "índice" : mode ? "página" : "não registrado",
+        equivalent: mode === "match" && item.comparable,
+        // An index is a lead only. Its indexed price stays in the private journal.
+        announcedCents: mode && mode !== "index" ? cents : null,
+      }),
+    ),
+    spread: delta,
+    spreadCurrency: delta === null ? null : "BRL",
+    deliveredCost: null,
     stock: null,
     freight: null,
     demand: null,
@@ -289,6 +354,7 @@ export async function desk(e: Env, b: Row | null, owner: boolean) {
             at: p.at,
             expires: p.expires,
             rows: p.rows,
+            spread: spread(p),
             shared: p.shared,
             linked: !!p.proof,
             card,
@@ -315,7 +381,11 @@ export async function desk(e: Env, b: Row | null, owner: boolean) {
       ...(op === "save"
         ? ["rows"]
         : op === "approve"
-          ? ["share", "comparable"]
+          ? [
+              "share",
+              "comparable",
+              ...(Object.hasOwn(b, "checked") ? ["checked"] : []),
+            ]
           : op === "link"
             ? ["manual", "product", "created"]
             : []),
@@ -328,18 +398,14 @@ export async function desk(e: Env, b: Row | null, owner: boolean) {
     const input =
       op === "save"
         ? {
-            rows: b.rows.map((r: Row) => {
-              exact(r, ["url", "observed", "cents", "currency"]);
-              return {
-                url: r.url,
-                observed: r.observed,
-                cents: r.cents,
-                currency: r.currency,
-              };
-            }),
+            rows: b.rows.map(rowInput),
           }
         : op === "approve"
-          ? { share: b.share, comparable: b.comparable }
+          ? {
+              share: b.share,
+              comparable: b.comparable,
+              ...(Object.hasOwn(b, "checked") ? { checked: b.checked } : {}),
+            }
           : op === "link"
             ? { manual: b.manual, product: b.product, created: b.created }
             : {};
@@ -371,12 +437,10 @@ export async function desk(e: Env, b: Row | null, owner: boolean) {
         );
     } else {
       check(p);
-      if (op === "approve")
-        check(
-          p.status === "Em revisão" &&
-            typeof b.share === "boolean" &&
-            b.comparable === true,
-        );
+      if (op === "approve") {
+        check(p.status === "Em revisão");
+        confirm(p.rows, input);
+      }
       if (op === "reject")
         check(p.status === "Em revisão" || p.status === "Revisado");
       if (op === "revoke")

@@ -8,6 +8,7 @@ import {
   product,
   domain,
   seedDraft,
+  observations,
   save,
   stamp,
 } from "./desk-fixture.ts";
@@ -38,7 +39,7 @@ function setup() {
     ...props,
   });
   const approve = (share = true) =>
-    run(cmd(1, "approve", { comparable: true, share }));
+    run(cmd(1, "approve", { checked: true, comparable: true, share }));
   const link = () =>
     run(cmd(2, "link", { product, manual: true, created: stamp() - 60000 }));
   return { e, db, run, list, cmd, approve, link };
@@ -189,7 +190,7 @@ test("11 • foco posterior revogado não reativa o antigo, expiração e consen
   const other = "LAB-32";
   await run({ ...save(), sku: other });
   await run({
-    ...cmd(1, "approve", { comparable: true, share: true }),
+    ...cmd(1, "approve", { checked: true, comparable: true, share: true }),
     sku: other,
   });
   await run({ ...cmd(2, "revoke"), sku: other });
@@ -199,11 +200,22 @@ test("11 • foco posterior revogado não reativa o antigo, expiração e consen
   assert.equal(await comparison(e), null);
   db.close();
 });
-test("11 • duas rodadas interceptadas e quatro agentes, revogação antes e durante a análise", async (t) => {
+for (const method of ["match", "analog", "index"] as const)
+  test(
+    "11.1 • " +
+      method +
+      " • duas rodadas interceptadas e quatro agentes, revogação antes e durante a análise",
+    (t) => exerciseBench(t, method),
+  );
+
+async function exerciseBench(
+  t: import("node:test").TestContext,
+  method: "match" | "analog" | "index",
+) {
   const { engine } = await import("../src/engine.ts");
   const { quote } = await import("../src/agents/responses.ts");
   const { message } = await import("./profile-fixtures.ts");
-  const { e, run, cmd, approve, db } = setup();
+  const { e, run, cmd, db } = setup();
   const model = "gpt-6-luna",
     prior = globalThis.fetch;
   t.after(() => {
@@ -247,7 +259,26 @@ test("11 • duas rodadas interceptadas e quatro agentes, revogação antes e du
         JSON.stringify(body),
         /LAB-31|B0000000XX|shopee\.com/,
       );
-      assert.equal(JSON.parse(body.input.at(-1).output).market.spread, 50);
+      const m = JSON.parse(body.input.at(-1).output).market;
+      assert.equal(m.spread, method === "match" ? 50 : null);
+      assert.doesNotMatch(
+        JSON.stringify(m),
+        /https|sku|variant|revision|product|LAB-31|MLB1000/i,
+      );
+      if (method !== "match") {
+        const answer = body.text.format.schema.properties.answer.enum[0];
+        assert.match(answer, /anúncio CJ/);
+        assert.match(
+          answer,
+          method === "index"
+            ? /índice não comprova preço/
+            : /não tem equivalência confirmada/,
+        );
+        assert.equal(
+          m.observations[1].announcedCents,
+          method === "index" ? null : 3490,
+        );
+      }
       if (withdraw) assert.ok((await run(cmd(2, "revoke"))).ok);
       return emit(
         message(body.text.format.schema.properties.answer.enum[0], "sem_prova"),
@@ -262,8 +293,18 @@ test("11 • duas rodadas interceptadas e quatro agentes, revogação antes e du
   };
   assert.equal((await execute("ATLAS")).status, 409);
   assert.equal(attempts, 0);
-  assert.ok((await run(save())).ok);
-  assert.ok((await approve()).ok);
+  assert.ok((await run(method === "match" ? save() : observations(method))).ok);
+  assert.ok(
+    (
+      await run(
+        cmd(1, "approve", {
+          checked: true,
+          share: true,
+          comparable: method === "match",
+        }),
+      )
+    ).ok,
+  );
   for (const actor of ["ATLAS", "MERCURY", "TITAN", "APOLLO"]) {
     const res = await execute(actor);
     assert.equal(res.status, 200, JSON.stringify(await res.json()));
@@ -281,7 +322,7 @@ test("11 • duas rodadas interceptadas e quatro agentes, revogação antes e du
     4,
   );
   db.close();
-});
+}
 test("11 • migração 0016 aditiva sem seed, rollback e preservação de tarefas e leituras", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const { readFileSync } = await import("node:fs");
@@ -315,4 +356,145 @@ test("11 • migração 0016 aditiva sem seed, rollback e preservação de taref
   );
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   db.close();
+});
+for (const mode of ["analog", "index"] as const)
+  test(
+    "11.1 • CJ + " +
+      mode +
+      " • vínculo manual independente, preço Shopify padrão descartado e retirada",
+    async () => {
+      const { db, run, list, cmd, link, e } = setup();
+      seedDraft(db);
+      db.exec(
+        "UPDATE shop_rows SET body=json_set(body,'$.price','0.00','$.inventoryQuantity',0) WHERE kind='variants'",
+      );
+      const body = observations(mode);
+      assert.ok((await run(body)).ok);
+      assert.ok((await (await run(body)).json()).replayed);
+      assert.equal((await run({ ...body, rows: save().rows })).status, 409);
+      const decision = cmd(1, "approve", {
+        checked: true,
+        share: true,
+        comparable: false,
+      });
+      assert.equal((await run({ ...decision, comparable: true })).status, 409);
+      assert.equal((await run({ ...decision, checked: false })).status, 409);
+      assert.ok((await run(decision)).ok);
+      assert.ok((await (await run(decision)).json()).replayed);
+      assert.ok((await link()).ok);
+      const [p] = await list();
+      assert.ok(p.card);
+      assert.equal(p.spread, null);
+      assert.equal(p.supplier, null);
+      assert.doesNotMatch(
+        JSON.stringify(p.card),
+        /price|inventory|0\.00|stock/i,
+      );
+      const m = (await comparison(e))!;
+      assert.equal(m.apiVerified || m.identityVerified || m.approved, false);
+      assert.deepEqual(
+        m.observations.map((r) => [
+          r.currency,
+          r.method,
+          r.equivalent,
+          r.announcedCents,
+        ]),
+        [
+          ["USD", "página", false, body.rows[0].cents],
+          [
+            "BRL",
+            mode === "analog" ? "página" : "índice",
+            false,
+            mode === "analog" ? 3490 : null,
+          ],
+        ],
+      );
+      for (const v of [
+        m.stock,
+        m.freight,
+        m.deliveredCost,
+        m.margin,
+        m.demand,
+        m.spread,
+        m.spreadCurrency,
+        m.cost,
+      ])
+        assert.equal(v, null);
+      assert.ok((await run(cmd(3, "revoke"))).ok);
+      assert.equal((await list())[0].card, null);
+      assert.equal(await comparison(e), null);
+      db.close();
+    },
+  );
+test("11.1 • recusa host, caminho, moeda, método e campos fabricados", async () => {
+  const { db, run } = setup();
+  const body = observations("analog");
+  const [cj, r] = body.rows;
+  for (const row of [
+    { ...cj, url: cj.url.replace("https://", "http://") },
+    { ...cj, url: cj.url.replace(".com/", ".com.evil/") },
+    { ...cj, url: cj.url.replace("https://", "https://x@") },
+    { ...cj, url: cj.url.replace("https://", "https://www.") },
+    { ...cj, url: cj.url.replace("-p-", "-p-0") },
+    { ...cj, mode: "match" },
+    { ...cj, currency: "BRL" },
+    { ...cj, cents: null },
+    { ...cj, vid: "1" },
+    { ...r, url: r.url + "?tag=x" },
+    { ...r, url: r.url + "#x" },
+    { ...r, currency: "USD" },
+    { ...r, mode: "listing" },
+    { ...r, mode: "index", sales: 10000 },
+    { ...r, equivalent: true },
+    { ...r, mode: ["match"] },
+  ])
+    assert.equal((await run({ ...body, rows: [row] })).status, 409);
+  assert.equal(
+    (await run({ ...body, rows: [cj, observations("index").rows[0]] })).status,
+    409,
+  );
+  db.close();
+});
+test("11.1 • sem atestado específico ou com índice, o varejo não produz diferença. CJ fica fora mesmo com duas páginas conferidas", async () => {
+  for (const kind of ["declined", "index", "analog", "listing", "legacy"]) {
+    const { db, e, run, cmd, list } = setup();
+    const body = save();
+    const [cj, analog] = observations("analog").rows;
+    const rows =
+      kind === "legacy"
+        ? body.rows.map(({ mode, ...r }) => r)
+        : kind === "index"
+          ? [body.rows[0], observations("index").rows[1]]
+          : kind === "analog"
+            ? [body.rows[0], analog]
+            : [...body.rows, cj];
+    assert.ok((await run({ ...body, rows })).ok);
+    const decision = cmd(1, "approve", {
+      share: true,
+      comparable: true,
+      ...(kind === "legacy" ? {} : { checked: true }),
+    });
+    if (kind === "index" || kind === "analog")
+      assert.equal((await run(decision)).status, 409);
+    assert.ok(
+      (
+        await run({
+          ...decision,
+          comparable: kind === "listing" || kind === "legacy",
+        })
+      ).ok,
+    );
+    const delta = kind === "listing" ? 50 : null;
+    assert.equal((await list())[0].spread, delta);
+    const m = (await comparison(e))!;
+    assert.equal(m.spread, delta);
+    if (kind === "legacy")
+      assert.ok(
+        m.observations.every((x) => !x.equivalent && x.announcedCents === null),
+      );
+    assert.ok((await run(cmd(2, "reject"))).ok);
+    assert.equal((await list())[0].spread, null);
+    assert.equal(await comparison(e), null);
+    db.close();
+  }
 });

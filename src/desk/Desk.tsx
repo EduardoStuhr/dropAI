@@ -13,9 +13,15 @@ import "./desk.css";
 const time = (v: number) =>
   new Date(v).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) +
   " BRT";
-const money = (v: number) =>
-  (v / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const blank = () => ({ url: "", observed: "", price: "" });
+const money = (v: number, currency = "BRL") =>
+  (v / 100).toLocaleString("pt-BR", { style: "currency", currency });
+const blank = () => ({ url: "", observed: "", price: "", mode: "analog" });
+const methods: Record<string, string> = {
+  analog: "Varejo · página análoga",
+  index: "Varejo · índice de busca",
+  listing: "CJ · anúncio público em USD",
+  match: "Varejo · página para conferir equivalência",
+};
 const dateInput = (n: number) =>
   new Date(n - 3 * 3600000).toISOString().slice(0, 16);
 function Cover() {
@@ -282,13 +288,23 @@ export function Desk({ api, paused, read }: Row) {
   function save() {
     const offers = rows.map((r) => ({
       url: r.url,
-      currency: "BRL",
+      mode: r.mode,
+      currency: r.mode === "listing" ? "USD" : "BRL",
       observed: Date.parse(r.observed + ":00-03:00"),
       cents: /^\d{1,6}([.,]\d{1,2})?$/.test(r.price)
         ? Number(r.price.split(/[.,]/)[0]) * 100 +
           Number((r.price.split(/[.,]/)[1] || "").padEnd(2, "0"))
         : null,
     }));
+    if (
+      rows.some(
+        (r, i) =>
+          offers[i].cents === null && (r.mode !== "index" || r.price !== ""),
+      )
+    ) {
+      say("Confira os preços. Use até duas casas decimais.");
+      return;
+    }
     void act(edit ?? { sku, version: 0 }, "save", { rows: offers });
   }
   const go = (tab: string) => {
@@ -328,9 +344,10 @@ export function Desk({ api, paused, read }: Row) {
             <section>
               <h2>{edit ? "Nova revisão de " + edit.sku : "Novo candidato"}</h2>
               <p>
-                Pesquisa manual de varejo no Brasil. Informe o preço unitário
-                anunciado sem frete, por loja, nas últimas 168 horas. Nenhuma
-                página será acessada.
+                Transcreva a fonte consultada nas últimas 168 horas. Preço
+                anunciado por unidade, sem frete. A URL fica registrada sem
+                consulta automática. Não inclua quantidade vendida, dados
+                pessoais ou credenciais.
               </p>
               <form
                 onSubmit={(ev) => {
@@ -354,16 +371,48 @@ export function Desk({ api, paused, read }: Row) {
                 </small>
                 {rows.map((r, i) => (
                   <div className="deskLine" key={i}>
+                    <label className="deskMethod">
+                      Origem e método
+                      <select
+                        required
+                        value={r.mode}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          change(
+                            rows.map((v, j) =>
+                              j === i
+                                ? { ...v, mode: e.target.value, price: "" }
+                                : v,
+                            ),
+                          )
+                        }
+                      >
+                        {!r.mode && (
+                          <option value="">
+                            Informe como verificou esta fonte
+                          </option>
+                        )}
+                        {Object.entries(methods).map(([key, label]) => (
+                          <option key={key} value={key}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     {(["url", "observed", "price"] as const).map((k) => (
                       <label key={k}>
                         {k === "url"
                           ? "URL pública"
                           : k === "observed"
                             ? "Observado em Brasília"
-                            : "Preço em BRL"}
+                            : r.mode === "listing"
+                              ? "Anúncio em USD"
+                              : r.mode === "index"
+                                ? "Índice em BRL (opcional)"
+                                : "Preço em BRL"}
                         <input
                           disabled={disabled}
-                          required
+                          required={k !== "price" || r.mode !== "index"}
                           type={
                             k === "observed"
                               ? "datetime-local"
@@ -394,9 +443,10 @@ export function Desk({ api, paused, read }: Row) {
                   </div>
                 ))}
                 <small>
-                  Uma URL canônica por marketplace, sem parâmetros. Mercado
-                  Livre /p/MLB…, Amazon Brasil /dp/… ou Shopee
-                  /product/loja/item.
+                  Uma URL por domínio comercial, sem parâmetros. CJ ou CJ Europa
+                  em /product/…-p-….html, Magalu, Mercado Livre, Amazon Brasil
+                  ou Shopee. Use índice quando não abriu a página. O valor do
+                  índice fica fora dos cálculos e dos agentes.
                 </small>
                 <div>
                   <button
@@ -404,7 +454,7 @@ export function Desk({ api, paused, read }: Row) {
                     disabled={disabled || rows.length === 3}
                     onClick={() => change([...rows, blank()])}
                   >
-                    Adicionar comparador
+                    Adicionar fonte
                   </button>{" "}
                   <button disabled={disabled} className="primary">
                     Salvar para revisão
@@ -429,8 +479,8 @@ export function Desk({ api, paused, read }: Row) {
               <p>
                 Retrato Shopify ·{" "}
                 {state.readAt ? time(state.readAt) : "N/D ou desatualizado"}.
-                Aprovar a conferência não comprova demanda, margem, fornecedor,
-                frete ou estoque.
+                Revisar uma observação permite vincular um rascunho. Fornecedor,
+                estoque, frete, custo entregue, demanda e margem continuam N/D.
               </p>
               {!state.list.length && <small>Sem candidatos registrados.</small>}
               {state.list.map((p: Row) => (
@@ -445,19 +495,31 @@ export function Desk({ api, paused, read }: Row) {
                   {p.rows.map((r: Row) => (
                     <div key={r.market}>
                       <b>
-                        {r.market} · {money(r.cents)}
+                        {r.market} ·{" "}
+                        {r.cents == null ? "N/D" : money(r.cents, r.currency)}
                       </b>{" "}
                       · {time(r.observed)}
+                      <small>
+                        {r.mode === "listing"
+                          ? "Anúncio público CJ · transcrição manual · identidade não verificada por API"
+                          : r.mode === "index"
+                            ? "Índice · página e preço não verificados · sem equivalência confirmada"
+                            : !r.mode
+                              ? "Método anterior não registrado · sem equivalência confirmada"
+                              : r.mode === "match" && p.spread != null
+                                ? "Página · equivalência conferida pelo titular"
+                                : r.mode === "match" &&
+                                    p.status === "Em revisão"
+                                  ? "Página marcada para conferência · sem equivalência confirmada"
+                                  : "Página de varejo · sem equivalência confirmada"}
+                      </small>
                       <small>{r.url}</small>
                     </div>
                   ))}
-                  {p.rows.length > 1 && (
+                  {p.spread != null && (
                     <p>
-                      Diferença entre extremos observados ·{" "}
-                      {money(
-                        Math.max(...p.rows.map((r: Row) => r.cents)) -
-                          Math.min(...p.rows.map((r: Row) => r.cents)),
-                      )}
+                      Diferença entre preços de varejo com equivalência
+                      conferida · {money(p.spread)}
                     </p>
                   )}
                   {p.status === "Em revisão" && (
@@ -465,23 +527,36 @@ export function Desk({ api, paused, read }: Row) {
                       onSubmit={(ev) => {
                         ev.preventDefault();
                         void act(p, "approve", {
-                          comparable: true,
+                          checked: true,
+                          comparable: new FormData(ev.currentTarget).has(
+                            "comparable",
+                          ),
                           share: new FormData(ev.currentTarget).has("share"),
                         });
                       }}
                     >
                       <label>
-                        <input type="checkbox" required /> Conferi as páginas, a
-                        variante, a unidade e as condições comparáveis.
+                        <input type="checkbox" required /> Conferi a
+                        transcrição, o método e a data de cada observação. Não
+                        estou aprovando produto ou fornecedor.
                       </label>
+                      {p.rows.filter((r: Row) => r.mode === "match").length >=
+                        2 && (
+                        <label>
+                          <input type="checkbox" name="comparable" /> Confirmei
+                          nas páginas marcadas para equivalência o mesmo item,
+                          variante, unidade e condições de pagamento. Calcular
+                          apenas a diferença entre essas páginas.
+                        </label>
+                      )}
                       <label>
                         <input type="checkbox" name="share" /> Compartilhar
-                        comparativo sem SKU ou URL com ATLAS, MERCURY, TITAN e
-                        APOLLO em futuras análises autorizadas. Substitui o foco
-                        anterior.
+                        observações sem SKU, URL, IDs ou preço de índice com
+                        ATLAS, MERCURY, TITAN e APOLLO em futuras análises
+                        autorizadas. Substitui o foco anterior.
                       </label>
                       <button disabled={disabled}>
-                        Revisar e aceitar referência
+                        Registrar revisão da observação
                       </button>
                     </form>
                   )}
@@ -561,7 +636,9 @@ export function Desk({ api, paused, read }: Row) {
                           p.rows.map((r: Row) => ({
                             url: r.url,
                             observed: dateInput(r.observed),
-                            price: (r.cents / 100).toFixed(2),
+                            mode: r.mode ?? "",
+                            price:
+                              r.cents == null ? "" : (r.cents / 100).toFixed(2),
                           })),
                         );
                         document.querySelector(".desk11")?.scrollIntoView();

@@ -34,7 +34,7 @@ export const choices: Record<string, string[]> = {
   economics: ["mala", "cabos", "rolo"],
 };
 export const descriptions: Record<string, string> = {
-  bench: "Comparar varejo público revisado • sem prova comercial",
+  bench: "Analisar observações públicas • sem prova comercial",
   trace: "Contagem de tarefas do próprio fluxo",
   evidence: "Contexto BCB revisado e lacunas de mercado",
   catalog: "Totais limitados do último catálogo completo",
