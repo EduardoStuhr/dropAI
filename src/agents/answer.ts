@@ -109,6 +109,21 @@ export function inertAnswer(text: string) {
 // Creative briefs are text proposals only. They never enter a facts table.
 export function gapAnswers(t: Row, v: Row): string[] | null {
   if (t.input_policy !== "live-v1") return null;
+  if (v.origin === "Referências revisadas") {
+    if (v.tool === "economics")
+      return [
+        v.subtotal
+          ? "O subtotal é parcial. A margem continua sem comprovação."
+          : "Faltam custos e receita para calcular a margem.",
+      ];
+    if (v.tool === "supplier")
+      return [
+        "As referências de plataforma não garantem disponibilidade ou entrega.",
+      ];
+    return [
+      "O câmbio é contexto de mercado. A demanda permanece sem comprovação.",
+    ];
+  }
   if (v.origin === "CJ indisponível")
     return [
       "Sem referência CJ válida em cache. Frete e estoque indisponíveis.",

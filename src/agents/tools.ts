@@ -1,5 +1,7 @@
 import { people } from "../team.ts";
-import { policy, type Lab } from "../policy.ts";
+import { business, records } from "../sources/registry.ts";
+import { c4Sku } from "../cj-variant.ts";
+import { laboratory, policy, type Lab } from "../policy.ts";
 import { repo } from "../db.ts";
 import { shopRows, shopStatus } from "../shop-store.ts";
 import type { Shop } from "../shopify.ts";
@@ -28,10 +30,10 @@ export const choices: Record<string, string[]> = {
 };
 export const descriptions: Record<string, string> = {
   trace: "Contagem de tarefas do próprio fluxo",
-  evidence: "Lacunas de evidência verificada por tema",
+  evidence: "Contexto BCB revisado e lacunas de mercado",
   catalog: "Totais limitados do último catálogo completo",
-  supplier: "Referência CJ já lida, sem cotação",
-  economics: "Verificar disponibilidade de custos comprovados",
+  supplier: "C4, estoque e estimativa de frete revisados",
+  economics: "Subtotal de referências e lacunas de margem",
 };
 export class Stop extends Error {}
 export function ensure(
@@ -233,6 +235,20 @@ export async function handle(
 ) {
   const { name, subject } = argumentsFor(call, t);
   const source = { tool: name, subject };
+  const operational =
+    e.AGENT_ENV === "qa" && !laboratory(e) && t.input_policy === "live-v1";
+  if (
+    operational &&
+    ["evidence", "economics", "supplier"].includes(name) &&
+    !["PIXEL", "VISION", "ORION"].includes(t.actor)
+  ) {
+    const data = business(
+      await records(e),
+      name === "supplier" ? "cabos" : subject,
+      name,
+    );
+    if (data) return { ...source, ...data };
+  }
   switch (name) {
     case "trace": {
       const data = await repo(e)
@@ -267,7 +283,9 @@ export async function handle(
         contribution: null,
       };
     case "supplier": {
-      const checks = [publicCJ(await cachedCJ(e, "variant"))].filter(Boolean);
+      const checks = laboratory(e)
+        ? [publicCJ(await cachedCJ(e, "variant"))].filter(Boolean)
+        : [];
       return {
         ...source,
         origin: checks.length ? "CJ • cache de 15 min" : "CJ indisponível",
@@ -286,6 +304,24 @@ export async function handle(
         page("levels"),
       ]);
       ensure((await shopStatus(e))?.run === status.run, "Retrato alterado");
+      const candidate =
+        operational &&
+        status.origin === "sincronizado" &&
+        (await records(e)).some(
+          (r) => r.kind === "variant" && r.status === "Revisada",
+        );
+      const matches = candidate
+        ? await repo(e)
+            .stmt(
+              "SELECT count(*) n FROM shop_rows r JOIN shop_active USING(store,run) WHERE store=? AND run=? AND kind='variants' AND json_extract(body,'$.sku')=?",
+              e.SHOP_DOMAIN,
+              status.run,
+              c4Sku,
+            )
+            .first<number>("n")
+        : null;
+      if (candidate)
+        ensure((await shopStatus(e))?.run === status.run, "Retrato alterado");
       const prices = v.items
         .filter(
           (x) => typeof x.price === "string" && /^\d+(\.\d+)?$/.test(x.price),
@@ -297,6 +333,9 @@ export async function handle(
         ...source,
         origin: status.origin,
         provider: "Shopify",
+        ...(candidate
+          ? { exactSkuMatches: matches, identityConfirmed: false }
+          : {}),
         date: status.at,
         limitedToFirst50: true,
         partial: [p, v, i, l].some((x) => x.more),

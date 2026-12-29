@@ -1,3 +1,4 @@
+import { laboratory, type Lab } from "./policy.ts";
 import { repo } from "./db.ts";
 import type { Row } from "./core.ts";
 
@@ -11,7 +12,7 @@ export interface CJ {
   CJ_DAILY_POINTS?: string;
   CJ_REQUEST_POINTS?: string;
 }
-type Env = CJ & { DB: D1Database };
+type Env = CJ & Lab & { DB: D1Database };
 export const points = {
   list: 50,
   detail: 10,
@@ -223,11 +224,12 @@ export async function readCJ(
   id: string,
   send: typeof fetch = fetch,
   variantOnly = false,
+  bindVariant?: (vid: string, at: number) => Promise<D1PreparedStatement>,
 ) {
   const policy = cjPolicy(e),
     { stmt } = repo(e);
   if (
-    (variantOnly && k !== "variant") ||
+    ((variantOnly || !laboratory(e)) && k !== "variant") ||
     !Object.hasOwn(points, k) ||
     !policy.ready ||
     points[k] > policy.single ||
@@ -326,12 +328,20 @@ export async function readCJ(
       status: "Referência sem cotação ou aprovação",
       ...fields,
     };
-    const saved = await stmt(
+    const complete = stmt(
       "UPDATE supplier_reads SET state='complete',summary=? WHERE id=? AND state='pending' AND " +
         scopeLive,
       JSON.stringify(variantOnly ? publicCJ(data) : data),
       id,
-    ).run();
+    );
+    // A link is an opt-in capability. Neither identifiers nor cleartext enter the summary.
+    const [saved] =
+      variantOnly && k === "variant" && bindVariant
+        ? await e.DB.batch([
+            complete,
+            await bindVariant((fields as Row).vid, now),
+          ])
+        : [await complete.run()];
     if (!saved.meta.changes) throw new CJError("Pausa ativa");
     return {
       cached: false,

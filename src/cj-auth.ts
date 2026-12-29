@@ -1,6 +1,14 @@
 // Capability created only after Access and the independent Admin session.
 // Never expose an unseal primitive, a generic URL, or provider replies to agents.
 import { CJError, cjJSON, readCJ, root, type CJ } from "./cj.ts";
+import {
+  check,
+  iso,
+  logisticsRequest,
+  ttl,
+  uuid,
+  type Logistics,
+} from "./sources/readers.ts";
 import { repo } from "./db.ts";
 import type { Row } from "./core.ts";
 import type { IdentityBindings } from "./access.ts";
@@ -9,6 +17,12 @@ export interface CJBindings {
   CJ_API_KEY?: string;
   CJ_VAULT_KEY?: string;
   CJ_AUTH_ENABLED?: string;
+  CJ_LINK_ENABLED?: string;
+  CJ_STOCK_ENABLED?: string;
+  CJ_FREIGHT_ENABLED?: string;
+  CJ_LOGISTICS_REQUEST_POINTS?: string;
+  CJ_LOGISTICS_DAILY_POINTS?: string;
+  CJ_TOTAL_DAILY_POINTS?: string;
 }
 type Env = CJ & IdentityBindings & CJBindings & { DB: D1Database };
 type Mode = "issue" | "refresh";
@@ -334,7 +348,161 @@ export function ownerCJ(e: Env, send: typeof fetch = fetch) {
       id,
       send,
       true,
+      e.CJ_LINK_ENABLED === "true"
+        ? async (vid, started) => {
+            const [iv, sealed] = await seal(
+              { id, prepared: started, mode: "variant:C4" },
+              { vid },
+            );
+            return stmt(
+              "INSERT INTO cj_links(id,started,iv,sealed) SELECT id,started,?,? FROM supplier_reads WHERE id=? AND started=? AND state='complete' AND scope='C4:CN-BR:1:variant'",
+              iv,
+              sealed,
+              id,
+              started,
+            );
+          }
+        : undefined,
     );
   }
-  return { status, change, variant };
+  const logisticsLimit = ["10", "20"].includes(
+    e.CJ_LOGISTICS_DAILY_POINTS || "",
+  )
+    ? Number(e.CJ_LOGISTICS_DAILY_POINTS)
+    : 0;
+  const totalLimit = ["20", "30"].includes(e.CJ_TOTAL_DAILY_POINTS || "")
+    ? Number(e.CJ_TOTAL_DAILY_POINTS)
+    : 0;
+  const allowed = (kind: Logistics) =>
+    configured &&
+    e.CJ_LINK_ENABLED === "true" &&
+    (kind === "stock"
+      ? e.CJ_STOCK_ENABLED === "true"
+      : kind === "freight" && e.CJ_FREIGHT_ENABLED === "true") &&
+    logisticsLimit >= 10 &&
+    totalLimit >= 20 &&
+    e.CJ_LOGISTICS_REQUEST_POINTS === "10";
+  async function logisticsStatus() {
+    const info = await status();
+    const used =
+      (await stmt(
+        "SELECT coalesce(sum(points),0) n FROM supplier_reads WHERE day=?",
+        iso(Date.now()),
+      ).first<number>("n")) || 0;
+    return {
+      stock: allowed("stock"),
+      freight: allowed("freight"),
+      totalLimit,
+      logisticsLimit,
+      used,
+      active:
+        !!info.expires &&
+        info.expires > Date.now() + minute &&
+        info.last?.state !== "pending",
+    };
+  }
+  async function logistics(
+    kind: Logistics,
+    id: string,
+    linkId: string,
+    guard: () => Promise<void>,
+  ) {
+    check(
+      allowed(kind) &&
+        uuid.test(id) &&
+        uuid.test(linkId) &&
+        (await available()),
+      "Logística desativada ou em pausa",
+    );
+    const last = await lastPair();
+    if (!last || modeFor(last, Date.now()))
+      return blocked("Autenticação manual necessária");
+    const link = await stmt(
+      `SELECT l.* FROM cj_links l JOIN supplier_reads r USING(id,started)
+       WHERE l.id=? AND r.scope='C4:CN-BR:1:variant' AND r.state='complete' AND r.points=10 AND l.started>?`,
+      linkId,
+      Date.now() - ttl,
+    ).first<Row>();
+    check(link, "Sem vínculo C4 fresco");
+    const { vid } = await open({
+      ...link,
+      mode: "variant:C4",
+      prepared: link.started,
+    });
+    const pair = await open(last);
+    check(
+      token(pair.access) &&
+        typeof vid === "string" &&
+        /^[A-Za-z0-9_-]{1,200}$/.test(vid),
+    );
+    await guard();
+    const now = Date.now(),
+      dayKey = iso(now),
+      scope = "L1:CN-BR:1:" + kind;
+    check(
+      iso(link.started) === dayKey &&
+        link.started <= now &&
+        link.started > now - ttl,
+      "Vínculo C4 fora da janela",
+    );
+    // Same atomic points ledger as C4. At most one of each extra read per UTC day.
+    const inserted = await stmt(
+      `INSERT OR IGNORE INTO supplier_reads(id,scope,day,points,started,state)
+    SELECT ?,?,?,10,?,'pending' WHERE ${live}
+    AND 10+(SELECT coalesce(sum(points),0) FROM supplier_reads WHERE day=?)<=?
+    AND 10+(SELECT coalesce(sum(points),0) FROM supplier_reads WHERE day=? AND scope LIKE 'L1:%')<=?
+    AND NOT EXISTS(SELECT 1 FROM supplier_reads WHERE (scope=? AND day=?) OR started>? OR (state='pending' AND started>?))
+    AND NOT EXISTS(SELECT 1 FROM cj_auth WHERE state='pending' OR started>? OR finished>?)`,
+      id,
+      scope,
+      dayKey,
+      now,
+      dayKey,
+      totalLimit,
+      dayKey,
+      logisticsLimit,
+      scope,
+      dayKey,
+      now - 1100,
+      now - 20000,
+      now - 1100,
+      now - 1100,
+    ).run();
+    check(
+      inserted.meta.changes,
+      "Limite CJ, intervalo ou leitura já registrada",
+    );
+    try {
+      await guard();
+      check(
+        (await available()) &&
+          link.started > Date.now() - ttl &&
+          last.expires > Date.now() + minute,
+      );
+      const body = await logisticsRequest(kind, vid, pair.access, send);
+      await guard();
+      check(link.started > Date.now() - ttl, "Vínculo expirado");
+      const saved = await stmt(
+        "UPDATE supplier_reads SET state='complete',summary=? WHERE id=? AND state='pending' AND " +
+          live,
+        JSON.stringify({
+          source: "CJ API 2.0",
+          kind,
+          observed: now,
+          reference: linkId,
+          body,
+        }),
+        id,
+      ).run();
+      check(saved.meta.changes, "Pausa ativa");
+      return { body, observed: now };
+    } catch (err) {
+      await stmt(
+        "UPDATE supplier_reads SET state='failed' WHERE id=? AND state='pending'",
+        id,
+      ).run();
+      throw err;
+    }
+  }
+  return { status, change, variant, logisticsStatus, logistics };
 }

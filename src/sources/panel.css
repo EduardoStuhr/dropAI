@@ -1,0 +1,57 @@
+.source-panel {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.source-panel section {
+  margin: 0;
+  min-width: 0;
+}
+.source-panel h2,
+.source-status {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.source-panel h3 {
+  font-size: 1rem;
+}
+.source-panel details {
+  margin-top: 1rem;
+}
+.source-panel summary {
+  cursor: pointer;
+}
+.source-panel select {
+  max-width: 100%;
+}
+.source-panel .source-status {
+  color: #6fe3cd;
+  background: #10332e;
+  padding: 0.45rem 0.7rem;
+  border-radius: 0.65rem;
+}
+.source-panel .source-action {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+  margin: 0.85rem 0;
+}
+.source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 0.8rem;
+}
+.source-panel .source-actions .source-action {
+  margin: 0;
+  min-width: 0;
+}
+.source-panel strong {
+  font-size: 1.15rem;
+}
+.source-panel :focus-visible {
+  outline: 2px solid #67e9d5;
+  outline-offset: 4px;
+}

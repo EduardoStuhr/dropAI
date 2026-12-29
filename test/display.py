@@ -25,6 +25,8 @@ def exercise(browser, width):
         if req.url.startswith(BASE):
             if path == "/api/state":
                 return r.fulfill(json=state)
+            if path == "/api/sources":
+                return r.fulfill(json=dict(rows=[], topics=["mala","cabos","rolo"], warnings=[], logistics=dict(used=0), c4=dict(state="Sem leitura")))
             if path == "/api/shop":
                 k = parse_qs(urlsplit(req.url).query)["kind"][0]
                 assert k in ("locations", "levels", "variants", "products")

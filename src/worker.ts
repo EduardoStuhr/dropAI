@@ -1,3 +1,4 @@
+import { sourceAPI } from "./sources/api.ts";
 import { laboratory, activityRow } from "./policy.ts";
 import { syncState, runShop } from "./shop-sync.ts";
 import { ownerCJ, type CJBindings } from "./cj-auth.ts";
@@ -178,6 +179,8 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   const lab = laboratory(e);
+  if (path === "/api/sources")
+    return sourceAPI(e, post ? b : null, access && titular);
   if (
     ["/api/sim", "/api/design", "/api/marketing", "/api/review"].includes(path)
   ) {

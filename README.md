@@ -1,5 +1,7 @@
 # dropAI
 
+> **05B.12 · Fontes em QA.** [Guia, limites, testes e reversão](SOURCES.md). Requer 0011 sobre 0010. Novas leituras desligadas por padrão. Nenhuma ativação ou chamada autorizada por este documento.
+
 > **05B.11 · Operação somente com fontes verificadas.** [Matriz, diagnóstico Shopify, testes e reversão](REAL-ONLY.md). A migração 0010 é necessária. Não importar estudos nem publicar prévias. As instruções de laboratório e ativação de fases anteriores são históricas. Este PR não autoriza deploy ou chamadas externas.
 
 > **05B.5 · CJ somente QA** — [Preparação, confirmação e reversão](ACTIVATION.md#cj-05b5). Em Equipe → Conectividade, o titular prepara e confirma a autenticação. A variante C4 tem confirmação separada. O Worker exige a migração local 0009, os segredos independentes `CJ_API_KEY` e `CJ_VAULT_KEY` e rotação comprovada antes de habilitar as flags. Não cole valores no painel. Emissão, renovação e leitura começam bloqueadas. Não há logout, automação ou homologação real nesta entrega.
