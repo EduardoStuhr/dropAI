@@ -2,6 +2,7 @@ name: dropAI offline checks
 on:
   pull_request:
     branches:
+      - feat/05b12-verified-commercial-sources
       - fix/05b11-real-only-shopify
       - main
       - fix/05b10-nexus-plan-compiler

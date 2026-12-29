@@ -539,7 +539,12 @@ export async function manual(
           );
         const output = await reread();
         const current = async () => {
-          if ("validUntil" in output || "exactSkuMatches" in output)
+          if (
+            "validUntil" in output ||
+            "exactSkuMatches" in output ||
+            "validation" in output ||
+            "styleDraft" in output
+          )
             ensure(
               JSON.stringify(output) === JSON.stringify(await reread()),
               "Referência alterada ou vencida",

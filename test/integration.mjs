@@ -1,3 +1,5 @@
+import {atelier} from "../src/atelier/api.ts";
+import {validationAPI} from "../src/validation/api.ts";
 import {sourceAPI} from "../src/sources/api.ts";
 import { ownerCJ } from "../src/cj-auth.ts";
 import { settings } from "./access-fixtures.mjs";
@@ -944,12 +946,15 @@ try {
     const action=b=>sourceAPI(e,b,true,async()=>{throw Error("egress blocked")});
     assert.ok((await action({op:"collect",id,kind:"candidate",topic:"mala",parent:null,confirm:true})).ok);
     assert.ok((await action({op:"review",id:randomUUID(),fact:id,decision:"approve",version:0,reason:"checked"})).ok);
+    const [c]=(await (await validationAPI(e,null,true)).json()).list;
+    assert.ok((await validationAPI(e,{id:randomUUID(),candidate:id,snapshot:c.snapshot,version:0,action:"review",reason:"gaps"},true)).ok);
+    assert.ok((await atelier(e,{id:randomUUID(),direction:"grid",palette:"clay",face:"sans",version:0},true)).ok);
   });
 } finally {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 27 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 29 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],
@@ -957,6 +962,8 @@ try {
     );
     assert.match(output, /Restauração local verificada/);
     assert.match(output, /'cj_auth': 1/);
+    assert.match(output, /'atelier_drafts': 1/);
+    assert.match(output, /'candidate_checks': 1/);
     assert.match(output, /'source_reviews': 1/);
     assert.match(output, /'source_facts': 1/);
     console.log(output.trim());

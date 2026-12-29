@@ -1,3 +1,5 @@
+import { directions, palettes, faces } from "../atelier/options.ts";
+import { matrices } from "../validation/api.ts";
 import { people } from "../team.ts";
 import { business, records } from "../sources/registry.ts";
 import { c4Sku } from "../cj-variant.ts";
@@ -239,14 +241,84 @@ export async function handle(
     e.AGENT_ENV === "qa" && !laboratory(e) && t.input_policy === "live-v1";
   if (
     operational &&
+    t.mode === "Assistida" &&
+    name === "evidence" &&
+    (t.actor === "PIXEL" || t.actor === "ORION")
+  ) {
+    const d = await repo(e)
+      .stmt(
+        "SELECT direction,palette,face,brief,version FROM atelier_drafts ORDER BY version DESC LIMIT 1",
+      )
+      .first<Row>();
+    if (
+      d?.brief === 1 &&
+      Object.hasOwn(directions, d.direction) &&
+      Object.hasOwn(palettes, d.palette) &&
+      Object.hasOwn(faces, d.face)
+    ) {
+      return {
+        ...source,
+        origin: "Sem fonte verificada",
+        date: null,
+        eligible: false,
+        retail: null,
+        styleDraft: {
+          kind: "Rascunho visual sem valor comercial",
+          direction: d.direction,
+          palette: d.palette,
+          face: d.face,
+          version: d.version,
+        },
+      };
+    }
+  }
+  if (
+    operational &&
     ["evidence", "economics", "supplier"].includes(name) &&
     !["PIXEL", "VISION", "ORION"].includes(t.actor)
   ) {
-    const data = business(
-      await records(e),
-      name === "supplier" ? "cabos" : subject,
-      name,
+    const rows = await records(e),
+      topic = name === "supplier" ? "cabos" : subject;
+    const c = (await matrices(e, rows)).find(
+      (r) => r.topic === topic && r.valid,
     );
+    const data = business(rows, topic, name);
+    if (c) {
+      const keys =
+        name === "supplier"
+          ? ["identity", "stock", "service", "goods"]
+          : name === "economics"
+            ? [
+                "goods",
+                "service",
+                "fees",
+                "returns",
+                "duties",
+                "revenue",
+                "cac",
+              ]
+            : ["demand", "retail", "rights"];
+      // Do not send the dossier, private references, reasons or previous model output.
+      const validation = {
+        eligible: false,
+        margin: null,
+        cac: null,
+        blocked: c.rejected,
+        gaps: c.checks
+          .filter((x) => keys.includes(x.key) && !x.met)
+          .map((x) => x.key),
+      };
+      const base = { ...source, validation, eligible: false };
+      if (c.rejected)
+        return { ...base, origin: "Sem fonte verificada", date: null };
+      if (data) return { ...base, ...data };
+      return {
+        ...base,
+        origin:
+          name === "supplier" ? "CJ indisponível" : "Sem fonte verificada",
+        date: null,
+      };
+    }
     if (data) return { ...source, ...data };
   }
   switch (name) {
@@ -307,8 +379,11 @@ export async function handle(
       const candidate =
         operational &&
         status.origin === "sincronizado" &&
-        (await records(e)).some(
-          (r) => r.kind === "variant" && r.status === "Revisada",
+        (await matrices(e, await records(e))).some(
+          (c) =>
+            c.valid &&
+            !c.rejected &&
+            c.checks.some((x) => x.key === "identity" && x.evidence),
         );
       const matches = candidate
         ? await repo(e)

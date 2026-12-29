@@ -764,6 +764,30 @@ export async function accessHTTP(migrations) {
       assert.equal(r.body.warehouses[0].units, 0);
       assert.equal((await call(decide(r.id))).status, 200);
       assert.equal((await call(cmd("freight", v.id))).status, 409);
+      const studioPath="/api/atelier";
+      const style={version:0,id:randomUUID(),direction:"editorial",face:"serif",palette:"clay"};
+      assert.equal((await request(studioPath,"",session,style)).status,403);
+      assert.equal((await request(studioPath,jwt,"",style)).status,401);
+      assert.equal((await request(studioPath,jwt,session,style,"https://example.invalid")).status,403);
+      assert.equal((await request(studioPath,jwt,session,{...style,action:"publish"})).status,409);
+      assert.equal((await request(studioPath,jwt,session,style)).status,200);
+      const draft=await (await request(studioPath,jwt,session)).json();
+      assert.deepEqual(draft.available,[]);
+      assert.equal(draft.versions.length,1);
+      assert.ok(!(await request("/api/design",jwt,session,style)).ok);
+      const validation="/api/eligibility";
+      const result=await request(validation,jwt,session);
+      assert.equal(result.status,200);
+      const [matrix]=(await result.json()).list;
+      assert.equal(matrix.eligible,false);
+      assert.equal(matrix.checks.find(x=>x.key==="stock").type,"Observação");
+      const check={candidate:c.id,snapshot:matrix.snapshot,version:0,id:randomUUID(),action:"review",reason:"gaps"};
+      assert.equal((await request(validation,"",session,check)).status,403);
+      assert.equal((await request(validation,jwt,"",check)).status,401);
+      assert.equal((await request(validation,jwt,session,check,"https://example.invalid")).status,403);
+      assert.equal((await request(validation,jwt,session,{...check,action:"approve"})).status,409);
+      const checked=await Promise.all([check,{...check,id:randomUUID()}].map(b=>request(validation,jwt,session,b)));
+      assert.equal(checked.filter(x=>x.ok).length,1);
       await request("/api/control", jwt, session, {
         key: "paused",
         value: true,
@@ -773,12 +797,19 @@ export async function accessHTTP(migrations) {
         409,
       );
       assert.equal((await call(decide(v.id, "revoke"))).status, 200);
+      assert.equal((await request(studioPath,jwt,session,{...style,version:1,id:randomUUID()})).status,409);
       const after = await inspect();
       assert.equal(
         after.rows.find((x) => x.kind === "stock").status,
         "Vínculo indisponível",
       );
       assert.equal(after.calculation, null);
+      const [stale]=(await(await request(validation,jwt,session)).json()).list;
+      assert.equal(stale.current,false);
+      const withdrawal={...check,id:randomUUID(),version:1,snapshot:stale.snapshot};
+      assert.equal((await request(validation,jwt,session,withdrawal)).status,409);
+      assert.ok((await request(validation,jwt,session,{...withdrawal,action:"revoke",reason:"withdraw"})).ok);
+      clean(JSON.stringify(stale));
       assert.equal(after.logistics.used, 20);
       assert.equal(outbound, 0);
       for (const table of [
@@ -795,6 +826,8 @@ export async function accessHTTP(migrations) {
     });
     await test("05B.2 • JWT válido não eleva papel nem reabre sessão vencida, zero provedores", async () => {
       await db.prepare("UPDATE sessions SET role='Leitura'").run();
+      for(const route of ["/api/eligibility","/api/atelier"])
+        assert.equal((await request(route,jwt,session)).status,403);
       assert.equal((await request("/api/sources", jwt, session)).status, 403);
       assert.equal((await request("/api/engine", jwt, session)).status, 403);
       await db.prepare("UPDATE sessions SET role='Admin',expiry=0").run();
