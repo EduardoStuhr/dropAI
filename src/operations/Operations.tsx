@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   ListChecks,
   RefreshCw,
@@ -12,8 +12,12 @@ export function Operations({ api, paused, read }: Row) {
   const [state, set] = useState<Row>(),
     [stage, select] = useState("intake"),
     [error, warn] = useState(""),
-    [busy, wait] = useState(false);
+    [busy, wait] = useState(false),
+    [orderSnapshot, setOrderSnapshot] = useState<Row>();
+  const generation = useRef(0);
   async function load() {
+    generation.current++;
+    setOrderSnapshot(undefined);
     try {
       set(await api("procedures"));
       warn("");
@@ -25,6 +29,55 @@ export function Operations({ api, paused, read }: Row) {
   useEffect(() => {
     load();
   }, []);
+  useEffect(() => {
+    generation.current++;
+    setOrderSnapshot(undefined);
+  }, [paused, read]);
+  useEffect(() => {
+    const hide = () => {
+      if (document.visibilityState === "hidden") {
+        generation.current++;
+        setOrderSnapshot(undefined);
+      }
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, []);
+  useEffect(() => {
+    if (!orderSnapshot) return;
+    const expires = setTimeout(() => setOrderSnapshot(undefined), 5 * 60000);
+    return () => clearTimeout(expires);
+  }, [orderSnapshot]);
+  async function readOrders() {
+    if (
+      !state?.orderRead?.configured ||
+      paused ||
+      read ||
+      busy ||
+      !confirm(
+        "Consultar uma página de metadados de pedidos no Shopify? Somente leitura privada, sem receita, pagamento, expedição ou dados do cliente.",
+      )
+    )
+      return;
+    wait(true);
+    warn("");
+    setOrderSnapshot(undefined);
+    const attempt = ++generation.current;
+    try {
+      const result = await api("procedures", {
+        op: "readOrders",
+        id: crypto.randomUUID(),
+        confirmation: "READ_ORDER_METADATA_ONCE",
+      });
+      if (generation.current === attempt) setOrderSnapshot(result);
+    } catch {
+      warn(
+        "Leitura não concluída. Confira autorização, limite e pausa; nenhum dado parcial.",
+      );
+    } finally {
+      wait(false);
+    }
+  }
   const row = state?.steps.find((s: Row) => s.stage === stage);
   async function review() {
     if (
@@ -68,13 +121,104 @@ export function Operations({ api, paused, read }: Row) {
           </button>
         </div>
         <p>
-          Quantidade, vendas e pagamentos · N/D. A permissão read_orders está
-          fora do escopo. Nenhuma consulta de pedido está disponível.
+          Quantidade operacional, vendas e pagamentos comprovados · N/D.{" "}
+          {state?.orderRead?.configured
+            ? "Leitura pontual separada configurada, ainda sem integração operacional."
+            : "A permissão read_orders está fora do escopo autorizado ou a leitura separada está desligada. Nenhuma consulta de pedido está disponível."}
         </p>
         <small>
           Revisão privada de procedimentos. Sem simulação, envio, alteração de
           estoque ou movimentação financeira.
         </small>
+        {state?.orderRead?.configured && (
+          <div className="orderReadActions">
+            <button disabled={read || paused || busy} onClick={readOrders}>
+              Consultar metadados de pedidos
+            </button>
+            <small>
+              App distinto · somente leitura · limite de três tentativas por dia
+              UTC, intervalo de um minuto.
+            </small>
+          </div>
+        )}
+        {orderSnapshot && !paused && !read && (
+          <section
+            className="orderPreview"
+            aria-label="Leitura pontual de pedidos"
+          >
+            <h2>Leitura pontual · sem liberação de venda</h2>
+            <small>
+              {orderSnapshot.source} ·{" "}
+              {new Date(orderSnapshot.readAt).toLocaleString("pt-BR", {
+                timeZone: "America/Sao_Paulo",
+              })}{" "}
+              BRT · referências temporárias válidas só nesta leitura. Expira em
+              cinco minutos.
+            </small>
+            <p>
+              NO-GO. Pedidos de teste excluídos de receita e expedição. Sem
+              comprovação de captura real ou recebimento bancário. Status
+              Shopify não confirma entrega.
+            </p>
+            <p>
+              {orderSnapshot.rows.length
+                ? `${orderSnapshot.rows.length} registros retornados nesta página.`
+                : "Nenhum registro retornado nesta página. Não é total de vendas."}{" "}
+              {orderSnapshot.moreOrders
+                ? "Há outras páginas, não consultadas."
+                : "A página não indica outra página. A API cobre até 60 dias."}
+            </p>
+            {orderSnapshot.rows.map((r: Row) => (
+              <div className="orderMeta" key={r.ref}>
+                <b>
+                  {r.ref} · {r.classification}
+                </b>
+                <small>
+                  Criado em{" "}
+                  {new Date(r.createdAt).toLocaleString("pt-BR", {
+                    timeZone: "America/Sao_Paulo",
+                  })}{" "}
+                  · Atualizado em{" "}
+                  {new Date(r.updatedAt).toLocaleString("pt-BR", {
+                    timeZone: "America/Sao_Paulo",
+                  })}{" "}
+                  BRT
+                </small>
+                <p>
+                  Valor atual informado:{" "}
+                  {(r.orderTotalCents / 100).toLocaleString("pt-BR", {
+                    style: "currency",
+                    currency: "BRL",
+                  })}{" "}
+                  · não é receita.
+                </p>
+                <small>
+                  Flag de teste: {r.test ? "sim" : "não, requer revisão"} ·
+                  Cancelado: {r.cancelled ? "sim" : "não"} · Financeiro exibido:{" "}
+                  {r.paymentDisplay ?? "N/D"} · Expedição exibida:{" "}
+                  {r.fulfillmentDisplay}
+                </small>
+                <small>
+                  {r.lines
+                    .map((l: Row) => `${l.ref}: ${l.currentQuantity}`)
+                    .join(" · ") || "Sem linhas retornadas"}
+                  .{" "}
+                  {r.moreLines
+                    ? "Outras linhas não consultadas."
+                    : "Quantidade atual informada (não prova de estoque)."}
+                </small>
+              </div>
+            ))}
+            <button
+              onClick={() => {
+                generation.current++;
+                setOrderSnapshot(undefined);
+              }}
+            >
+              Ocultar leitura
+            </button>
+          </section>
+        )}
       </section>
       {error && (
         <p role="alert" className="neg">

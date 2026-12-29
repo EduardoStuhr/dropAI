@@ -1,6 +1,7 @@
 import { desk } from "./desk/registry.ts";
 import { readiness } from "./readiness/api.ts";
 import { operations } from "./operations/api.ts";
+import type { OrderBindings } from "./operations/orders-read.ts";
 import { editorial } from "./editorial/api.ts";
 import { atelier } from "./atelier/api.ts";
 import { validationAPI } from "./validation/api.ts";
@@ -16,7 +17,7 @@ import { agents, type Row } from "./core.ts";
 import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
-interface Env extends Runtime, IdentityBindings, CJBindings {
+interface Env extends Runtime, IdentityBindings, CJBindings, OrderBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
@@ -343,7 +344,13 @@ async function route(r: Request, e: Env) {
       e.AI_ROTATED === "true" &&
       e.AI_SPEND_CONFIRMED === "true"
     );
-    const { CJ_API_KEY, CJ_VAULT_KEY, ...rest } = e;
+    const {
+      CJ_API_KEY,
+      CJ_VAULT_KEY,
+      SHOP_ORDERS_CLIENT_ID,
+      SHOP_ORDERS_SECRET,
+      ...rest
+    } = e;
     const vault = access && titular ? ownerCJ(e) : undefined;
     const cjVault = vault
       ? { status: vault.status, change: vault.change, variant: vault.variant }

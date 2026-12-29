@@ -29,7 +29,7 @@ def render(template, qa, prod):
             or type(flags.get("MAX_LEVEL")) is not int or flags["MAX_LEVEL"] != 1
             or any(flags.get(key) != "false" for key in (
                 "AI_ENABLED", "AI_ROTATED", "AI_SPEND_CONFIRMED", "AI_ASSISTED_ENABLED", "AI_WEB_ENABLED", "LEGACY_AI_ENABLED",
-                "SHOP_READ_ENABLED", "CJ_READ_ENABLED", "CJ_AUTH_ENABLED", "CJ_ROTATED"))
+                "SHOP_READ_ENABLED", "SHOP_ORDERS_READ_ENABLED", "SHOP_ORDERS_PROTECTED_APPROVED", "CJ_READ_ENABLED", "CJ_AUTH_ENABLED", "CJ_ROTATED"))
             or any(flags.get(key) != "0" for key in (
                 "AI_DAILY_BUDGET", "AI_MONTHLY_BUDGET", "AI_MAX_CALLS_PER_DAY",
                 "AI_TASK_USD", "AI_MODEL_USD", "AI_RUN_USD", "AI_WEB_USD", "CJ_REQUEST_POINTS", "CJ_DAILY_POINTS"))):
