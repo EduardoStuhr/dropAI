@@ -403,9 +403,7 @@ test("05B.7 • Pesquisa bloqueada, sonda isolada, plano não distribui tarefas"
             text: JSON.stringify({
               steps: [
                 {
-                  actor: "MERCURY",
-                  tool: "catalog",
-                  subject: "retrato",
+                  route: "MERCURY:catalog:retrato",
                   after: [],
                 },
               ],
@@ -637,4 +635,126 @@ test("05B.8 • recusa de R2 preserva cobrança estimada e diagnóstico, sem ent
   assert.equal(db.prepare("SELECT count(*) n FROM memory").get()?.n, 0);
   clean(await (await run(null)).text());
   db.close();
+});
+
+const proposal = { actor: "NEXUS", mode: "Proposta", kind: "Proposta" };
+function planMessage(text: string) {
+  return { type: "message", content: [{ type: "output_text", text }] };
+}
+test("05B.9 • esquema fechado, rotas literais e DAG com diagnóstico fixo", () => {
+  const first = { route: "ATLAS:evidence:cabos", after: [] };
+  const reject = (text: string, label: string) => {
+    assert.throws(() => parseResult(proposal, response(planMessage(text)), 1), {
+      message: "R1 · proposta · " + label,
+    });
+  };
+  const invalid = (steps: unknown, label: string) =>
+    reject(JSON.stringify({ steps }), label);
+  const shape = "Estrutura do plano inválida";
+  for (const steps of [
+    null,
+    {},
+    [null],
+    [{ route: first.route }],
+    [{ ...first, actor: "TITAN" }],
+    [{ actor: "ATLAS", tool: "evidence", subject: "cabos", after: [] }],
+  ])
+    invalid(steps, shape);
+  for (const steps of [[], Array(5).fill(first)])
+    invalid(steps, "Quantidade de etapas inválida");
+  for (const route of [
+    "__proto__",
+    "constructor",
+    null,
+    [first.route],
+    {},
+    canary,
+    "ATLAS:supplier:C4",
+    "TITAN:supplier:c4",
+    "ATLAS:evidence:cabos ",
+    "ATLAS:evidence:cabos:exec",
+    "APOLLO:economics:https://example.invalid",
+  ])
+    invalid([{ ...first, route }], "Rota fora do escopo");
+  invalid([first, { ...first, route: "ATLAS:evidence:rolo" }], "Ator repetido");
+  const pair = (after: unknown) => [
+    first,
+    { route: "APOLLO:economics:cabos", after },
+  ];
+  for (const p of [[], {}, null, "0", true, 0.2, -1])
+    invalid(pair([p]), "Dependências inválidas");
+  invalid(pair([1]), "Dependência não anterior");
+  for (const after of ["0", null, [0, 0, 0, 0]])
+    invalid(pair(after), "Dependências inválidas");
+  invalid(pair([0, 0]), "Dependência repetida");
+  invalid([{ ...first, after: [1] }, pair([0])[1]], "Dependência não anterior");
+  for (const raw of [
+    '{"steps":[],"steps":[{"route":"ATLAS:evidence:cabos","after":[]}]}',
+    '{"steps":[{"route":"BAD","ro\\u0075te":"ATLAS:evidence:cabos","after":[]}]}',
+    '{"steps":[{"route":"ATLAS:evidence:cabos","after":[1],"after":[]}]}',
+  ])
+    reject(raw, "Esquema fechado inválido");
+  reject(JSON.stringify({ steps: [first], execute: true }), shape);
+  const v = response(planMessage(JSON.stringify({ steps: [first] })));
+  assert.throws(
+    () => parseResult({ ...proposal, actor: "ATLAS" }, v, 1),
+    /Etapa inválida/,
+  );
+  assert.throws(() => parseResult(proposal, v, 2), /Etapa inválida/);
+  assert.throws(() =>
+    parseResult(proposal, response(toolCall("supplier", "C4")), 1),
+  );
+});
+
+test("05B.9 • recusa sanitizada, reserva liquidada, sem memória, repetição ou filhos", async (t) => {
+  const { db, run, stage, execute } = lab();
+  t.after(() => db.close());
+  const calls = fixture(
+    t,
+    (body) => {
+      assert.equal(body.tools, undefined);
+      assert.equal(body.text.format.name, "plano");
+      assert.equal(
+        db.prepare("SELECT reserved FROM ledger WHERE charge IS NULL").get()
+          ?.reserved,
+        3877,
+      );
+      return [
+        planMessage(JSON.stringify({ steps: [{ route: canary, after: [] }] })),
+      ];
+    },
+    [[421, 94]],
+  );
+  const b = stage("NEXUS", "", "", "Proposta");
+  const req = execute(b);
+  assert.equal((await run(b)).status, 200);
+  assert.equal((await run(req, false)).status, 403);
+  assert.equal((await run({ ...req, cap: req.cap + 1 })).status, 409);
+  assert.equal(calls(), 0);
+  const r = await run(req);
+  const reason = "R1 · proposta · Rota fora do escopo";
+  assert.equal(r.status, 409);
+  assert.deepEqual(await r.json(), { error: reason });
+  assert.equal((await run(req)).status, 409);
+  assert.equal((await run({ op: "distribute", id: req.id })).status, 409);
+  assert.equal(calls(), 1);
+  assert.deepEqual(
+    db
+      .prepare("SELECT * FROM ledger")
+      .all()
+      .map((x) => [x.status, x.charge, x.web]),
+    [[reason, 155, 0]],
+  );
+  assert.deepEqual(
+    db
+      .prepare("SELECT * FROM tasks")
+      .all()
+      .map((x) => [x.state, x.error]),
+    [["Falhou", reason]],
+  );
+  for (const table of ["memory", "supplier_reads"])
+    assert.equal(db.prepare("SELECT count(*) n FROM " + table).get()?.n, 0);
+  clean(await (await run(null)).text());
+  for (const table of ["tasks", "provider_checks", "ledger"])
+    clean(JSON.stringify(db.prepare("SELECT * FROM " + table).all()));
 });

@@ -88,45 +88,82 @@ export function definition(name: string, subject: string) {
     parameters: closed({ subject: select([subject]) }),
   };
 }
+// Wire format only. A route is an exact server-issued choice, never split or executed.
+const routes = new Map<
+  string,
+  { actor: string; tool: string; subject: string }
+>();
+for (const actor of people)
+  for (const tool of grants[actor])
+    for (const subject of choices[tool])
+      routes.set(`${actor}:${tool}:${subject}`, { actor, tool, subject });
+
 export const planSchema = closed({
   steps: {
     type: "array",
     minItems: 1,
     maxItems: 4,
     items: closed({
-      actor: select(people),
-      tool: select(Object.keys(choices)),
-      subject: select([...new Set(Object.values(choices).flat())]),
+      route: select([...routes.keys()]),
       after: {
         type: "array",
-        items: { type: "integer", minimum: 0, maximum: 3 },
+        items: { type: "integer", minimum: 0, maximum: 2 },
         maxItems: 3,
       },
     }),
   },
 });
+const issues = {
+  shape: "Estrutura do plano inválida",
+  count: "Quantidade de etapas inválida",
+  scope: "Rota fora do escopo",
+  actor: "Ator repetido",
+  dependencies: "Dependências inválidas",
+  duplicate: "Dependência repetida",
+  order: "Dependência não anterior",
+} as const;
+export class PlanError extends Stop {
+  constructor(reason: keyof typeof issues) {
+    super(issues[reason]);
+  }
+}
+function stepsOf(value: Row): Row[] {
+  if (!exact(value, ["steps"]) || !Array.isArray(value.steps))
+    throw new PlanError("shape");
+  if (value.steps.length < 1 || value.steps.length > 4)
+    throw new PlanError("count");
+  return value.steps;
+}
+export function decodePlan(value: Row) {
+  const steps = stepsOf(value).map((x) => {
+    if (!exact(x, ["route", "after"])) throw new PlanError("shape");
+    const granted = routes.get(x.route);
+    if (!granted) throw new PlanError("scope");
+    return { ...granted, after: x.after };
+  });
+  return validatePlan({ steps });
+}
+// Canonical storage format, rechecked at distribution even for pre-existing proposals.
 export function validatePlan(value: Row) {
-  ensure(
-    exact(value, ["steps"]) &&
-      Array.isArray(value.steps) &&
-      value.steps.length >= 1 &&
-      value.steps.length <= 4,
-  );
-  const actors = new Set();
-  for (const [i, x] of value.steps.entries()) {
-    ensure(
-      exact(x, ["actor", "tool", "subject", "after"]) &&
-        validTool(x.actor, x.tool, x.subject) &&
-        !actors.has(x.actor) &&
-        Array.isArray(x.after) &&
-        x.after.length <= 3 &&
-        new Set(x.after).size === x.after.length &&
-        x.after.every((p: number) => Number.isInteger(p) && p >= 0 && p < i),
-      "Plano fora do escopo",
-    );
+  const steps = stepsOf(value);
+  const actors = new Set<string>();
+  for (const [i, x] of steps.entries()) {
+    if (!exact(x, ["actor", "tool", "subject", "after"]))
+      throw new PlanError("shape");
+    if (!validTool(x.actor, x.tool, x.subject)) throw new PlanError("scope");
+    if (actors.has(x.actor)) throw new PlanError("actor");
+    if (
+      !Array.isArray(x.after) ||
+      x.after.length > 3 ||
+      !x.after.every((p: number) => Number.isInteger(p) && p >= 0)
+    )
+      throw new PlanError("dependencies");
+    if (new Set(x.after).size !== x.after.length)
+      throw new PlanError("duplicate");
+    if (x.after.some((p: number) => p >= i)) throw new PlanError("order");
     actors.add(x.actor);
   }
-  return value.steps as Row[];
+  return steps;
 }
 export function argumentsFor(call: Row, t: Row) {
   const [name, subject] = t.kind.split(":");

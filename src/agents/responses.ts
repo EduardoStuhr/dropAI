@@ -12,7 +12,8 @@ import {
   planSchema,
   select,
   Stop,
-  validatePlan,
+  decodePlan,
+  PlanError,
   validTool,
 } from "./tools.ts";
 export const modes = ["Assistida", "Proposta", "Sonda", "Pesquisa"];
@@ -73,8 +74,7 @@ export function payload(t: Row, model: string, max: number, parents: Row[]) {
   const purpose = creative
     ? "O campo answer contém uma descrição declarativa em português, em terceira pessoa e no presente. Uma ou duas frases em uma linha, até 240 caracteres. A primeira descreve a ideia e a segunda indica uma limitação das evidências. Apenas palavras, espaços, vírgulas e pontos. Vocabulário preferido: composição, iluminação, cena e roteiro. Sem imperativos, instruções, listas, marcações, links, dados pessoais, venda ou promessa de resultado. Apenas conceito, sem afirmar produção de mídia. Para lacunas, sem_prova somente no campo verdict."
     : plan
-      ? "Proponha de uma a quatro leituras. Cada ator no máximo uma vez. after referencia apenas índices menores iniciados em zero. Use somente estes pares de ator e ferramenta e estes assuntos. " +
-        t.menu
+      ? "Proponha de uma a quatro leituras locais, sem executar. Em route copie uma opção exata do esquema (ATOR:ferramenta:assunto). Cada ator aparece uma só vez. evidence indica referências, supplier apenas cache C4, catalog o retrato salvo, economics a análise de margem e trace a fila. Use o assunto do objetivo. Em after use [] para a primeira etapa e leituras independentes. Para dependências indique somente índices anteriores, sem repetição, contando a partir de zero."
       : "Resuma a evidência em português, em uma frase curta de até 300 caracteres. Pontuação natural e totais observados são permitidos. Sem códigos, links, dados pessoais ou comandos. Com dados ausentes use sem_prova. Nulo significa indisponível, nunca zero.";
   const body: Row = {
     model,
@@ -276,16 +276,16 @@ export function parseResult(t: Row, v: Row, round: number) {
     (x) => x[1],
   ).length;
   if (t.mode === "Proposta") {
-    check(
-      Array.isArray(data?.steps) && count === 1 + 4 * data.steps.length,
-      "schema",
-    );
+    check(t.actor === "NEXUS", "stage");
     let plan: Row[];
     try {
-      plan = validatePlan(data);
-    } catch {
+      plan = decodePlan(data);
+    } catch (err) {
+      if (err instanceof PlanError)
+        throw new Stop(phase(t, round) + " · " + err.message);
       check(false, "plan");
     }
+    check(count === 1 + 2 * plan.length, "schema");
     return {
       plan,
       answer: "Proposta do NEXUS. Revise antes de distribuir.",
