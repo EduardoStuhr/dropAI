@@ -46,13 +46,23 @@ const when = (n: number) =>
     : "—";
 const usd = (n: number) => "US$ " + (n / 1e6).toFixed(6);
 const sum = (list: Row[], key: string) => list.reduce((s, x) => s + x[key], 0);
-const show = (s: string) => {
+export const show = (s: string) => {
   const r = JSON.parse(s);
+  const reviewed =
+    r.analysis?.version === "11.9" && Array.isArray(r.analysis.checks);
   return (
     <div className="delivery">
       <small>
         {r.origin} · {when(r.observedAt)} • análise para revisão humana
       </small>
+      {reviewed && (
+        <strong>
+          {r.items?.[0]?.styleDraft ||
+          ["PIXEL", "VISION", "ORION"].includes(r.skill?.actor)
+            ? "Conceito privado"
+            : "Síntese da leitura"}
+        </strong>
+      )}
       <div>{r.answer}</div>
       {r.items?.some((x: Row) => x.references) && (
         <small>
@@ -62,6 +72,55 @@ const show = (s: string) => {
       )}
       {r.verdict && (
         <small>Classificação · {r.verdict.replace("_", " ")}</small>
+      )}
+      {reviewed && (
+        <section className="grounded" aria-label="Análise operacional">
+          <strong>Evidência disponível</strong>
+          <p>{r.analysis.scope}</p>
+          {r.items?.[0]?.market && (
+            <small>
+              Revisão da referência · {when(r.items[0].market.reviewedAt)} ·
+              validade registrada até {when(r.items[0].market.expires)}
+            </small>
+          )}
+          {r.items?.[0]?.tool === "catalog" &&
+            r.items[0].origin === "sincronizado" && (
+              <p>
+                Produtos {r.items[0].products ?? "N/D"} · Variantes{" "}
+                {r.items[0].variants ?? "N/D"} · Níveis{" "}
+                {r.items[0].levels ?? "N/D"} · Locais{" "}
+                {r.items[0].locations ?? "N/D"}
+              </p>
+            )}
+          <small>
+            Regra determinística · Dados da leitura na data da tarefa. Nenhuma
+            autorização comercial.
+          </small>
+          <h4>Verificações sugeridas · revisão humana</h4>
+          <small>
+            A ordem começa pela prioridade sugerida. Responsáveis propostos, sem
+            delegação.
+          </small>
+          {r.analysis.coverage && <p role="note">{r.analysis.coverage}</p>}
+          <ol>
+            {r.analysis.checks.map((x: Row) => (
+              <li key={x.topic}>
+                <strong>
+                  {x.title} · {x.owner}
+                </strong>
+                <p>
+                  <b>Lacuna</b> · {x.gap}
+                </p>
+                <p>
+                  <b>Limite</b> · {x.limit}
+                </p>
+                <p className="suggestion">
+                  <b>Recomendação</b> · {x.next}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
       {r.provenance && (
         <details>

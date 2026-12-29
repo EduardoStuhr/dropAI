@@ -214,7 +214,7 @@ async function exerciseBench(
 ) {
   const { engine } = await import("../src/engine.ts");
   const { quote } = await import("../src/agents/responses.ts");
-  const { message } = await import("./profile-fixtures.ts");
+  const { reviewedMessage } = await import("./profile-fixtures.ts");
   const { e, run, cmd, db } = setup();
   const model = "gpt-6-luna",
     prior = globalThis.fetch;
@@ -280,9 +280,7 @@ async function exerciseBench(
         );
       }
       if (withdraw) assert.ok((await run(cmd(2, "revoke"))).ok);
-      return emit(
-        message(body.text.format.schema.properties.answer.enum[0], "sem_prova"),
-      );
+      return emit(reviewedMessage(body));
     };
     return call({
       id: id + ":0",

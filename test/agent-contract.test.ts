@@ -7,6 +7,7 @@ import { engine } from "../src/engine.ts";
 import { parseResult, quote } from "../src/agents/responses.ts";
 import { plain, grants } from "../src/agents/tools.ts";
 import {
+  reviewedMessage,
   creativeCases,
   matrix,
   emptyCatalog,
@@ -816,12 +817,12 @@ test("05B.11 • dez assistidas com política operacional, transporte intercepta
       const fields = b.text.format.schema.properties;
       if (["ORION", "PIXEL", "VISION"].includes(actor))
         return [
-          message("A composição é hipotética. Faltam evidências.", "sem_prova"),
+          reviewedMessage(b, "A composição é hipotética. Faltam evidências."),
         ];
-      if (tool === "trace") return [message("Fila em análise.", "revisar")];
+      if (tool === "trace") return [reviewedMessage(b, "Fila em análise.")];
       assert.deepEqual(fields.verdict.enum, ["sem_prova"]);
       assert.ok(!v.eligible);
-      return [message(fields.answer.enum[0], "sem_prova")];
+      return [reviewedMessage(b)];
     });
     const b = stage(actor, tool, subject);
     assert.equal((await run(b)).status, 200);
@@ -837,6 +838,10 @@ test("05B.11 • dez assistidas com política operacional, transporte intercepta
     const saved = db.prepare("SELECT * FROM tasks").get()!;
     assert.equal(saved.input_policy, "live-v1");
     assert.equal(saved.state, "Concluída");
+    const result = JSON.parse(String(saved.result));
+    assert.equal(result.verdict, "sem_prova");
+    assert.equal(result.analysis.version, "11.9");
+    assert.ok(result.analysis.checks.length);
     clean(String(saved.result));
     db.close();
   }

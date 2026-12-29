@@ -84,6 +84,16 @@ export const matrix = [
     "risco",
   ],
 ] as const;
+// Synthetic R2 only. Choose the first allowed check for every required topic.
+export function reviewedMessage(body: any, answer?: string) {
+  const fields = body.text.format.schema.properties;
+  const item = message(answer ?? fields.answer.enum[0], "sem_prova");
+  const out = JSON.parse(item.content[0].text);
+  for (const k of Object.keys(fields))
+    if (!Object.hasOwn(out, k)) out[k] = fields[k].enum[0];
+  item.content[0].text = JSON.stringify(out);
+  return item;
+}
 export function message(answer: string, verdict: string) {
   return {
     type: "message",

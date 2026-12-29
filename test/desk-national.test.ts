@@ -17,7 +17,7 @@ import { handle } from "../src/agents/tools.ts";
 import { gapAnswers, answerIssue, supported } from "../src/agents/answer.ts";
 import { payload, continuation, quote } from "../src/agents/responses.ts";
 import { engine } from "../src/engine.ts";
-import { message } from "./profile-fixtures.ts";
+import { reviewedMessage } from "./profile-fixtures.ts";
 
 let network = 0;
 globalThis.fetch = async () => {
@@ -305,7 +305,10 @@ test("11.2 • quatro agentes em duas rodadas interceptadas, retirada, pausa, DR
           mode: "Assistida",
           tool: "bench",
           subject: "mesa",
-          goal: "Compare as referências da mesa",
+          goal:
+            actor === "MERCURY"
+              ? "Avalie a identidade do candidato nacional de mesa, as lacunas de estoque e custo entregue e as condições de devolução."
+              : "Compare as referências da mesa",
         })
       ).status,
       200,
@@ -339,9 +342,7 @@ test("11.2 • quatro agentes em duas rodadas interceptadas, retirada, pausa, DR
       assert.equal(m.stock, null);
       assert.equal(m.margin, null);
       assert.equal(m.approved, false);
-      return emit(
-        message(body.text.format.schema.properties.answer.enum[0], "sem_prova"),
-      );
+      return emit(reviewedMessage(body));
     };
     const r = await call({
       id: id + ":0",
@@ -350,6 +351,26 @@ test("11.2 • quatro agentes em duas rodadas interceptadas, retirada, pausa, DR
       cap: quote("Assistida", model, 800).total,
     });
     assert.equal(r.status, 200, JSON.stringify(await r.json()));
+    if (actor === "MERCURY") {
+      const row = db
+        .prepare("SELECT result FROM tasks WHERE id=?")
+        .get(id + ":0")!;
+      const result = JSON.parse(String(row.result));
+      assert.equal(result.verdict, "sem_prova");
+      assert.equal(result.items[0].market.stock, null);
+      assert.deepEqual(
+        result.analysis.checks.map((c: any) => c.topic),
+        ["identidade", "estoque", "custo", "devolucao"],
+      );
+      assert.equal(
+        db
+          .prepare(
+            "SELECT COUNT(*) n FROM memory WHERE body LIKE '%reservável%' OR body LIKE '%política de devolução%'",
+          )
+          .get()?.n,
+        0,
+      );
+    }
   }
   assert.equal(intercepted, 8);
   db.exec(
@@ -412,9 +433,7 @@ test("11.2 • observação nacional expirada, consentimento retirado entre roda
       });
     const body = JSON.parse(String(opts?.body));
     assert.ok((await run(cmd(2, "revoke"))).ok);
-    return emit(
-      message(body.text.format.schema.properties.answer.enum[0], "sem_prova"),
-    );
+    return emit(reviewedMessage(body));
   };
   const res = await call({
     id: id + ":0",
