@@ -1,3 +1,4 @@
+import { operationalBoundary } from "./operations/protocol.ts";
 import { archive, archiveTask, laboratory, policy } from "./policy.ts";
 import { plain } from "./agents/tools.ts";
 import { shopStatus } from "./shop-store.ts";
@@ -586,6 +587,7 @@ export async function tick(e: Runtime, cron: boolean) {
         : [];
       result = {
         origin: "Verificação local • D1",
+        operations: operationalBoundary(t.actor),
         observedAt: Date.now(),
         items,
         sources: [],

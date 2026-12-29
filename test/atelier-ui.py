@@ -26,7 +26,7 @@ def exercise(browser, width):
             if path == "/api/state":
                 return r.fulfill(json=dict(role="Admin", control=dict(level=2, paused=False, scheduled=False),
                                            realOnly=True, level=2, logs=[]))
-            if path in ("/api/sources", "/api/eligibility", "/api/atelier","/api/editorial"):
+            if path in ("/api/sources", "/api/eligibility", "/api/atelier","/api/editorial","/api/procedures"):
                 body = r.request.post_data_json
                 if body:
                     bodies.append(body)
@@ -136,6 +136,23 @@ def exercise(browser, width):
         button("Reprovar briefing").click()
         expect(p.locator(".ed-tag").first).to_have_text("Reprovado")
         verify("plan")
+        nav("Pedidos")
+        button("Ver procedimentos").press("Enter")
+        expect(button("Registrar leitura")).to_be_enabled()
+        for heading in ["Origem do pedido","Estoque e reserva","Separação e expedição",
+                        "Entrega","Atendimento","Cancelamento","Devolução","Reembolso","Conciliação","Contingência"]:
+            p.locator(".proc-menu").get_by_role("button",name=heading,exact=True).click()
+            expect(p.locator(".proc-gap b")).to_have_text(["N/D","N/D"])
+            assert p.locator(".procedures input, .procedures a, .procedures form").count()==0
+            verify(None)
+        before=len(bodies)
+        button("Registrar leitura").press("Enter")
+        button("Revogar registro").click()
+        expect(p.get_by_text("v2 · Revisão retirada",exact=False)).to_be_visible()
+        assert [x["decision"] for x in bodies[before:]]==["review","revoke"]
+        assert all(set(x)=={"id","edition","version","stage","decision"} for x in bodies[before:])
+        verify("procedures")
+        print("PASS",width,"procedimentos, revisão e retirada sem pedidos ou efeitos externos")
         print("PASS",width,"agenda, roteiro, estilo, revisão e renovação de consentimento")
         print("PASS",width,"matriz, decisões, cinco páginas × três direções, histórico e zero egress")
     finally:

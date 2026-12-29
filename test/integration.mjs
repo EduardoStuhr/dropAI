@@ -1,3 +1,4 @@
+import {operations} from "../src/operations/api.ts";
 import {editorial} from "../src/editorial/api.ts";
 import {atelier} from "../src/atelier/api.ts";
 import {validationAPI} from "../src/validation/api.ts";
@@ -953,12 +954,13 @@ try {
     const plan=randomUUID();
     assert.ok((await editorial(e,{op:"save",id:plan,plan,version:0,style:null,day:new Date(Date.now()+86400000).toISOString().slice(0,10),format:"feed",framing:"wide",focus:"type",finish:"cut",experiment:"frame"},true)).ok);
     assert.ok((await editorial(e,{op:"decide",id:randomUUID(),plan,version:1,decision:"approve",share:false,privacy:true,rights:true},true)).ok);
+    assert.ok((await operations(e,{id:randomUUID(),edition:1,stage:"intake",version:0,decision:"review"},true)).ok);
   });
 } finally {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 31 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 32 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],
@@ -966,6 +968,7 @@ try {
     );
     assert.match(output, /Restauração local verificada/);
     assert.match(output, /'cj_auth': 1/);
+    assert.match(output, /'procedure_reviews': 1/);
     assert.match(output, /'editorial_versions': 1/);
     assert.match(output, /'editorial_decisions': 1/);
     assert.match(output, /'atelier_drafts': 1/);

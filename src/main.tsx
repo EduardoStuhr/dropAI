@@ -1,3 +1,4 @@
+import { Operations } from "./operations/Operations";
 import { Editor } from "./editorial/Editor";
 import { Atelier } from "./atelier/Atelier";
 import { Validation } from "./validation/Validation";
@@ -6,6 +7,7 @@ import { Hub } from "./Hub";
 import React, { useState as use, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ListChecks,
   CalendarDays,
   LayoutDashboard,
   Bot,
@@ -64,6 +66,7 @@ const pages = [
   "Validação comercial",
   "Estúdio privado",
   "Marketing privado",
+  "Operações",
 ];
 const icons = [
   LayoutDashboard,
@@ -86,6 +89,7 @@ const icons = [
   ShieldCheck,
   Layers3,
   CalendarDays,
+  ListChecks,
 ];
 const money = (x: number) =>
   x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -704,8 +708,8 @@ function App() {
         <Brand />
         <nav>
           {[
-            0, 1, 2, 3, 4, 5, 17, 6, 7, 8, 16, 18, 19, 9, 10, 11, 12, 13, 14,
-            15,
+            0, 1, 2, 3, 4, 5, 17, 6, 7, 8, 16, 20, 18, 19, 9, 10, 11, 12, 13,
+            14, 15,
           ].map((i) => {
             const a = pages[i];
             const Icon = icons[i];
@@ -844,6 +848,9 @@ function App() {
               read={read}
             />
           )}
+          {page === 20 && (
+            <Operations api={api} paused={control.paused} read={read} />
+          )}
           {page === 19 && (
             <Editor api={api} paused={control.paused} read={read} nav={nav} />
           )}
@@ -862,6 +869,9 @@ function App() {
             <section>
               <h2>{page === 16 ? "Não integrado" : "Sem dados verificados"}</h2>
               <p>{unavailable[page]}</p>
+              {page === 16 && (
+                <button onClick={() => nav(20)}>Ver procedimentos</button>
+              )}
               {page === 12 && (
                 <button onClick={() => nav(17)}>Ver validação comercial</button>
               )}

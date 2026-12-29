@@ -107,10 +107,15 @@ export function inertAnswer(text: string) {
 
 // With no source, the model may classify the gap but cannot supply commercial facts.
 // Creative briefs are text proposals only. They never enter a facts table.
+export const traceAnswers = [
+  "Fila em análise.",
+  "A fila registra tarefas internas. Pedidos permanecem sem integração.",
+  "Faltam evidências operacionais para concluir a análise.",
+];
 export function gapAnswers(t: Row, v: Row): string[] | null {
   if (t.input_policy !== "live-v1") return null;
   if (v.validation?.blocked)
-    return ["A análise está bloqueada pela decisão do titular."];
+    return ["A análise está bloqueada por decisão de revisão."];
   if (v.origin === "Referências revisadas") {
     if (v.tool === "economics")
       return [
@@ -153,13 +158,26 @@ export function gapAnswers(t: Row, v: Row): string[] | null {
 export function supported(t: Row, answer: string, verdict: string) {
   const v = t.evidence;
   if (!v || v.tool + ":" + v.subject !== t.kind) return false;
+  if (t.input_policy === "live-v1" && v.operations) {
+    if (v.tool === "trace")
+      return (
+        traceAnswers.includes(answer) &&
+        ["sem_prova", "revisar"].includes(verdict)
+      );
+    if (
+      /\b(?:reembols\w*|estorn\w*|pedido[s]?|pagamento[s]?|cliente[s]?|rastreio|cancelamento|despach\w*|checkout|contato[s]?)\b/i.test(
+        answer,
+      )
+    )
+      return false;
+  }
   const gaps = gapAnswers(t, v);
   if (gaps) return verdict === "sem_prova" && gaps.includes(answer);
   if (
     t.input_policy === "live-v1" &&
     v.origin === "Sem fonte verificada" &&
     (verdict !== "sem_prova" ||
-      /[0-9%$]|preço|frete|estoque|lucro|margem|demanda|vend[ae]|conversão|desconto|receita|faturamento|oferta|depoimento|avaliações|campanha ativa/i.test(
+      /[0-9%$]|preço|frete|estoque|lucro|margem|demanda|vend[ae]|conversão|desconto|receita|faturamento|oferta|depoimento|avaliações|campanha ativa|reembolso|promoção|publicad[oa]|urgência|últimas unidades|tráfego|\b(?:ctr|cac|roas|review|checkout)\b/i.test(
         answer,
       ))
   )
