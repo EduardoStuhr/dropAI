@@ -1,3 +1,4 @@
+import { edition } from "./skills.ts";
 import { comparison } from "../desk/registry.ts";
 import { laboratory, policy, type Lab } from "../policy.ts";
 import { runShop, syncState } from "../shop-sync.ts";
@@ -581,6 +582,18 @@ export async function manual(
       await guard();
       const saved = {
         ...result,
+        ...(t.mode === "Sonda"
+          ? {}
+          : {
+              skill: {
+                edition,
+                actor: t.actor,
+                channel:
+                  e.AGENT_ENV === "qa" && !e.testTransport && send === fetch
+                    ? "qa"
+                    : "offline",
+              },
+            }),
         items,
         origin: origin(e),
         observedAt: Date.now(),

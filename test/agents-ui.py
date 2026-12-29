@@ -15,7 +15,7 @@ if DIR:
 def exercise(browser, width):
     p = browser.new_page(viewport={"width": width, "height": 960}, reduced_motion="reduce", service_workers="block")
     p.set_default_timeout(4500)
-    errors, external = [], []
+    errors, external, writes = [], [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("dialog", lambda d: d.accept())
     options = ["--empty-c4"] if width == 390 else []
@@ -27,6 +27,7 @@ def exercise(browser, width):
             external.append(urlsplit(url).hostname)
             return r.abort()
         path = urlsplit(url).path
+        if r.request.method != "GET": writes.append(path)
         if path == "/api/state":
             return r.fulfill(json=dict(role="Admin", control=dict(level=2, scheduled=False, paused=False), logs=[], approvals=[], usage={}))
         if path == "/api/data":
@@ -53,12 +54,39 @@ def exercise(browser, width):
         p.goto(BASE + "#agentes")
         p.locator(".ac-demo").wait_for()
         assert p.locator(".roster button").count() == 10
+        button("Academia").click()
+        panel=p.locator(".academy")
+        panel.get_by_text("Nenhum exercício executado",exact=False).wait_for()
+        assert button("Processar próxima").count()==0
+        start=len(writes)
+        button("Praticar com NEXUS").press("Enter")
+        panel.get_by_text("4 de 4 casos conformes",exact=False).wait_for()
+        button("Avaliar os dez perfis").click()
+        panel.get_by_text("49 de 49 casos conformes",exact=False).wait_for()
+        for actor in ["NEXUS","ATLAS","MERCURY","TITAN","APOLLO","PIXEL","VISION","ORION","IRIS","SENTINEL"]:
+            panel.locator(".academyList button").filter(has_text=actor).click()
+            assert "Resposta externa com esta versão não comprovada" in panel.inner_text()
+            assert panel.locator("details").count()>1
+            panel.locator("summary").first.press("Enter")
+            assert "Responsável ✓" in panel.locator("details").first.inner_text()
+            assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"),(actor,width)
+            if actor=="TITAN": verify("academia")
+        button("Limpar resultados locais").click()
+        panel.get_by_text("Nenhum exercício executado",exact=False).wait_for()
+        assert len(writes)==start
+        print(width,"OK • Academia offline, 10 perfis, 49 casos, teclado e nenhuma gravação")
+        button("Equipe e chat").click()
         p.get_by_label("Modo de análise").select_option("Proposta")
         p.get_by_label("Objetivo da análise").fill("Compare as referências públicas e a margem do organizador de mala")
         button("Preparar para revisão").click()
         button("Confirmar e executar").click()
         button("Distribuir sem executar").wait_for()
         verify("painel")
+        button("Academia").click()
+        panel.get_by_text("Resposta interceptada offline",exact=False).wait_for()
+        assert "Nenhum exercício executado" in panel.inner_text()
+        button("Equipe e chat").click()
+        button("Distribuir sem executar").wait_for()
         button("Distribuir sem executar").click()
         p.locator(".entry:has(.ac-step)").nth(2).wait_for()
         for actor in ["ATLAS", "APOLLO"]:

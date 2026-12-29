@@ -1,0 +1,158 @@
+.academy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  --line: #32414e;
+}
+.academyHead,
+.academyProgress,
+.academyList button,
+.academy summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.academyHead,
+.academyProgress {
+  flex-wrap: wrap;
+}
+.academyHead h2 {
+  font-size: clamp(21px, 2.6vw, 32px);
+  letter-spacing: -0.04em;
+  margin: 6px 0;
+}
+.academyHead > div:first-child {
+  max-width: 52ch;
+}
+.academyHead small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  letter-spacing: 0.1em;
+  color: var(--mint);
+}
+.academyActions,
+.academyList,
+.academyCard {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.academyProgress {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0d141e;
+  font-size: 13px;
+}
+.academyProgress span,
+.academyPair div + div strong {
+  color: #ffd19a;
+}
+.academyLayout {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  gap: 24px;
+}
+.academyList button {
+  min-height: 42px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.academyList button span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+.academyList [aria-pressed="true"] {
+  color: var(--mint);
+  background: #12312e;
+  border-color: var(--mint);
+}
+.academyCard h3,
+.academyCard h4 {
+  margin: 0;
+  color: var(--text);
+}
+.academyCard h3 {
+  font-size: 18px;
+}
+.academyCard h4 {
+  margin-top: 10px;
+}
+.academyCard ol {
+  padding-left: 20px;
+  margin: 0 0 6px;
+}
+.academy p,
+.academyCard li,
+.academyPending {
+  color: #c4d0dc;
+  line-height: 1.55;
+}
+.academyCard .academyCue {
+  color: var(--mint);
+  margin: 5px 0;
+}
+.academyPair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.academyPair > div,
+.academyReceipt {
+  padding: 14px;
+  background: #0c131b;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.academyPair strong,
+.academy summary span {
+  color: var(--mint);
+}
+.academy summary span {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.academy summary:before {
+  content: "+";
+  font-size: 16px;
+}
+.academy details[open] summary:before {
+  content: "−";
+}
+.academy summary {
+  min-height: 44px;
+  cursor: pointer;
+}
+.academyPending,
+.academy details {
+  border-bottom: 1px solid var(--line);
+  padding: 5px 0;
+}
+.academy small {
+  color: #adbdcd;
+}
+.academy :focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 3px;
+}
+@media (max-width: 840px) {
+  .academyLayout,
+  .academyPair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .academyList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .academyList button {
+    padding: 7px;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .academyActions {
+    width: 100%;
+  }
+}

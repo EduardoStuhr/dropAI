@@ -1,5 +1,7 @@
 # dropAI
 
+> **11.7 · Academia** · [Fichas dos dez perfis, exercícios offline e limites](ACADEMIA.md). Sem consumo de IA na prática.
+
 > **11 · Mesa e tech** · [Pesquisa por SKU, vitrine privada, ensaio de conciliação e aceite](DESK.md). 0016 sobre 0015. NO-GO para vendas e produção.
 
 > **10B · NO-GO** · [Relatório, diagnóstico CJ e reversão](READINESS.md). Painel privado em QA, sem lançamento. Sonda desligada por padrão. Sem nova migração.

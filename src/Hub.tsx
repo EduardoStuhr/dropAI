@@ -1,6 +1,6 @@
 import { Connect, Composer, Step } from "./agents/Control";
-import { Cable } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Cable, GraduationCap } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   MessagesSquare,
@@ -13,6 +13,7 @@ import {
 import type { Row } from "./core";
 import { profiles, webActors } from "./team";
 import { models } from "./provider";
+const Academy = lazy(() => import("./academy/Academy"));
 const views = [
   "Equipe e chat",
   "Tarefas",
@@ -21,6 +22,7 @@ const views = [
   "Consumo",
   "Relatórios",
   "Conectividade",
+  "Academia",
 ];
 const icons = [
   MessagesSquare,
@@ -30,6 +32,7 @@ const icons = [
   Wallet,
   ShieldCheck,
   Cable,
+  GraduationCap,
 ];
 const when = (n: number) =>
   n
@@ -345,7 +348,7 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
             );
           })}
         </div>
-        {!read && (
+        {!read && (tab !== 7 || !control.paused) && (
           <button
             className={control.paused ? "" : "neg"}
             onClick={async () => {
@@ -368,9 +371,11 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
             {control.paused ? "Retomar fila" : "Pausa de emergência"}
           </button>
         )}
-        <button disabled={off || control.paused} onClick={() => act("tick")}>
-          Processar próxima <ArrowUpRight size={15} />
-        </button>
+        {tab !== 7 && (
+          <button disabled={off || control.paused} onClick={() => act("tick")}>
+            Processar próxima <ArrowUpRight size={15} />
+          </button>
+        )}
       </div>
       <div className="signal">
         <span>
@@ -395,6 +400,11 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
         <div className={"notice " + (error ? "neg" : "")} role="status">
           {busy ? "Salvando…" : error || msg}
         </div>
+      )}
+      {tab === 7 && (
+        <Suspense fallback={<section>Carregando academia…</section>}>
+          <Academy tasks={tasks} initial={a} />
+        </Suspense>
       )}
       {tab === 6 && s.connectivity && (
         <Connect
