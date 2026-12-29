@@ -783,6 +783,16 @@ export async function accessHTTP(migrations) {
       assert.equal((await request(editorial,jwt,session,{...brief,op:"publish"})).status,409);
       assert.ok((await request(editorial,jwt,session,brief)).ok);
       assert.equal((await(await request(editorial,jwt,session)).json()).list.length,1);
+      const deskPath="/api/desk";
+      const skuCmd={sku:"LAB-33",op:"save",version:0,id:randomUUID(),rows:[{url:"https://www.amazon.com.br/dp/B0000000XX",observed:Date.now()-10000,cents:1200,currency:"BRL"}]};
+      assert.equal((await request(deskPath,"",session)).status,403);
+      assert.equal((await request(deskPath,jwt,"")).status,401);
+      assert.equal((await request(deskPath,jwt,session,skuCmd,"https://example.invalid")).status,403);
+      assert.equal((await request(deskPath,jwt,session,skuCmd)).status,200);
+      const listing=await(await request(deskPath,jwt,session)).json();
+      assert.equal(listing.writeShopify,false);
+      assert.equal(listing.list[0].card,null);
+      for(const op of ["buy","publish","order","pay","sandbox","writeShopify"])assert.equal((await request(deskPath,jwt,session,{...skuCmd,op})).status,409);
       const audit="/api/readiness", detail="/api/cj-details";
       const draftAudit=await request(audit,jwt,session);
       assert.equal(draftAudit.status,200);

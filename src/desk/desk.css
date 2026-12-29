@@ -1,0 +1,251 @@
+.desk11 {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.deskTabs,
+.deskMast,
+.deskFoot,
+.deskMast b,
+.deskMast > div,
+.desk11 label:has([type="checkbox"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.deskTabs button[aria-pressed="true"] {
+  background: #153631;
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.deskTabs button:last-child {
+  margin-left: auto;
+}
+.deskStore {
+  --paper: #f8f7f1;
+  --ink: #202022;
+  --plum: #6242d1;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 18px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.deskMast,
+.deskFoot {
+  padding: 22px 5%;
+  justify-content: space-between;
+  border-bottom: 1px solid #d3d2c9;
+}
+.deskMast b {
+  font-size: 22px;
+  letter-spacing: -1px;
+  font-weight: 650;
+}
+.deskMast i {
+  color: var(--plum);
+  font-weight: 400;
+}
+.deskStore button {
+  color: var(--ink);
+  background: none;
+  border: 0;
+  padding: 10px 0;
+  font-size: 14px;
+}
+.deskMast > div {
+  gap: 22px;
+}
+.deskMast button[aria-pressed="true"],
+.deskStore button:hover {
+  color: var(--plum);
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+.deskHero {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 44% 56%;
+  background: #efeee6;
+  padding: 5%;
+  gap: 1%;
+}
+.deskStore small,
+.deskFoot {
+  font:
+    500 11px/1.5 ui-monospace,
+    monospace;
+  color: #555451;
+  letter-spacing: 1px;
+}
+.deskHero h2,
+.deskPaper h2 {
+  font-size: clamp(43px, 7.6cqw, 109px);
+  line-height: 0.98;
+  font-weight: 500;
+  letter-spacing: -0.072em;
+  margin: 24px 0;
+}
+.deskHero em {
+  font-family: Georgia, serif;
+  font-weight: 400;
+  color: var(--plum);
+}
+.deskStore p {
+  font-size: 16px;
+  line-height: 1.55;
+  color: #515149;
+  max-width: 47ch;
+  margin: 0 0 19px;
+}
+.deskHero p {
+  max-width: 29ch;
+}
+.deskHero button,
+.deskPaper > button {
+  border-radius: 100px;
+  background: #222227;
+  padding: 13px 20px;
+  gap: 16px;
+  color: white;
+}
+.deskStore .deskHero button:hover,
+.deskPaper > button:hover {
+  background: var(--plum);
+  color: white;
+}
+.deskHero > div + div small {
+  text-align: right;
+  font-size: 10px;
+}
+.deskArt {
+  width: 100%;
+  display: block;
+}
+.deskPaper {
+  padding: 5%;
+}
+.deskPaper h2 {
+  font-size: clamp(34px, 4.6cqw, 60px);
+  margin: 14px 0 22px;
+}
+.deskFoot {
+  border-top: 1px solid #d3d2c9;
+  border-bottom: 0;
+}
+.deskCards {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+}
+.deskCards button {
+  display: grid;
+  gap: 9px;
+  text-align: left;
+  justify-content: stretch;
+  border-radius: 0;
+  border-top: 1px solid #d3d2c9;
+}
+.deskCards span {
+  padding: 23px;
+  background: #eceae2;
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  color: #53505b;
+}
+.deskSheet {
+  border-top: 2px solid var(--plum);
+  padding-top: 20px;
+  margin-top: 22px;
+}
+.deskSheet button {
+  float: right;
+}
+.desk11 form,
+.deskRow,
+.desk11 label {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.desk11 form {
+  gap: 14px;
+  justify-items: start;
+}
+.desk11 input {
+  width: 100%;
+  min-width: 0;
+}
+.desk11 input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.desk11 label:has([type="checkbox"]) {
+  flex-wrap: nowrap;
+}
+.deskLine {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 2fr minmax(186px, 1fr) 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+.deskRow {
+  border-top: 1px solid var(--edge);
+  padding: 18px 0;
+}
+.deskRow form {
+  padding: 14px 0;
+}
+.desk11 :focus-visible {
+  outline: 3px solid #9989f7;
+  outline-offset: 2px;
+}
+@container (max-width:720px) {
+  .deskHero {
+    grid-template-columns: 1fr;
+    gap: 15px;
+    padding: 28px 6%;
+  }
+  .deskHero h2 {
+    font-size: clamp(46px, 14cqw, 72px);
+    margin: 18px 0;
+  }
+  .deskPaper {
+    padding: 30px 6%;
+  }
+  .deskMast {
+    padding: 14px 6%;
+  }
+  .deskArt {
+    max-height: 254px;
+  }
+  .deskHero p {
+    max-width: none;
+  }
+}
+@media (max-width: 900px) {
+  .deskLine {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .deskTabs button {
+    padding: 9px;
+    font-size: 12px;
+  }
+  .desk11 button {
+    min-height: 42px;
+  }
+  .desk11 input {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .desk11 * {
+    transition: none;
+  }
+}

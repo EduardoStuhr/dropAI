@@ -1,3 +1,4 @@
+import { desk } from "./desk/registry.ts";
 import { readiness } from "./readiness/api.ts";
 import { operations } from "./operations/api.ts";
 import { editorial } from "./editorial/api.ts";
@@ -184,6 +185,10 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   const lab = laboratory(e);
+  if (path === "/api/desk")
+    return u.search
+      ? fail("Consulta indisponível", 400)
+      : desk(e, post ? b : null, access && titular);
   if (path === "/api/readiness" || path === "/api/cj-details") {
     if (u.search) return fail("Consulta indisponível", 400);
     return readiness(

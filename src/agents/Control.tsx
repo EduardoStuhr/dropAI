@@ -27,6 +27,7 @@ const summary = [
   "CJdropshipping · API 2.0",
 ];
 const name: Record<string, string> = {
+  mesa: "Mesa e tech • SKU em foco",
   mala: "Organizador de mala",
   cabos: "Estojo de cabos",
   rolo: "Rolo tira-pelos",
