@@ -1,3 +1,4 @@
+import { Editor } from "./editorial/Editor";
 import { Atelier } from "./atelier/Atelier";
 import { Validation } from "./validation/Validation";
 import { SourcePanel } from "./sources/Panel";
@@ -5,6 +6,7 @@ import { Hub } from "./Hub";
 import React, { useState as use, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  CalendarDays,
   LayoutDashboard,
   Bot,
   Globe2,
@@ -61,6 +63,7 @@ const pages = [
   "Pedidos",
   "Validação comercial",
   "Estúdio privado",
+  "Marketing privado",
 ];
 const icons = [
   LayoutDashboard,
@@ -82,6 +85,7 @@ const icons = [
   ShoppingBag,
   ShieldCheck,
   Layers3,
+  CalendarDays,
 ];
 const money = (x: number) =>
   x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -700,7 +704,8 @@ function App() {
         <Brand />
         <nav>
           {[
-            0, 1, 2, 3, 4, 5, 17, 6, 7, 8, 16, 18, 9, 10, 11, 12, 13, 14, 15,
+            0, 1, 2, 3, 4, 5, 17, 6, 7, 8, 16, 18, 19, 9, 10, 11, 12, 13, 14,
+            15,
           ].map((i) => {
             const a = pages[i];
             const Icon = icons[i];
@@ -838,6 +843,9 @@ function App() {
               paused={control.paused}
               read={read}
             />
+          )}
+          {page === 19 && (
+            <Editor api={api} paused={control.paused} read={read} nav={nav} />
           )}
           {page === 18 && (
             <Atelier api={api} paused={control.paused} read={read} />

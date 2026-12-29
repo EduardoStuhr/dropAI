@@ -195,7 +195,9 @@ export async function records(e: Store) {
   const rows = (
     await stmt(
       `SELECT f.*,a.action,r.decision,r.reason,r.at,r.seq,r.reviewer,
- ROW_NUMBER() OVER(PARTITION BY f.topic,f.kind ORDER BY f.observed DESC,f.rowid DESC) position
+ f.rowid=(SELECT max(newer.rowid) FROM source_facts newer WHERE newer.kind=f.kind AND newer.topic=f.topic) AS latest,
+ (SELECT action FROM candidate_checks cc WHERE cc.candidate=f.id ORDER BY cc.version DESC LIMIT 1) AS ruling,
+ (SELECT max(cc.at) FROM candidate_checks cc WHERE cc.candidate=f.id AND cc.action='reject') AS rejected_at
  FROM source_facts f JOIN source_attempts a ON f.id=a.id AND a.fact=f.id AND a.state='complete'
  LEFT JOIN source_reviews r ON r.fact=f.id AND r.seq=(SELECT max(seq) FROM source_reviews WHERE fact=f.id)
  ORDER BY (f.expires>?) DESC,f.rowid DESC LIMIT 100`,
@@ -235,7 +237,7 @@ export async function records(e: Store) {
             ? "Revogada"
             : r.expires <= now
               ? "Expirada"
-              : r.position !== 1
+              : !r.latest
                 ? "Substituída"
                 : r.decision === "approve" &&
                     r.seq === 1 &&
@@ -244,6 +246,13 @@ export async function records(e: Store) {
                   : "Em revisão";
       result.push({
         id: r.id,
+        ...(r.kind === "candidate"
+          ? {
+              latest: !!r.latest,
+              rejected: r.ruling === "reject",
+              rejectedAt: r.rejected_at,
+            }
+          : {}),
         kind: r.kind,
         topic: r.topic,
         parent: r.parent,
@@ -291,7 +300,13 @@ export async function records(e: Store) {
           p.topic === r.topic &&
           p.status === "Revisada",
       );
-      if (!parent || r.expires > parent.expires)
+      // A withdrawn rejection permits new observations, never reuse of old ones.
+      if (
+        !parent ||
+        r.expires > parent.expires ||
+        parent.rejected ||
+        (parent.rejectedAt != null && r.observed <= parent.rejectedAt)
+      )
         r.status = "Vínculo indisponível";
       else if (kind !== "variant" && kind !== "operator") {
         const linked = await stmt(
@@ -380,10 +395,27 @@ export function business(rows: Row[], topic: string, tool: string) {
       (r) => r.kind === k && r.topic === (k === "fx" ? "BR" : topic),
     ) || null;
   const candidate = find("candidate"),
-    fx = find("fx"),
-    variant = find("variant"),
-    stock = find("stock"),
-    freight = find("freight");
+    fx = find("fx");
+  if (
+    rows.some((r) => r.topic === topic && r.kind === "candidate") &&
+    (!candidate?.latest || candidate.rejected)
+  )
+    return null;
+  const child = (kind: string, parent: Row | null) => {
+    const r = find(kind);
+    return r &&
+      parent &&
+      r.parent === parent.id &&
+      r.expires <= parent.expires &&
+      (parent.rejectedAt == null || r.observed > parent.rejectedAt)
+      ? r
+      : null;
+  };
+  const variant = child("variant", candidate),
+    stock = child("stock", variant);
+  const freight = stock?.body.warehouses.some((a: Row) => a.units > 0)
+    ? child("freight", variant)
+    : null;
   const facts = (
     tool === "evidence"
       ? [fx]

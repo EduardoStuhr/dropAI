@@ -1,3 +1,4 @@
+import {editorial} from "../src/editorial/api.ts";
 import {atelier} from "../src/atelier/api.ts";
 import {validationAPI} from "../src/validation/api.ts";
 import {sourceAPI} from "../src/sources/api.ts";
@@ -949,12 +950,15 @@ try {
     const [c]=(await (await validationAPI(e,null,true)).json()).list;
     assert.ok((await validationAPI(e,{id:randomUUID(),candidate:id,snapshot:c.snapshot,version:0,action:"review",reason:"gaps"},true)).ok);
     assert.ok((await atelier(e,{id:randomUUID(),direction:"grid",palette:"clay",face:"sans",version:0},true)).ok);
+    const plan=randomUUID();
+    assert.ok((await editorial(e,{op:"save",id:plan,plan,version:0,style:null,day:new Date(Date.now()+86400000).toISOString().slice(0,10),format:"feed",framing:"wide",focus:"type",finish:"cut",experiment:"frame"},true)).ok);
+    assert.ok((await editorial(e,{op:"decide",id:randomUUID(),plan,version:1,decision:"approve",share:false,privacy:true,rights:true},true)).ok);
   });
 } finally {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 29 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 31 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],
@@ -962,6 +966,8 @@ try {
     );
     assert.match(output, /Restauração local verificada/);
     assert.match(output, /'cj_auth': 1/);
+    assert.match(output, /'editorial_versions': 1/);
+    assert.match(output, /'editorial_decisions': 1/);
     assert.match(output, /'atelier_drafts': 1/);
     assert.match(output, /'candidate_checks': 1/);
     assert.match(output, /'source_reviews': 1/);

@@ -775,6 +775,14 @@ export async function accessHTTP(migrations) {
       assert.deepEqual(draft.available,[]);
       assert.equal(draft.versions.length,1);
       assert.ok(!(await request("/api/design",jwt,session,style)).ok);
+      const editorial="/api/editorial", plan=randomUUID();
+      const brief={op:"save",id:plan,plan,style:null,version:0,day:new Date(Date.now()+86400000).toISOString().slice(0,10),format:"reel",framing:"wide",focus:"shape",finish:"fade",experiment:"frame"};
+      assert.equal((await request(editorial,"",session,brief)).status,403);
+      assert.equal((await request(editorial,jwt,"",brief)).status,401);
+      assert.equal((await request(editorial,jwt,session,brief,"https://example.invalid")).status,403);
+      assert.equal((await request(editorial,jwt,session,{...brief,op:"publish"})).status,409);
+      assert.ok((await request(editorial,jwt,session,brief)).ok);
+      assert.equal((await(await request(editorial,jwt,session)).json()).list.length,1);
       const validation="/api/eligibility";
       const result=await request(validation,jwt,session);
       assert.equal(result.status,200);
@@ -798,6 +806,7 @@ export async function accessHTTP(migrations) {
       );
       assert.equal((await call(decide(v.id, "revoke"))).status, 200);
       assert.equal((await request(studioPath,jwt,session,{...style,version:1,id:randomUUID()})).status,409);
+      assert.equal((await request(editorial,jwt,session,{...brief,id:randomUUID(),version:1})).status,409);
       const after = await inspect();
       assert.equal(
         after.rows.find((x) => x.kind === "stock").status,
@@ -826,7 +835,7 @@ export async function accessHTTP(migrations) {
     });
     await test("05B.2 • JWT válido não eleva papel nem reabre sessão vencida, zero provedores", async () => {
       await db.prepare("UPDATE sessions SET role='Leitura'").run();
-      for(const route of ["/api/eligibility","/api/atelier"])
+      for(const route of ["/api/eligibility","/api/atelier","/api/editorial"])
         assert.equal((await request(route,jwt,session)).status,403);
       assert.equal((await request("/api/sources", jwt, session)).status, 403);
       assert.equal((await request("/api/engine", jwt, session)).status, 403);

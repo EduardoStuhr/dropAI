@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 import { sandbox } from "./agent-db.ts";
 import { sourceAPI } from "../src/sources/api.ts";
 import { validationAPI } from "../src/validation/api.ts";
+import {editorial} from "../src/editorial/api.ts";
 import { atelier } from "../src/atelier/api.ts";
 const { env, db } = sandbox();
 const e = { ...env, AGENT_ENV: "qa", QA_ACCESS_AUTH_ENABLED: "true" };
@@ -11,7 +12,7 @@ globalThis.fetch = async () => {
 };
 for await (const line of createInterface({ input: process.stdin })) {
   const { path, body } = JSON.parse(line);
-  const handler = { sources: sourceAPI, eligibility: validationAPI, atelier }[
+  const handler = { sources: sourceAPI, eligibility: validationAPI, atelier, editorial }[
     path
   ];
   const response = await handler(e, body, true);

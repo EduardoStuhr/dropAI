@@ -1,4 +1,4 @@
-import { directions, palettes, faces } from "../atelier/options.ts";
+import { creativeContext } from "../editorial/api.ts";
 import { matrices } from "../validation/api.ts";
 import { people } from "../team.ts";
 import { business, records } from "../sources/registry.ts";
@@ -243,34 +243,18 @@ export async function handle(
     operational &&
     t.mode === "Assistida" &&
     name === "evidence" &&
-    (t.actor === "PIXEL" || t.actor === "ORION")
+    ["PIXEL", "ORION", "VISION"].includes(t.actor)
   ) {
-    const d = await repo(e)
-      .stmt(
-        "SELECT direction,palette,face,brief,version FROM atelier_drafts ORDER BY version DESC LIMIT 1",
-      )
-      .first<Row>();
-    if (
-      d?.brief === 1 &&
-      Object.hasOwn(directions, d.direction) &&
-      Object.hasOwn(palettes, d.palette) &&
-      Object.hasOwn(faces, d.face)
-    ) {
+    const styleDraft = await creativeContext(e, t.actor);
+    if (styleDraft)
       return {
         ...source,
         origin: "Sem fonte verificada",
         date: null,
         eligible: false,
         retail: null,
-        styleDraft: {
-          kind: "Rascunho visual sem valor comercial",
-          direction: d.direction,
-          palette: d.palette,
-          face: d.face,
-          version: d.version,
-        },
+        styleDraft,
       };
-    }
   }
   if (
     operational &&
@@ -319,7 +303,9 @@ export async function handle(
         date: null,
       };
     }
-    if (data) return { ...source, ...data };
+    // A missing candidate may allow the independent BCB context only.
+    if (data && data.references.every((r) => r.kind === "fx"))
+      return { ...source, ...data };
   }
   switch (name) {
     case "trace": {

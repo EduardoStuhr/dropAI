@@ -1,3 +1,4 @@
+import { editorial } from "./editorial/api.ts";
 import { atelier } from "./atelier/api.ts";
 import { validationAPI } from "./validation/api.ts";
 import { sourceAPI } from "./sources/api.ts";
@@ -181,6 +182,8 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   const lab = laboratory(e);
+  if (path === "/api/editorial")
+    return editorial(e, post ? b : null, access && titular);
   if (path === "/api/atelier")
     return atelier(e, post ? b : null, access && titular);
   if (path === "/api/eligibility")
