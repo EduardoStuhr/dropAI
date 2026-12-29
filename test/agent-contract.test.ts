@@ -401,12 +401,7 @@ test("05B.7 • Pesquisa bloqueada, sonda isolada, plano não distribui tarefas"
           {
             type: "output_text",
             text: JSON.stringify({
-              steps: [
-                {
-                  route: "MERCURY:catalog:retrato",
-                  after: [],
-                },
-              ],
+              selection: "MERCURY:catalog:retrato",
             }),
           },
         ],
@@ -641,61 +636,59 @@ const proposal = { actor: "NEXUS", mode: "Proposta", kind: "Proposta" };
 function planMessage(text: string) {
   return { type: "message", content: [{ type: "output_text", text }] };
 }
-test("05B.9 • esquema fechado, rotas literais e DAG com diagnóstico fixo", () => {
-  const first = { route: "ATLAS:evidence:cabos", after: [] };
+test("05B.10 • recusa integral de composições adulteradas e formato antigo na rede", () => {
+  const first = "ATLAS:evidence:cabos";
   const reject = (text: string, label: string) => {
     assert.throws(() => parseResult(proposal, response(planMessage(text)), 1), {
       message: "R1 · proposta · " + label,
     });
   };
-  const invalid = (steps: unknown, label: string) =>
-    reject(JSON.stringify({ steps }), label);
-  const shape = "Estrutura do plano inválida";
-  for (const steps of [
+  for (const value of [
     null,
     {},
-    [null],
-    [{ route: first.route }],
-    [{ ...first, actor: "TITAN" }],
-    [{ actor: "ATLAS", tool: "evidence", subject: "cabos", after: [] }],
+    [],
+    [first],
+    { steps: [{ route: first, after: [] }] },
+    {
+      steps: [
+        { actor: "ATLAS", tool: "evidence", subject: "cabos", after: [] },
+      ],
+    },
+    { selection: first, after: [1] },
+    { selection: first, actor: "TITAN" },
+    { selection: first, execute: true },
+    { selection: first, cap: 99999 },
   ])
-    invalid(steps, shape);
-  for (const steps of [[], Array(5).fill(first)])
-    invalid(steps, "Quantidade de etapas inválida");
-  for (const route of [
-    "__proto__",
-    "constructor",
+    reject(JSON.stringify(value), "Estrutura do plano inválida");
+  for (const selection of [
+    "",
     null,
-    [first.route],
+    1,
+    true,
+    [first],
     {},
     canary,
+    "__proto__",
+    "constructor",
     "ATLAS:supplier:C4",
     "TITAN:supplier:c4",
-    "ATLAS:evidence:cabos ",
-    "ATLAS:evidence:cabos:exec",
+    first + " ",
+    first + ":exec",
     "APOLLO:economics:https://example.invalid",
+    first + "+ATLAS:evidence:rolo",
+    first + "+" + first,
+    Array(5).fill(first).join("+"),
+    first + "+APOLLO:economics:mala",
+    "ATLAS:evidence:rolo+TITAN:supplier:C4",
+    "MERCURY:catalog:retrato+" + first,
   ])
-    invalid([{ ...first, route }], "Rota fora do escopo");
-  invalid([first, { ...first, route: "ATLAS:evidence:rolo" }], "Ator repetido");
-  const pair = (after: unknown) => [
-    first,
-    { route: "APOLLO:economics:cabos", after },
-  ];
-  for (const p of [[], {}, null, "0", true, 0.2, -1])
-    invalid(pair([p]), "Dependências inválidas");
-  invalid(pair([1]), "Dependência não anterior");
-  for (const after of ["0", null, [0, 0, 0, 0]])
-    invalid(pair(after), "Dependências inválidas");
-  invalid(pair([0, 0]), "Dependência repetida");
-  invalid([{ ...first, after: [1] }, pair([0])[1]], "Dependência não anterior");
-  for (const raw of [
-    '{"steps":[],"steps":[{"route":"ATLAS:evidence:cabos","after":[]}]}',
-    '{"steps":[{"route":"BAD","ro\\u0075te":"ATLAS:evidence:cabos","after":[]}]}',
-    '{"steps":[{"route":"ATLAS:evidence:cabos","after":[1],"after":[]}]}',
-  ])
-    reject(raw, "Esquema fechado inválido");
-  reject(JSON.stringify({ steps: [first], execute: true }), shape);
-  const v = response(planMessage(JSON.stringify({ steps: [first] })));
+    reject(JSON.stringify({ selection }), "Composição fora do menu");
+  for (const key of ["selection", "selec\\u0074ion"])
+    reject(
+      `{"selection":"${canary}","${key}":"${first}"}`,
+      "Esquema fechado inválido",
+    );
+  const v = response(planMessage(JSON.stringify({ selection: first })));
   assert.throws(
     () => parseResult({ ...proposal, actor: "ATLAS" }, v, 1),
     /Etapa inválida/,
@@ -719,9 +712,7 @@ test("05B.9 • recusa sanitizada, reserva liquidada, sem memória, repetição 
           ?.reserved,
         3877,
       );
-      return [
-        planMessage(JSON.stringify({ steps: [{ route: canary, after: [] }] })),
-      ];
+      return [planMessage(JSON.stringify({ selection: canary }))];
     },
     [[421, 94]],
   );
@@ -732,7 +723,7 @@ test("05B.9 • recusa sanitizada, reserva liquidada, sem memória, repetição 
   assert.equal((await run({ ...req, cap: req.cap + 1 })).status, 409);
   assert.equal(calls(), 0);
   const r = await run(req);
-  const reason = "R1 · proposta · Rota fora do escopo";
+  const reason = "R1 · proposta · Composição fora do menu";
   assert.equal(r.status, 409);
   assert.deepEqual(await r.json(), { error: reason });
   assert.equal((await run(req)).status, 409);
@@ -757,4 +748,48 @@ test("05B.9 • recusa sanitizada, reserva liquidada, sem memória, repetição 
   clean(await (await run(null)).text());
   for (const table of ["tasks", "provider_checks", "ledger"])
     clean(JSON.stringify(db.prepare("SELECT * FROM " + table).all()));
+});
+
+test("05B.10 • tentativa sintética de repetir ator, sem correção silenciosa ou nova cobrança", async (t) => {
+  const { db, run, stage, execute } = lab();
+  t.after(() => db.close());
+  const invalid = "ATLAS:evidence:cabos+ATLAS:evidence:rolo";
+  const calls = fixture(
+    t,
+    () => [planMessage(JSON.stringify({ selection: invalid }))],
+    [[557, 72]],
+  );
+  const b = stage("NEXUS", "", "", "Proposta");
+  assert.equal((await run(b)).status, 200);
+  const req = execute(b);
+  for (let i = 0; i < 2; i++) assert.equal((await run(req)).status, 409);
+  assert.equal((await run({ op: "distribute", id: req.id })).status, 409);
+  assert.equal(calls(), 1);
+  assert.deepEqual(
+    db
+      .prepare("SELECT * FROM tasks")
+      .all()
+      .map((x) => [x.state, x.result]),
+    [["Falhou", null]],
+  );
+  assert.deepEqual(
+    db
+      .prepare("SELECT * FROM ledger")
+      .all()
+      .map((x) => [x.status, x.charge]),
+    [["R1 · proposta · Composição fora do menu", 166]],
+  );
+  assert.ok(!(await (await run(null)).text()).includes(invalid));
+  for (const table of [
+    "tasks",
+    "provider_checks",
+    "memory",
+    "ledger",
+    "activity",
+  ])
+    assert.ok(
+      !JSON.stringify(db.prepare("SELECT * FROM " + table).all()).includes(
+        invalid,
+      ),
+    );
 });

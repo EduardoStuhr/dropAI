@@ -3,6 +3,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/05b9-nexus-plan-routes
       - fix/05b8-creative-text-contract
       - fix/05b7-agent-response-contract
       - fix/05b6-c4-contract-diagnostics

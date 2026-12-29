@@ -335,6 +335,12 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
         {mode === "Assistida" ? "2 rodadas • 1 ferramenta" : "1 rodada"} ·{" "}
         {cap ? usd(cap) : "Teto N/D"} de reserva máxima
       </small>
+      {mode === "Proposta" && (
+        <small>
+          O NEXUS escolhe uma combinação de 1 a 4 agentes. O servidor define as
+          dependências. Revise a cobertura do objetivo antes de distribuir.
+        </small>
+      )}
       {tool && (
         <label>
           Ferramenta autorizada
@@ -456,6 +462,10 @@ export function Step({ s, t, act, off }: Row) {
           <h2>
             <Network size={16} /> Proposta de distribuição
           </h2>
+          <small>
+            {data.plan.length} de 4 etapas · Distribuir exige confirmação. Cada
+            execução precisa de aprovação separada.
+          </small>
           {data.plan.map((x: Row, i: number) => (
             <p key={i}>
               {i + 1}. {x.actor} · {x.tool} · {name[x.subject]}

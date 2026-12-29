@@ -28,32 +28,30 @@ export function responseFixture(url, opts) {
       },
     ]);
   if (body.text.format.name === "plano") {
-    const item = body.text.format.schema.properties.steps.items;
+    const schema = body.text.format.schema;
     if (
       body.tools ||
-      item.additionalProperties !== false ||
-      item.required.join(",") !== "route,after" ||
-      item.properties.route.enum.length !== 35
+      schema.additionalProperties !== false ||
+      schema.required.join(",") !== "selection" ||
+      schema.properties.selection.enum.length !== 124
     )
       throw Error("plan schema");
     const { objective } = JSON.parse(body.input[0].content);
     if (objective === "Teste de rota inválida")
-      return answer({ steps: [{ route: "ATLAS:supplier:C4", after: [] }] });
+      return answer({ selection: "ATLAS:supplier:C4" });
     if (objective.includes("estojo de cabos"))
       return answer({
-        steps: [
-          { route: "ATLAS:evidence:cabos", after: [] },
-          { route: "TITAN:supplier:C4", after: [] },
-          { route: "MERCURY:catalog:retrato", after: [] },
-          { route: "APOLLO:economics:cabos", after: [0, 1, 2] },
-        ],
+        selection:
+          "ATLAS:evidence:cabos+TITAN:supplier:C4+MERCURY:catalog:retrato+APOLLO:economics:cabos",
       });
-    return answer({
-      steps: [
-        { route: "ATLAS:evidence:mala", after: [] },
-        { route: "APOLLO:economics:mala", after: [0] },
-      ],
-    });
+    if (objective.includes("rolo tira-pelos"))
+      return answer({
+        selection:
+          "ORION:evidence:rolo+PIXEL:evidence:rolo+VISION:evidence:rolo",
+      });
+    if (objective.includes("mala"))
+      return answer({ selection: "ATLAS:evidence:mala+APOLLO:economics:mala" });
+    throw Error("Unknown synthetic objective");
   }
   if (body.tools?.[0]?.type === "function") {
     const tool = body.tools[0];
@@ -252,7 +250,10 @@ export async function activationHTTP(t, DB, post, a, v, local, host) {
   await t.test(
     "05B.1 • plano confirmado uma vez, dependências e cancelamento",
     async () => {
-      const p = stage("NEXUS", "Proposta"),
+      const p = {
+          ...stage("NEXUS", "Proposta"),
+          goal: "Compare as referências públicas e a margem do organizador de mala",
+        },
         root = p.id + ":0",
         second = p.id + ":2",
         first = p.id + ":1";
@@ -318,6 +319,26 @@ export async function activationHTTP(t, DB, post, a, v, local, host) {
           .status,
         "Resposta validada",
       );
+    },
+  );
+  await t.test(
+    "05B.10 • HTTP/D1, criação para rolo com leituras paralelas após ORION",
+    async () => {
+      const p = {
+        ...stage("NEXUS", "Proposta"),
+        goal: "Proponha estratégia, direção visual e roteiro para o rolo tira-pelos.",
+      };
+      const id = p.id + ":0",
+        n = await count();
+      assert.equal((await call(p)).status, 200);
+      assert.equal((await call(exec(id, p.mode))).status, 200);
+      assert.deepEqual(JSON.parse((await task(id)).result).plan, [
+        { actor: "ORION", tool: "evidence", subject: "rolo", after: [] },
+        { actor: "PIXEL", tool: "evidence", subject: "rolo", after: [0] },
+        { actor: "VISION", tool: "evidence", subject: "rolo", after: [0] },
+      ]);
+      assert.equal(await task(p.id + ":1"), null);
+      assert.equal(await count(), n + 1);
     },
   );
   await t.test("05B.1 • sonda textual única e limite cumulativo", async () => {
