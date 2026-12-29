@@ -188,6 +188,13 @@
 .desk11 label:has([type="checkbox"]) {
   flex-wrap: nowrap;
 }
+.deskLine .deskMethod {
+  grid-column: 1/-1;
+}
+.deskMethod select {
+  width: 100%;
+  min-width: 0;
+}
 .deskLine {
   width: 100%;
   display: grid;
