@@ -1,3 +1,4 @@
+import { edition, skillContext } from "../src/agents/skills.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -126,6 +127,7 @@ for (const [actor, tool, subject, answer, verdict] of matrix) {
       const { db, run, stage, execute } = lab();
       const calls = fixture(t, (b, n) => {
         assert.ok(b.instructions.startsWith("Perfil " + actor + "."));
+        assert.ok(b.instructions.includes(skillContext(actor, "Assistida")));
         assert.equal(
           db.prepare("SELECT count(*) n FROM ledger WHERE charge IS NULL").get()
             ?.n,
@@ -191,6 +193,7 @@ for (const [actor, tool, subject, answer, verdict] of matrix) {
       assert.equal(saved.verdict, verdict);
       assert.equal(saved.items.length, 1);
       assert.equal(saved.origin, "Fixture interceptada");
+      assert.deepEqual(saved.skill, { actor, edition, channel: "offline" });
       const ledger = db.prepare("SELECT * FROM ledger ORDER BY rowid").all();
       assert.deepEqual(
         ledger.map((x) => [x.inputs, x.outputs, x.charge, x.status]),

@@ -1,3 +1,4 @@
+import { decide } from "../src/academy/rules.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sandbox } from "./agent-db.ts";
@@ -33,6 +34,11 @@ test("Gubo sandbox via private checklist: only approved scope and one page, no c
       "/fretes/cotacoes",
     ]);
     assert.equal(v.verifiedTestMode, true);
+    assert.deepEqual(decide("TITAN", { sandbox: v }), [
+      "block",
+      "freight",
+      "TITAN",
+    ]);
     assert.equal(v.providerCalls, 3);
     assert.equal(v.catalog.rows[0].standardSku, "LAB-PT-M");
     assert.equal(v.catalog.rows[0].referenceCents, 1234);
@@ -165,6 +171,12 @@ test("Gubo no variant, pending without polling, pause mid-flight and quota", asy
         await guboRead(e, command("freight_unavailable"), true, send)
       ).json()) as any;
       assert.equal(v.quote.options, null);
+      if (options.empty)
+        assert.deepEqual(decide("TITAN", { sandbox: v }), [
+          "check",
+          "empty",
+          "Titular",
+        ]);
       assert.equal(v.providerCalls, options.n);
       assert.equal(calls.length, options.n);
       assert.equal(v.supplierOrder, false);
