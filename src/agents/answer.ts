@@ -105,10 +105,48 @@ export function inertAnswer(text: string) {
   return answerIssue(text) === null;
 }
 
+// With no source, the model may classify the gap but cannot supply commercial facts.
+// Creative briefs are text proposals only. They never enter a facts table.
+export function gapAnswers(t: Row, v: Row): string[] | null {
+  if (t.input_policy !== "live-v1") return null;
+  if (v.origin === "CJ indisponível")
+    return [
+      "Sem referência CJ válida em cache. Frete e estoque indisponíveis.",
+    ];
+  if (v.origin === "Sem retrato completo")
+    return ["Catálogo indisponível. Falta um retrato completo."];
+  if (v.origin === "desatualizado")
+    return ["O retrato está desatualizado. Saldo atual indisponível."];
+  if (
+    v.origin !== "Sem fonte verificada" ||
+    ["ORION", "PIXEL", "VISION"].includes(t.actor)
+  )
+    return null;
+  return v.tool === "economics"
+    ? [
+        "Não há base para calcular margem. Faltam custos e receita verificáveis.",
+      ]
+    : [
+        "Sem dados verificados.",
+        "Falta uma fonte datada para comparar o mercado.",
+        "Não há evidência validada de demanda.",
+      ];
+}
 // Compare explicit catalog counts with the local snapshot, never with model-supplied data.
 export function supported(t: Row, answer: string, verdict: string) {
   const v = t.evidence;
   if (!v || v.tool + ":" + v.subject !== t.kind) return false;
+  const gaps = gapAnswers(t, v);
+  if (gaps) return verdict === "sem_prova" && gaps.includes(answer);
+  if (
+    t.input_policy === "live-v1" &&
+    v.origin === "Sem fonte verificada" &&
+    (verdict !== "sem_prova" ||
+      /[0-9%$]|preço|frete|estoque|lucro|margem|demanda|vend[ae]|conversão|desconto|receita|faturamento|oferta|depoimento|avaliações|campanha ativa/i.test(
+        answer,
+      ))
+  )
+    return false;
   if (v.tool === "supplier" && !v.checks?.length)
     return verdict === "sem_prova";
   if (v.tool !== "catalog") return true;

@@ -83,6 +83,12 @@ export async function accessHTTP(migrations) {
         ADMIN_HASH: hash(password),
         VIEWER_HASH: hash(viewer),
         MAX_LEVEL: 2,
+        SHOP_DOMAIN: "isolated.myshopify.com",
+        SHOP_CLIENT_ID: randomUUID(),
+        SHOP_SECRET: randomUUID(),
+        SHOP_READ_ENABLED: "false",
+        SHOP_ROTATED: "true",
+        SHOP_SCOPE_CONFIRMED: "true",
       },
       outboundService: async (req) => {
         if (
@@ -201,10 +207,18 @@ export async function accessHTTP(migrations) {
       "/api/state",
       "/api/engine",
     ];
-    await test("05B.2 • revisão, design, marketing, simulação e diagnóstico sem mTLS", async () => {
+    await test("05B.2 • isolamento de laboratório e diagnóstico sem mTLS", async () => {
       for (const path of routes) {
         assert.equal((await request(path, "", session)).status, 403);
         const res = await request(path, jwt, session);
+        if (!["/api/state", "/api/engine"].includes(path)) {
+          assert.equal(res.status, 403);
+          assert.equal(
+            (await request(path, jwt, session, { fixture: true })).status,
+            403,
+          );
+          continue;
+        }
         assert.equal(res.status, 200);
         const text = await res.text();
         for (const v of [
@@ -415,6 +429,228 @@ export async function accessHTTP(migrations) {
           ),
         );
       clean(await (await request("/api/state", jwt, session)).text());
+      assert.equal(outbound, 0);
+    });
+    await test("05B.11 • Worker QA, sessão e D1 com estudo hostil, fila, razão e retrato preservados", async () => {
+      const seed = "UNTRUSTED_" + randomUUID(),
+        store = "isolated.myshopify.com",
+        run = randomUUID(),
+        old = randomUUID(),
+        id = old + ":0",
+        now = Date.now();
+      const sql = (q, ...values) => db.prepare(q).bind(...values);
+      const post = (path, body) => request("/api/" + path, jwt, session, body);
+      const data = async (path) => {
+        const res = await request("/api/" + path, jwt, session);
+        assert.equal(res.status, 200);
+        const raw = await res.text();
+        for (const marker of [seed, "base_demo", "Pompilu", "DEMO-LAB"])
+          assert.ok(!raw.includes(marker));
+        return JSON.parse(raw);
+      };
+      await sql(
+        "INSERT INTO records VALUES('study/Produtos/0000',?)",
+        JSON.stringify([{ name: seed, synthetic: false, verified: true }]),
+      ).run();
+      await sql(
+        "INSERT INTO activity(actor,task,status,result,sources) VALUES('ATLAS',?,'Concluído',?,?)",
+        seed,
+        JSON.stringify({ summary: seed }),
+        JSON.stringify([seed]),
+      ).run();
+      await sql(
+        "INSERT INTO memory(actor,body,source,confidence,expires) VALUES('*',?,'Proprietário','Informado',?)",
+        seed,
+        now + 50000,
+      ).run();
+      await sql("INSERT INTO approvals(title) VALUES(?)", seed).run();
+      await sql(
+        "INSERT INTO tasks(id,run,actor,mode,kind,goal,result,created,deadline,updated,state) VALUES(?,?,'NEXUS','Proposta','Proposta',?,?,?,?,?,'Concluída')",
+        id,
+        old,
+        seed,
+        JSON.stringify({
+          answer: seed,
+          origin: "Externo • QA",
+          plan: [
+            {
+              actor: "APOLLO",
+              tool: "economics",
+              subject: "base_demo",
+              after: [],
+            },
+          ],
+        }),
+        now,
+        now + 60000,
+        now,
+      ).run();
+      await sql(
+        "INSERT INTO tasks(id,run,actor,mode,kind,goal,parents,due,deadline,state) VALUES(?,?,'ATLAS','Local','Relatório',?,'[]',0,?,'Na fila')",
+        old + "-1",
+        old,
+        seed,
+        now + 60000,
+      ).run();
+      await sql(
+        "INSERT INTO ledger(task,run,actor,model,day,month,reserved,charge,created,status) VALUES(?,?,'NEXUS','gpt-6-luna','2026-12-28','2026-12',3877,166,?,'Resposta validada')",
+        id,
+        old,
+        now,
+      ).run();
+      await sql(
+        "INSERT INTO tasks(id,run,actor,mode,kind,goal,state) VALUES('DEMO-LAB','marketing-test','PIXEL','Local','Marketing',?,'Concluída')",
+        seed,
+      ).run();
+      await data("engine");
+      const before = await data("state");
+      assert.equal(before.shop, null);
+      assert.deepEqual(before.approvals, []);
+      assert.ok(before.sync.codes.includes("DISABLED"));
+      for (const path of [
+        "data?k=Produtos",
+        "result?id=1",
+        "review",
+        "marketing",
+        "sim",
+        "design",
+      ]) {
+        const res = await request("/api/" + path, jwt, session);
+        assert.equal(res.status, 403);
+        assert.ok(!(await res.text()).includes(seed));
+      }
+      for (const [path, b] of [
+        ["decision", { id: 1, value: "Aprovada" }],
+        ["run", { actor: "ATLAS" }],
+        ["engine", { op: "distribute", id }],
+        ["engine", { op: "execute", id, model: "gpt-6-luna", cap: 3877 }],
+        [
+          "engine",
+          {
+            op: "stage",
+            id: randomUUID(),
+            actor: "APOLLO",
+            mode: "Assistida",
+            goal: "Verifique custo",
+            tool: "economics",
+            subject: "base_demo",
+          },
+        ],
+        ["engine", { op: "remember", actor: "*", body: seed }],
+        [
+          "engine",
+          {
+            op: "create",
+            actor: "ATLAS",
+            goal: seed,
+            mode: "IA",
+            id: randomUUID(),
+            priority: 1,
+          },
+        ],
+        [
+          "engine",
+          {
+            op: "stage",
+            id: randomUUID(),
+            actor: "ATLAS",
+            mode: "Assistida",
+            goal: "Consulta",
+            tool: "evidence",
+            subject: "mala",
+            input_policy: "live-v1",
+            verified: true,
+          },
+        ],
+        ["sim", { op: "create", lab: true }],
+        ["marketing", { fixture: true }],
+        ["review", { synthetic: false }],
+        ["design", { approved: true }],
+      ])
+        assert.ok([403, 409].includes((await post(path, b)).status), path);
+      const snap = await data("engine?actor=NEXUS");
+      assert.ok(snap.tasks.some((x) => x.archived && x.id === id));
+      assert.equal(snap.ledger.find((x) => x.task === id).charge, 166);
+      assert.equal(snap.mem.length, 0);
+      assert.equal(snap.report.length, 0);
+      assert.equal((await post("engine", { op: "tick" })).status, 200);
+      assert.equal(
+        await sql("SELECT state FROM tasks WHERE id=?", old + "-1").first(
+          "state",
+        ),
+        "Na fila",
+      );
+      assert.ok(
+        (
+          await sql("SELECT result FROM tasks WHERE id=?", id).first("result")
+        ).includes(seed),
+      );
+      const policy = JSON.stringify({
+        allowed: true,
+        granted: ["read_inventory", "read_locations", "read_products"],
+        locations: true,
+      });
+      await sql(
+        "INSERT INTO shop_runs(store,run,version,started,finished,watermark,stage,state,policy,pages,points) VALUES(?,?,'2026-10',?,?,0,'verify','complete',?,5,39)",
+        store,
+        run,
+        now - 1000,
+        now,
+        policy,
+      ).run();
+      await sql("INSERT INTO shop_active VALUES(?,?)", store, run).run();
+      const gid = "gid://shopify/Location/1";
+      await sql(
+        "INSERT INTO shop_rows VALUES(?,?,'locations',?,?)",
+        store,
+        run,
+        gid,
+        JSON.stringify({ id: gid, name: "Local de teste", isActive: true }),
+      ).run();
+      await post("control", { key: "paused", value: true });
+      const state = await data("state");
+      assert.deepEqual(state.shop.totals, {
+        products: 0,
+        variants: 0,
+        levels: 0,
+        locations: 1,
+      });
+      assert.equal(state.shop.at, now);
+      assert.deepEqual(state.sync.codes, ["PAUSED", "DISABLED"]);
+      const getKind = (k) => "shop?run=" + run + "&kind=" + k;
+      assert.equal((await data(getKind("locations"))).items.length, 1);
+      assert.equal((await data(getKind("products"))).observedAt, now);
+      assert.equal(
+        (await request("/api/" + getKind("orders"), jwt, session)).status,
+        400,
+      );
+      const call = { actor: "Shopify", run: randomUUID(), page: 0 };
+      assert.equal((await (await post("run", call)).json()).code, "PAUSED");
+      await post("control", { key: "paused", value: false });
+      assert.equal((await (await post("run", call)).json()).code, "DISABLED");
+      assert.equal(
+        (
+          await (
+            await post("engine", { op: "probeShop", id: call.run, page: 0 })
+          ).json()
+        ).code,
+        "DISABLED",
+      );
+      assert.equal(
+        await db.prepare("SELECT count(*) n FROM shop_runs").first("n"),
+        1,
+      );
+      assert.equal(
+        await db.prepare("SELECT run FROM shop_active").first("run"),
+        run,
+      );
+      assert.ok(
+        (await data("state")).logs.some((x) => x.summary === "SHOP_DISABLED"),
+      );
+      assert.equal(
+        await db.prepare("SELECT count(*) n FROM supplier_reads").first("n"),
+        1,
+      );
       assert.equal(outbound, 0);
     });
     await test("05B.2 • JWT válido não eleva papel nem reabre sessão vencida, zero provedores", async () => {

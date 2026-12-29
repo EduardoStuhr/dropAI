@@ -1,5 +1,7 @@
 # dropAI
 
+> **05B.11 · Operação somente com fontes verificadas.** [Matriz, diagnóstico Shopify, testes e reversão](REAL-ONLY.md). A migração 0010 é necessária. Não importar estudos nem publicar prévias. As instruções de laboratório e ativação de fases anteriores são históricas. Este PR não autoriza deploy ou chamadas externas.
+
 > **05B.5 · CJ somente QA** — [Preparação, confirmação e reversão](ACTIVATION.md#cj-05b5). Em Equipe → Conectividade, o titular prepara e confirma a autenticação. A variante C4 tem confirmação separada. O Worker exige a migração local 0009, os segredos independentes `CJ_API_KEY` e `CJ_VAULT_KEY` e rotação comprovada antes de habilitar as flags. Não cole valores no painel. Emissão, renovação e leitura começam bloqueadas. Não há logout, automação ou homologação real nesta entrega.
 
 > **05B.1** • Consulte [ativação manual, conectividade e limites](ACTIVATION.md) antes de usar o motor. A nova autorização por etapa e os bloqueios de QA prevalecem sobre as orientações anteriores.
@@ -32,15 +34,12 @@ npm ci
 node tools/access.mjs
 npm run build
 npm run migrate
-python -m pip install openpyxl pymupdf
-python tools/import.py /caminho/privado
-npx wrangler d1 execute dropai --local --file=private/import.sql
 npm run dev -- --port 8788 --test-scheduled
 ```
 
 Use a senha aleatória de private/access.txt no ambiente local. O script grava apenas o hash em .dev.vars. Em produção gere outra senha aleatória de 192 bits, use cofre privado e configure somente ADMIN_HASH como secret do Worker. Não use senha humana com esse verificador. Alterar o hash invalida as sessões existentes. VIEWER_HASH é opcional e deve ser distinto.
 
-O importador exige Shopify-Fase-02.json, .xlsx e .pdf na pasta de entrada. Confere linhas e valores contra o workbook, lê o texto por página e guarda os hashes dos arquivos. O JSON é a referência para fragmentos de URL em hyperlinks. A carga substitui blocos por chave, não é um carregador incremental para conjuntos com tamanhos diferentes. A SQL contém informações sensíveis. Não faça commit dela.
+Somente para reconciliação offline isolada, o importador exige Shopify-Fase-02.json, .xlsx e .pdf na pasta de entrada. Confere linhas e valores contra o workbook, lê o texto por página e guarda os hashes dos arquivos. O JSON é a referência para fragmentos de URL em hyperlinks. A carga substitui blocos por chave, não é um carregador incremental para conjuntos com tamanhos diferentes. A SQL contém informações sensíveis. Não faça commit dela.
 
 ## Testes
 
@@ -66,4 +65,4 @@ Consulte [Operação, integrações e segurança](OPERATIONS.md).
 
 ### 009A · Central de simulação
 
-Abra `#simulacao` no painel local ou gere a prévia independente com `node tools/preview.mjs /tmp/dropAI-009A.html --sim` após instalar as dependências. A prévia só usa memória. Em [SIMULATION.md](SIMULATION.md) estão os 35 roteiros, as hipóteses do razão, os limites, a reprodução dos testes e a reversão. Todos os dados são fictícios.
+Somente em laboratório, gere a prévia independente com `node tools/preview.mjs /tmp/dropAI-009A.html --sim` após instalar as dependências. A prévia só usa memória. Em [SIMULATION.md](SIMULATION.md) estão os 35 roteiros, as hipóteses do razão, os limites, a reprodução dos testes e a reversão. Todos os dados são fictícios.

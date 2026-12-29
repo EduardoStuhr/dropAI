@@ -78,9 +78,10 @@ const script = (
     stdin: {
       contents: `
  import worker from "./src/worker.ts"
- export default {...worker,async fetch(req,env,ctx){
+ import {lab} from "./test/laboratory.ts"
+ export default {...worker,scheduled(event,env){return worker.scheduled(event,{...env,lab,testTransport:()=>true})},async fetch(req,env,ctx){
  // Synthetic certificate metadata exists ONLY in this test wrapper.
- env={...env,testTransport:()=>true}
+ env={...env,lab,testTransport:()=>true}
  const fixture=req.headers.get('x-fixture-cert')
  if(fixture)Object.defineProperty(req,'cf',{value:{tlsClientAuth:{certPresented:'1',certVerified:'SUCCESS',certRevoked:fixture==='revoked'?'1':'0',certFingerprintSHA256:fixture==='wrong'?'0'.repeat(64):env.REVIEW_OWNER_SHA256}}})
  if(fixture==='enabled')env={...env,AI_ASSISTED_ENABLED:'true',CJ_ACCESS_TOKEN:${JSON.stringify(randomUUID())},CJ_ROTATED:'true',CJ_READ_ENABLED:'true',CJ_DAILY_POINTS:'10',CJ_REQUEST_POINTS:'10',CJ_TOKEN_EXPIRES_AT:new Date(Date.now()+3600000).toISOString(),AI_ROTATED:'true',AI_ENABLED:'true',AI_SPEND_CONFIRMED:'true',OPENAI_API_KEY:${JSON.stringify(randomUUID())},MAX_LEVEL:2,AI_RUN_USD:'0.5',AI_WEB_USD:'0',AI_TASK_USD:'0.1',AI_MODEL_USD:'0.5',AI_DAILY_BUDGET:'0.5',AI_MONTHLY_BUDGET:'0.5',AI_MAX_CALLS_PER_DAY:'100'}
@@ -167,7 +168,7 @@ try {
       await check(history.length);
       const entry = replies.shift();
       if (!entry) throw Error("Fixture esgotada");
-      return entry instanceof Response ? entry : Response.json(entry);
+      return entry instanceof Response ? entry : Response.json({...entry, extensions:{cost:{actualQueryCost:1}}});
     }
     return { send, history };
   }
@@ -454,10 +455,7 @@ try {
           "INSERT INTO events(id,topic) VALUES('example.myshopify.com|late','products/update')",
         ).run();
       if (i < 2)
-        assert.equal(
-          (await get("shop?kind=products&run=" + run))[1].items.length,
-          0,
-        );
+        assert.equal((await get("shop?kind=products&run=" + run))[0],409);
     }
     assert.equal(
       (await get("shop?kind=products&run=" + run))[1].items[0].id,

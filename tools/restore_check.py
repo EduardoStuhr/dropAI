@@ -17,10 +17,10 @@ def check(db):
     counts = {name: db.execute("SELECT count(*) FROM " + name).fetchone()[0]
               for name in tables}
     counts["study"] = db.execute(
-        "SELECT sum(json_array_length(value)) FROM records WHERE name LIKE 'study/%'"
+        "SELECT coalesce(sum(json_array_length(value)),0) FROM records WHERE name LIKE 'study/%'"
     ).fetchone()[0]
-    if not counts["study"] or not counts["memory"] or counts["operators"] != 10:
-        raise RuntimeError("Execute a importação e o teste HTTP local primeiro")
+    if counts["operators"] != 10:
+        raise RuntimeError("Verifique as migrações locais")
     return counts
 
 
@@ -30,6 +30,7 @@ def main():
     if len(files) != 1:
         raise RuntimeError("Use uma instância local descartável com apenas um D1")
     os.umask(0o077)
+    Path("private").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="private") as tmp:
         backup = Path(tmp) / "copy.sqlite"
         restored = Path(tmp) / "restored.sqlite"

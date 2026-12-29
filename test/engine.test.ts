@@ -13,11 +13,14 @@ import {
   risky,
 } from "../src/provider.ts";
 import { engine, tick, reserveSQL } from "../src/engine.ts";
+import { lab } from "./laboratory.ts";
 import { schedule, clock, people } from "../src/team.ts";
 function sandbox() {
   const db = new DatabaseSync(":memory:");
-  for (const v of [1, 2])
-    db.exec(readFileSync("migrations/000" + v + ".sql", "utf8"));
+  for (const v of [1, 2, 10])
+    db.exec(
+      readFileSync("migrations/" + String(v).padStart(4, "0") + ".sql", "utf8"),
+    );
   function prepare(sql: string) {
     let vals: any[] = [];
     const run = (method: string) => {
@@ -52,7 +55,7 @@ function sandbox() {
         meta: db.prepare("SELECT changes() as changes").get(),
       })),
   };
-  const e = { DB };
+  const e = { DB, AGENT_ENV: "fixture", testTransport: () => true, lab };
   const one = (sql: string) => db.prepare(sql).get();
   const run = (op: string, args = {}) =>
     engine(e, { op, ...args }, new URLSearchParams());

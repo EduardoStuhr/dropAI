@@ -101,12 +101,50 @@ const scopeLive =
 export async function cachedCJ(e: Env, k: Kind) {
   const row = await repo(e)
     .stmt(
-      "SELECT summary FROM supplier_reads WHERE scope=? AND state='complete' AND started>? ORDER BY started DESC LIMIT 1",
+      "SELECT summary,started,day,points FROM supplier_reads WHERE scope=? AND state='complete' AND started>? ORDER BY started DESC LIMIT 1",
       scope(k),
       Date.now() - 900000,
     )
-    .first<string>("summary");
-  return row ? JSON.parse(row) : null;
+    .first<Row>();
+  if (!row) return null;
+  try {
+    const x = JSON.parse(row.summary);
+    if (
+      k === "variant" &&
+      (!x ||
+        x.source !== "CJ API 2.0" ||
+        x.reference !== "C4" ||
+        x.kind !== k ||
+        x.unit !== "centavos USD" ||
+        x.observed !== row.started ||
+        row.started > Date.now() ||
+        row.day !== new Date(row.started).toISOString().slice(0, 10) ||
+        row.points !== 10 ||
+        !Number.isSafeInteger(x.price) ||
+        x.price <= 0 ||
+        !Number.isSafeInteger(x.grams) ||
+        x.grams <= 0 ||
+        x.status !== "Referência sem cotação ou aprovação" ||
+        Object.keys(x).some(
+          (key) =>
+            ![
+              "kind",
+              "source",
+              "reference",
+              "unit",
+              "observed",
+              "status",
+              "price",
+              "grams",
+              "vid",
+            ].includes(key),
+        ))
+    )
+      return null;
+    return x;
+  } catch {
+    return null;
+  }
 }
 function normalize(k: Exclude<Kind, "variant">, data: any, vid?: string) {
   switch (k) {
@@ -209,7 +247,10 @@ export async function readCJ(
       existing.started <= Date.now() - 900000
     )
       throw new CJError("Pedido já registrado ou pendente");
-    return { cached: true, ...publicCJ(JSON.parse(existing.summary)) };
+    const hit = await cachedCJ(e, k);
+    if (!hit || hit.observed !== existing.started)
+      throw new CJError("Referência indisponível");
+    return { cached: true, ...publicCJ(hit) };
   }
   const hit = await cachedCJ(e, k);
   if (hit) return { cached: true, ...publicCJ(hit) };

@@ -1,5 +1,6 @@
+import { laboratory, type Lab } from "./policy.ts";
 import type { Data } from "./core.ts";
-export function repo(e: { DB: D1Database }) {
+export function repo(e: { DB: D1Database } & Lab) {
   const stmt = (sql: string, ...args: any[]) =>
     args.length ? e.DB.prepare(sql).bind(...args) : e.DB.prepare(sql);
   const get = async (name: string) =>
@@ -30,6 +31,8 @@ export function repo(e: { DB: D1Database }) {
       tokens,
     );
   async function load(keys: string[]) {
+    if (!laboratory(e))
+      return Object.fromEntries(keys.map((k) => [k, []])) as Data;
     const results = await e.DB.batch<{ name: string; value: string }>(
       keys.map((k) =>
         stmt(

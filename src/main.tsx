@@ -1,4 +1,3 @@
-import { Commercial } from "./Commercial";
 import { Hub } from "./Hub";
 import React, { useState as use, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -36,8 +35,9 @@ import {
   LockKeyhole,
   ChevronRight,
 } from "lucide-react";
-import { agents, finance, type Row, type Data } from "./core";
+import type { Row } from "./core";
 import "./style.css";
+import { calculate, keys, unit, readValue, labels } from "./economics";
 const pages = [
   "Visão geral",
   "Central de agentes",
@@ -49,13 +49,13 @@ const pages = [
   "Locais",
   "Estoque",
   "Financeiro",
-  "Simulador",
+  "Calculadora",
   "Automações",
   "Aprovações",
   "Relatórios",
   "Logs e auditoria",
   "Configurações",
-  "Validação comercial",
+  "Pedidos",
 ];
 const icons = [
   LayoutDashboard,
@@ -74,35 +74,14 @@ const icons = [
   FileChartColumn,
   History,
   Settings2,
-  ScanLine,
+  ShoppingBag,
 ];
-const tabs: Record<number, string[]> = {
-  2: ["Mercados", "Nichos"],
-  3: ["Ranking", "Produtos", "Ofertas"],
-  4: ["Concorrentes"],
-  5: ["Fornecedores", "Cotações"],
-  9: ["Projeções", "Piloto", "Sensibilidade", "Orçamentos", "Hipóteses"],
-  13: [
-    "Resumo",
-    "Relatório",
-    "Fontes",
-    "Método",
-    "Riscos",
-    "Origem",
-    "Notas",
-    "Agentes",
-    "APIs",
-    "Ferramentas",
-  ],
-};
-const roles = ["Mercado", "Produtos", "Suprimentos", "Coordenação"];
-const av = [Compass, Orbit, Hexagon, Layers3];
 const money = (x: number) =>
   x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const pct = (x: number) => (x * 100).toFixed(1).replace(".", ",") + "%";
 const format = (v: any, k = ""): string =>
   v == null
-    ? "—"
+    ? "N/D"
     : typeof v === "number"
       ? k.includes("R$")
         ? money(v)
@@ -124,7 +103,11 @@ async function api(path: string, body?: any) {
       : {},
   );
   if (r.status === 401 && path !== "login") throw Error("401");
-  const j: any = await r.json();
+  const j: any = await r.json().catch(() => {
+    throw Error(
+      "Sessão ou resposta inválida. Atualize o painel antes de tentar novamente.",
+    );
+  });
   if (!r.ok) throw Error(j.error || "Erro de conexão");
   return j;
 }
@@ -244,104 +227,6 @@ function Grid({
     </section>
   );
 }
-function Chart({
-  rows,
-  selected,
-  select,
-}: {
-  rows: Row[];
-  selected: number;
-  select: (q: number) => void;
-}) {
-  const v = rows.map((r) => r.profit),
-    lo = Math.min(0, ...v),
-    hi = Math.max(0, ...v),
-    x = (i: number) => 56 + i * 112,
-    y = (val: number) => 20 + ((hi - val) / (hi - lo || 1)) * 147;
-  const points = v.map((a, i) => x(i) + "," + y(a)).join(" ");
-  return (
-    <svg
-      className="chart"
-      viewBox="0 0 547 204"
-      aria-label="Resultado por pedidos mensais"
-    >
-      <defs>
-        <linearGradient id="fade" x2="0" y2="1">
-          <stop stopColor="#39dbb1" stopOpacity=".32" />
-          <stop offset="1" stopColor="#39dbb1" stopOpacity=".01" />
-        </linearGradient>
-      </defs>
-      {[0, 0.333, 0.666, 1].map((f) => {
-        let n = lo + (hi - lo) * f;
-        return (
-          <g key={f}>
-            <path
-              d={"M50 " + y(n) + "H527"}
-              stroke="#283443"
-              strokeDasharray="3 5"
-            />
-            <text x={43} y={y(n) + 4} textAnchor="end">
-              {Intl.NumberFormat("pt-BR", { notation: "compact" }).format(n)}
-            </text>
-          </g>
-        );
-      })}
-      <polygon
-        points={x(0) + "," + y(0) + " " + points + " " + x(4) + "," + y(0)}
-        fill="url(#fade)"
-      />
-      <polyline
-        points={points}
-        stroke="#41e1b7"
-        strokeWidth="2.5"
-        fill="none"
-      />
-      {rows.map((a, i) => (
-        <g
-          key={i}
-          tabIndex={0}
-          role="button"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") select(a.q);
-          }}
-          onClick={() => select(a.q)}
-          style={{ cursor: "pointer" }}
-        >
-          <title>{a.q + " pedidos • " + money(a.profit)}</title>
-          {selected === a.q && (
-            <line
-              x1={x(i)}
-              x2={x(i)}
-              y1={y(a.profit)}
-              y2={173}
-              stroke="#66dabb"
-              strokeDasharray="4 3"
-            />
-          )}
-          <circle
-            cx={x(i)}
-            cy={y(a.profit)}
-            r={selected === a.q ? 6 : 4}
-            fill="#102a29"
-            stroke="#56efc9"
-            strokeWidth={2}
-          />
-          <rect
-            x={x(i) - 37}
-            y="0"
-            width="74"
-            height="204"
-            fill="transparent"
-          />
-          <text x={x(i)} y="195" textAnchor="middle">
-            {a.q}
-          </text>
-        </g>
-      ))}
-    </svg>
-  );
-}
-const first = ["Piloto", "Hipóteses", "Ranking", "Origem", "Mercados"];
 function ShopPage({ page, shop, open, fail }: Row) {
   const options: Record<number, string[]> = {
     6: ["products", "variants"],
@@ -357,11 +242,13 @@ function ShopPage({ page, shop, open, fail }: Row) {
   const [kind, K] = use(options[page][0]),
     [offset, D] = use(0),
     [data, S] = use<Row>();
+  const [failed, F] = use(false);
   const unavailable = page === 7 && !shop.policy?.locations;
   useEffect(() => {
     let live = true;
     if (!unavailable) {
       S(undefined);
+      F(false);
       api(
         "shop?kind=" +
           kind +
@@ -373,7 +260,12 @@ function ShopPage({ page, shop, open, fail }: Row) {
         .then((x) => {
           if (live) S(x);
         })
-        .catch(fail);
+        .catch((e) => {
+          if (live) {
+            fail(e);
+            F(true);
+          }
+        });
     }
     return () => {
       live = false;
@@ -418,7 +310,9 @@ function ShopPage({ page, shop, open, fail }: Row) {
         )}
       </section>
       {!unavailable &&
-        (data ? (
+        (failed ? (
+          <p role="alert">Página indisponível. Atualize o painel.</p>
+        ) : data ? (
           <Grid
             key={kind + offset}
             rows={data.items}
@@ -431,116 +325,281 @@ function ShopPage({ page, shop, open, fail }: Row) {
     </>
   );
 }
-const Simulation = React.lazy(() => import("./sim/Simulation"));
-const Marketing = React.lazy(() => import("./marketing/Marketing"));
-const Studio = React.lazy(() => import("./studio/Studio"));
+
+const stamp = (ms: number) =>
+  ms
+    ? new Date(ms).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) +
+      " BRT"
+    : "N/D";
+function CalculatorPanel() {
+  const [values, set] = use<Record<string, string>>({});
+  const volume = /^\d+$/.test(values.volume || "")
+    ? Number(values.volume)
+    : NaN;
+  const inputs = Object.fromEntries(
+    keys.map((k) => [k, readValue(k, values[k] || "")]),
+  );
+  const result =
+    Number.isInteger(volume) && volume > 0 && volume <= 1000
+      ? calculate(inputs, volume).result
+      : null;
+  const field = (k: string, label: string) => (
+    <label key={k}>
+      {label}
+      <input
+        inputMode="decimal"
+        maxLength={12}
+        value={values[k] ?? ""}
+        onChange={(e) => set({ ...values, [k]: e.target.value })}
+      />
+    </label>
+  );
+  return (
+    <>
+      <section>
+        <div className="line">
+          <h2>Projeção manual · BRL</h2>
+          <button onClick={() => set({})}>Limpar campos</button>
+        </div>
+        <p>
+          Informe todos os valores, inclusive zeros explícitos. Valores por
+          pedido, exceto aporte e fixos. Um novo cliente por pedido. Nada é
+          gravado ou enviado aos agentes.
+        </p>
+        <div className="fields">
+          {field("volume", "Pedidos projetados por mês (1–1000)")}
+          {keys.map((k) => field(k, labels[k] + " (" + unit(k) + ")"))}
+        </div>
+      </section>
+      <section aria-live="polite">
+        <h2>Resultado projetado</h2>
+        {result ? (
+          <dl>
+            {Object.entries({
+              "Receita efetiva mensal": result.effective,
+              "Custo entregue por pedido": result.delivered,
+              CAC: result.cac,
+              "CAC máximo": result.maxCac,
+              "Contribuição mensal": result.monthlyContribution,
+              Operacional: result.operating,
+              "Líquido projetado": result.net,
+              "Capital de giro": result.working,
+            }).map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{v === null ? "N/D" : money(v / 100)}</dd>
+              </div>
+            ))}
+            <div>
+              <dt>Ponto de equilíbrio</dt>
+              <dd>{result.breakEven ?? "N/D"}</dd>
+            </div>
+            <div>
+              <dt>ROAS</dt>
+              <dd>{result.roas100 === null ? "N/D" : result.roas100 / 100}</dd>
+            </div>
+          </dl>
+        ) : (
+          <p>
+            N/D · Preencha todos os campos válidos. Use até duas casas decimais,
+            percentuais de 0 a 100 e dias inteiros.
+          </p>
+        )}
+      </section>
+    </>
+  );
+}
+function Snapshot({ shop }: Row) {
+  return (
+    <>
+      <div className="stats">
+        {Object.entries({
+          Produtos: "products",
+          Variantes: "variants",
+          "Níveis de estoque": "levels",
+          Locais: "locations",
+        }).map(([label, k]) => (
+          <section key={k} className="kpi">
+            <small>{label}</small>
+            <strong>{shop?.totals?.[k] ?? "N/D"}</strong>
+            <small>
+              {shop?.run
+                ? shop.totals?.[k] == null
+                  ? "Não integrado"
+                  : "Registros no retrato"
+                : "Sem retrato"}
+            </small>
+          </section>
+        ))}
+      </div>
+      <small>
+        Shopify Admin ·{" "}
+        {shop?.run
+          ? "Retrato " + shop.origin + " em " + stamp(shop.at)
+          : "Nenhum retrato completo validado"}
+        . O número de níveis não indica unidades disponíveis.
+      </small>
+    </>
+  );
+}
+function ShopRead({ state, busy, action }: Row) {
+  const sync = state.sync,
+    last = state.shop?.last;
+  return (
+    <section className="shop-status">
+      <div className="line">
+        <h2>Sincronização manual</h2>
+        <button
+          className="primary"
+          disabled={busy || !sync?.allowed}
+          onClick={() => {
+            if (
+              confirm(
+                "Confirmar apenas um lote de catálogo, variantes, locais autorizados e estoque?",
+              )
+            )
+              action("run", {
+                actor: "Shopify",
+                run: sync.next?.run || crypto.randomUUID(),
+                page: sync.next?.page ?? 0,
+              });
+          }}
+        >
+          <RefreshCw size={15} />
+          {sync?.expiredBatch
+            ? "Encerrar lote expirado"
+            : sync?.next
+              ? "Continuar lote"
+              : "Iniciar leitura"}
+        </button>
+      </div>
+      <p>
+        Somente leitura · uma página por confirmação. Esta tela não testa as
+        credenciais atuais.
+      </p>
+      {last && (
+        <p>
+          Último lote ·{" "}
+          {last.state === "complete"
+            ? "concluído"
+            : last.state === "failed"
+              ? "falhou"
+              : "em preparação"}{" "}
+          · {last.pages} páginas · {last.points || "N/D"} pontos GraphQL
+        </p>
+      )}
+      {sync?.scopeIssue && (
+        <p className="neg">
+          Escopos insuficientes ou excessivos no último lote. Revise o acesso
+          antes de nova leitura.
+        </p>
+      )}
+      {sync?.lastError && (
+        <p className="neg">
+          Última falha · {sync.lastError}.{" "}
+          {state.shop?.run
+            ? "O retrato anterior foi preservado."
+            : "Ainda não há retrato validado."}
+        </p>
+      )}
+      {sync?.resumeAt > Date.now() && (
+        <p>Aguarde até {stamp(sync.resumeAt)} e atualize o painel.</p>
+      )}
+      {sync?.expiredBatch && (
+        <p>
+          Lote expirado. Encerre o lote antes de autorizar uma nova leitura.
+        </p>
+      )}
+      <div role="status">
+        {sync?.messages.map((x: string) => (
+          <p key={x} className="ac-amber">
+            {x}
+          </p>
+        ))}
+        {busy && <p>Solicitação em andamento…</p>}
+      </div>
+      <small>
+        Sem repetição automática. Após resolver os bloqueios com autorização do
+        titular, atualize o painel e confira a próxima etapa.
+      </small>
+    </section>
+  );
+}
+const unavailable: Record<number, string> = {
+  2: "Demanda e tendências N/D. Fontes de mercado ainda não validadas.",
+  3: "Sem ranking verificado. Consulte o estado da integração no catálogo Shopify.",
+  4: "Sem concorrentes com fonte e data aprovadas.",
+  5: "Sem fornecedor homologado. Cotação, custo entregue, frete e prazo N/D. Consulte o estado da CJ em Conectividade.",
+  9: "Receita, pedidos, margem e lucro N/D. Fontes financeiras não integradas.",
+  12: "Decisões comerciais anteriores estão isoladas. Revise propostas e execuções individualmente na Central de agentes.",
+  16: "Pedidos não integrados. A permissão read_orders não faz parte do aplicativo. Quantidade e faturamento N/D.",
+};
 function App() {
   const [hub, showHub] = use(() => location.hash === "#agentes");
-  const [simulation, showSimulation] = use(
-    () => location.hash === "#simulacao",
-  );
-  const [marketing, showMarketing] = use(() => location.hash === "#marketing");
-  const [studio, openStudio] = use(() => location.hash.startsWith("#estudio/"));
   useEffect(() => {
-    const update = () => {
-      openStudio(location.hash.startsWith("#estudio/"));
-      showMarketing(location.hash === "#marketing");
-      showHub(location.hash === "#agentes");
-      showSimulation(location.hash === "#simulacao");
-    };
+    const update = () => showHub(location.hash === "#agentes");
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
-  const studioLink = (
-    <a
-      className="studio-entry"
-      href="#estudio/A/comparar"
-      onClick={() => M(false)}
-    >
-      Estúdio de marca
-    </a>
-  );
   const [state, set] = use<Row | null>(),
-    [data, D] = use<Data>({}),
     [page, P] = use(0),
-    [tab, T] = use(""),
     [menu, M] = use(false),
     [busy, B] = use(false),
     [error, E] = use(""),
     [note, N] = use(""),
     [modal, O] = use<Row | null>(null);
-  const [idx, J] = use(0),
-    [scenario, H] = use(1),
-    [qty, Q] = use(50),
-    [changes, C] = use<Row>({}),
-    [ai, U] = use(0);
   const fail = (e: Error) => {
     if (e.message === "401") {
       set(null);
-      D({});
       O(null);
+      E(state ? "Sessão encerrada. Entre novamente." : "");
     } else E(e.message);
-  };
-  const load = async (keys: string[]) => {
-    const d = await api(
-      "data?" + keys.map((k) => "k=" + encodeURIComponent(k)).join("&"),
-    );
-    D((old) => ({ ...old, ...d }));
   };
   const refresh = async () => {
     const s = await api("state");
     set(s);
+    E("");
     return s;
   };
   useEffect(() => {
-    refresh()
-      .then(() => load(first))
-      .catch(fail);
+    refresh().catch(fail);
   }, []);
-  useEffect(() => {
-    if (state && tab && !data[tab]) load([tab]).catch(fail);
-  }, [tab, state?.role]);
-  useEffect(() => {
-    if (!note) return;
-    const timer = setTimeout(() => N(""), 3800);
-    return () => clearTimeout(timer);
-  }, [note]);
   function nav(i: number) {
     P(i);
-    T(tabs[i]?.[0] || "");
     M(false);
     O(null);
     E("");
+    N("");
     window.scrollTo(0, 0);
   }
   async function action(path: string, body: Row = {}) {
     B(true);
     E("");
+    N("");
     try {
       const result = await api(path, body);
       if (path === "logout") {
         set(null);
-        D({});
-        C({});
+        location.hash = "painel";
         nav(0);
         return;
       }
-      if (path === "login") await load(first);
+
       await refresh();
       N(
         body.actor === "Shopify"
           ? result.replayed
             ? "Lote já recebido"
             : result.complete
-              ? "Retrato validado e publicado"
+              ? "Retrato completo validado e salvo"
               : "Lote salvo. Continue a leitura."
           : path === "run"
             ? "Execução concluída"
             : "Alteração confirmada",
       );
     } catch (e) {
-      fail(e as Error);
       if (state) await refresh().catch(fail);
+      fail(e as Error);
     } finally {
       B(false);
     }
@@ -602,295 +661,33 @@ function App() {
         />
       </main>
     );
-  if (state && simulation)
-    return (
-      <React.Suspense fallback={<p role="status">Carregando simulação…</p>}>
-        <Simulation
-          api={api}
-          paused={state.control.paused}
-          onUnauthorized={() => set(null)}
-        />
-      </React.Suspense>
-    );
-  if (state && marketing)
-    return (
-      <React.Suspense fallback={<p role="status">Carregando marketing…</p>}>
-        <Marketing
-          api={api}
-          paused={state.control.paused}
-          onUnauthorized={() => set(null)}
-        />
-      </React.Suspense>
-    );
-  if (state && studio)
-    return (
-      <React.Suspense fallback={<p role="status">Carregando estúdio…</p>}>
-        <Studio
-          api={api}
-          paused={state.control.paused}
-          onUnauthorized={() => set(null)}
-        />
-      </React.Suspense>
-    );
-  if (state && data.Piloto && (!data.Piloto.length || !data.Hipóteses?.length))
-    return (
-      <main className="review-shell">
-        <div className="line">
-          <Brand />
-          <a className="studio-entry" href="#agentes">
-            Central de agentes
-          </a>
-          {studioLink}
-          <a
-            className="studio-entry"
-            href="#simulacao"
-            onClick={() => M(false)}
-          >
-            Central de simulação
-          </a>
-          <a
-            className="studio-entry"
-            href="#marketing"
-            onClick={() => M(false)}
-          >
-            Estúdio de marketing
-          </a>
-          <button onClick={() => action("logout")}>Sair</button>
-        </div>
-        {error && <p role="alert">{error}</p>}
-        <Commercial
-          api={api}
-          admin={state.role === "Admin"}
-          paused={state.control.paused}
-          fail={fail}
-        />
-      </main>
-    );
-  if (!state || !data.Piloto?.length || !data.Hipóteses?.length)
+
+  if (!state)
     return (
       <main className="login">
         <section>
           <Brand />
-          <p>
-            {error ||
-              (!state
-                ? "Autenticando…"
-                : "Aguardando importação dos dados da pesquisa…")}
-          </p>
-          <button onClick={() => location.reload()}>Recarregar</button>
+          <p>{error || "Consultando o painel…"}</p>
+          {error && (
+            <button onClick={() => refresh().catch(fail)}>Atualizar</button>
+          )}
         </section>
       </main>
     );
-  const { logs, control, role, shop, usage } = state,
-    read = role !== "Admin",
-    blocked = busy || read || control.paused;
-  const p = { ...data.Piloto[idx], ...changes },
-    h = { ...data.Hipóteses[scenario], ...changes };
-  const result = (q: number) => ({ ...finance(p, h, q, ai), q }),
-    f = result(qty);
-  const select = (
-    <div className="row">
-      <select
-        aria-label="Produto simulado"
-        value={idx}
-        onChange={(e) => {
-          J(+e.target.value);
-          C({});
-        }}
-      >
-        {data.Piloto.map((r, i) => (
-          <option key={i} value={i}>
-            {r.Produto}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Cenário"
-        value={scenario}
-        onChange={(e) => {
-          H(+e.target.value);
-          C({});
-        }}
-      >
-        {data.Hipóteses.map((r, i) => (
-          <option key={i} value={i}>
-            {r.Cenário}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-  const kpi = (a: string, b: string, c: string, warn = false) => (
-    <section className="kpi" key={a}>
-      <small>{a}</small>
-      <strong className={warn ? "neg" : ""}>{b}</strong>
-      <small>{c}</small>
-    </section>
-  );
-  const stats = (
-    <div className="stats">
-      {kpi("Faturamento", money(f.revenue), qty + " pedidos projetados")}
-      {kpi(
-        "Contribuição",
-        pct(f.margin),
-        money(f.mc) + " por pedido",
-        f.mc < 0,
-      )}
-      {kpi(
-        "Lucro operacional",
-        money(f.profit),
-        "Após " + money(f.fixed) + " de fixos",
-        f.profit < 0,
-      )}
-      {kpi(
-        "Capital de giro",
-        money(f.cash),
-        h["Dias de caixa"] + " dias de cobertura",
-      )}
-    </div>
-  );
-  const agentCard = (i: number, mini = false) => {
-    const a = agents[i],
-      Icon = av[i],
-      last = logs.find((l: Row) => l.actor === a);
-    return (
-      <div key={a} className={"agent tone" + i}>
-        <div className="line">
-          <div className="row">
-            <span className="avatar">
-              <Icon size={19} />
-            </span>
-            <div>
-              <b>{a}</b>
-              <small>{roles[i]}</small>
-            </div>
-          </div>
-          {mini ? (
-            <button onClick={() => nav(1)}>
-              {control.paused ? "Pausado" : last?.status || "Pronto"}
-              <ChevronRight size={14} />
-            </button>
-          ) : (
-            <button
-              disabled={blocked}
-              onClick={() => action("run", { actor: a })}
-            >
-              <Play size={14} />
-              Executar
-            </button>
-          )}
-        </div>
-        {!mini && (
-          <>
-            <p>
-              {
-                [
-                  "Mapear sinais de procura e saturação.",
-                  "Comparar ofertas e recalcular o ranking.",
-                  "Revisar fretes, cotações e saldos.",
-                  "Executar as três análises e consolidar riscos.",
-                ][i]
-              }
-            </p>
-            <small>
-              {last
-                ? last.at + " UTC • " + last.status
-                : "Sem execução registrada"}
-            </small>
-            <p>{last?.summary}</p>
-            <div className="row">
-              {last && (
-                <button
-                  onClick={() =>
-                    api("result?id=" + last.id)
-                      .then(O)
-                      .catch(fail)
-                  }
-                >
-                  Ver resultado
-                </button>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-    );
-  };
-  const grid = (a: Row[], label: string) => (
-    <Grid rows={a} label={label} key={label} open={O} />
-  );
-  const audit = (
-    <Grid
-      label="Histórico"
-      rows={logs}
-      open={(r) =>
-        api("result?id=" + r.id)
-          .then((v) => O({ ...r, ...v }))
-          .catch(fail)
-      }
-    />
-  );
-  const status = (title: string, txt: string, btn?: React.ReactNode) => (
-    <section className="line">
-      <div>
-        <b>{title}</b>
-        <p>{txt}</p>
-      </div>
-      {btn}
-    </section>
-  );
+  const { role, control, shop } = state,
+    read = role !== "Admin";
   const stop = (
     <button
       className={control.paused ? "primary" : "stop"}
-      disabled={read}
-      onClick={() => ctrl("paused", !control.paused)}
+      disabled={read || busy}
+      onClick={() => {
+        if (!control.paused || confirm("Retomar as operações autorizadas?"))
+          ctrl("paused", !control.paused);
+      }}
     >
       {control.paused ? <Play size={14} /> : <Pause size={14} />}
       {control.paused ? "Retomar" : "Interromper"}
     </button>
-  );
-  const progress = shop?.last;
-  const resume = progress?.state === "open";
-  const sync = (
-    <button
-      disabled={blocked || !state.connected}
-      onClick={() =>
-        action("run", {
-          actor: "Shopify",
-          run: resume ? progress.run : crypto.randomUUID(),
-          page: resume ? progress.pages : 0,
-        })
-      }
-    >
-      <RefreshCw size={14} />
-      {resume ? "Continuar lote" : "Iniciar leitura"}
-    </button>
-  );
-  const inputs = (keys: string[], obj: Row) => (
-    <>
-      {keys.map((k) => (
-        <label key={k}>
-          {k}
-          <input
-            type="number"
-            min={k === "Preço teste R$" ? 1 : 0}
-            max={k.includes("%") ? 100 : 100000}
-            step="any"
-            value={Number((obj[k] * (k.includes("%") ? 100 : 1)).toFixed(4))}
-            onChange={(e) =>
-              C({
-                ...changes,
-                [k]:
-                  Math.min(
-                    +e.target.max,
-                    Math.max(+e.target.min, +e.target.value),
-                  ) / (k.includes("%") ? 100 : 1),
-              })
-            }
-          />
-        </label>
-      ))}
-    </>
   );
   const current = pages[page];
   return (
@@ -898,50 +695,43 @@ function App() {
       <aside className={menu ? "shown" : ""}>
         <Brand />
         <nav>
-          {studioLink}
-          <a
-            className="studio-entry"
-            href="#simulacao"
-            onClick={() => M(false)}
-          >
-            Central de simulação
-          </a>
-          <a
-            className="studio-entry"
-            href="#marketing"
-            onClick={() => M(false)}
-          >
-            Estúdio de marketing
-          </a>
-          {pages.map((a, i) => {
-            const Icon = icons[i];
-            return (
-              <React.Fragment key={a}>
-                {[0, 2, 6, 9, 11].includes(i) && (
-                  <small>
-                    {
-                      (
-                        {
-                          0: "Central",
-                          2: "Pesquisa",
-                          6: "Loja",
-                          9: "Resultados",
-                          11: "Controle",
-                        } as Row
-                      )[i]
-                    }
-                  </small>
-                )}
-                <button
-                  className={page === i ? "active" : ""}
-                  onClick={() => nav(i)}
-                >
-                  <Icon size={16} />
-                  {a}
-                </button>
-              </React.Fragment>
-            );
-          })}
+          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 9, 10, 11, 12, 13, 14, 15].map(
+            (i) => {
+              const a = pages[i];
+              const Icon = icons[i];
+              return (
+                <React.Fragment key={a}>
+                  {[0, 2, 6, 9, 11].includes(i) && (
+                    <small>
+                      {
+                        (
+                          {
+                            0: "Central",
+                            2: "Pesquisa",
+                            6: "Loja",
+                            9: "Resultados",
+                            11: "Controle",
+                          } as Row
+                        )[i]
+                      }
+                    </small>
+                  )}
+                  <button
+                    className={page === i ? "active" : ""}
+                    onClick={() => {
+                      if (i === 1) {
+                        M(false);
+                        location.hash = "agentes";
+                      } else nav(i);
+                    }}
+                  >
+                    <Icon size={16} />
+                    {a}
+                  </button>
+                </React.Fragment>
+              );
+            },
+          )}
         </nav>
         <button onClick={() => action("logout")}>
           <LogOut size={16} />
@@ -958,8 +748,7 @@ function App() {
             <ShieldCheck size={16} color="#4ed3b3" />
             Nível {control.level}
             <span className="hide">
-              • {control.market || "Brasil"} •{" "}
-              {control.scheduled ? "Agenda diária" : "Execução manual"}
+              • {control.scheduled ? "Agenda diária" : "Execução manual"}
             </span>
           </div>
           <div className="row">
@@ -976,187 +765,56 @@ function App() {
           <div className="line">
             <div>
               <h1>{current}</h1>
-              <small>
-                {[0, 2, 3, 4, 5, 9, 10, 13].includes(page)
-                  ? "Pesquisa de referência • " +
-                    data.Origem[0].data +
-                    " • sem vendas confirmadas"
-                  : "Operação privada • " +
-                    (control.paused
-                      ? "Rotinas pausadas"
-                      : "Nenhuma ação comercial automática")}
-              </small>
+              <small>Operação · somente dados verificados</small>
             </div>
-            {[0, 10].includes(page) && select}
-          </div>
-          {(busy || error || note || control.paused) && (
-            <div role="status" className={error ? "notice neg" : "notice"}>
-              {error ||
-                (busy ? "Processando…" : note || "Automações interrompidas")}
-            </div>
-          )}
-          {page === 16 && (
-            <Commercial
-              api={api}
-              admin={!read}
-              paused={control.paused}
-              fail={fail}
-            />
-          )}
-          {[0, 3, 5, 10, 12, 13].includes(page) && (
-            <button
-              className="primary"
-              style={{ justifySelf: "start" }}
-              onClick={() => nav(16)}
-            >
-              <ScanLine size={15} />
-              Validação comercial • 006A
+            <button onClick={() => (location.hash = "agentes")}>
+              Central de agentes <ArrowUpRight size={14} />
             </button>
+          </div>
+          {error && (
+            <p className="neg" role="alert">
+              {error}
+            </p>
           )}
+          {note && <p role="status">{note}</p>}
+          {[0, 6, 7, 8, 13].includes(page) && <Snapshot shop={shop} />}
           {page === 0 && (
             <>
-              <div className="caption">
-                Cenário simulado • {p.Produto}{" "}
-                {Object.keys(changes).length > 0 ? "• personalizado" : ""}
-              </div>
-              {stats}
-              <div className="split">
+              <div className="cards">
                 <section>
-                  <div className="line">
-                    <h2>Resultado por volume</h2>
-                    <button onClick={() => nav(10)}>
-                      Simular <ArrowUpRight size={15} />
-                    </button>
-                  </div>
-                  <p>Lucro mensal em R$ • {qty} pedidos</p>
-                  <Chart
-                    rows={[10, 50, 100, 500, 1000].map(result)}
-                    selected={qty}
-                    select={Q}
-                  />
-                  <small>Selecione um ponto para explorar o cenário.</small>
+                  <h2>Operações</h2>
+                  <p>
+                    {control.paused
+                      ? "Pausa global ativa"
+                      : "Operação liberada conforme permissões"}{" "}
+                    ·{" "}
+                    {control.scheduled
+                      ? "Agenda configurada"
+                      : "Agenda desligada"}
+                  </p>
+                  <button onClick={() => nav(6)}>
+                    Ver catálogo <ChevronRight size={14} />
+                  </button>
                 </section>
                 <section>
-                  <div className="line">
-                    <h2>Agentes</h2>
-                    <small>{state.ai ? "IA opcional" : "Regras locais"}</small>
-                  </div>
-                  {[3, 0, 1, 2].map((i) => agentCard(i, true))}
+                  <h2>Resultados comerciais</h2>
+                  <p>Pedidos não integrados · receita e margem N/D.</p>
+                  <button onClick={() => nav(10)}>Abrir calculadora</button>
                 </section>
               </div>
               <section>
-                <div className="line">
-                  <h2>Prioridades de pesquisa</h2>
-                  <button onClick={() => nav(3)}>
-                    Ver 50 produtos <ArrowUpRight size={15} />
-                  </button>
-                </div>
-                {data.Ranking.slice(0, 4).map((r, i) => (
-                  <button key={i} className="rank" onClick={() => O(r)}>
-                    <small>0{i + 1}</small>
-                    <b>{r.Produto}</b>
-                    <span>
-                      <i style={{ width: r["Total /100"] + "%" }} />
-                    </span>
-                    {r["Total /100"]}/100
-                    <ChevronRight size={15} />
-                  </button>
-                ))}
+                <h2>Fontes e histórico</h2>
+                <p>
+                  O painel usa retratos validados. Estudos e execuções
+                  anteriores com evidência não verificada permanecem isolados.
+                </p>
+                <button onClick={() => nav(14)}>Auditoria</button>
               </section>
-            </>
-          )}
-          {page === 1 && (
-            <>
-              <Hub
-                api={api}
-                refresh={refresh}
-                read={read}
-                control={control}
-                fail={fail}
-                nav={nav}
-              />
-              <details>
-                <summary>Análises da Fase 03 e feed externo</summary>
-                <div className="cards">
-                  {[3, 0, 1, 2].map((i) => (
-                    <section key={i}>{agentCard(i)}</section>
-                  ))}
-                </div>
-                {audit}
-              </details>
-            </>
-          )}
-          {tabs[page] && (
-            <>
-              {page === 9 &&
-                status(
-                  "Projeções sem receita realizada",
-                  "Modelos independentes. Não some diferentes cenários. Valores negativos aparecem em vermelho.",
-                )}
-              <div className="row">
-                {tabs[page].map((k) => (
-                  <button
-                    key={k}
-                    className={tab === k ? "active" : ""}
-                    onClick={() => T(k)}
-                  >
-                    {k}
-                  </button>
-                ))}
-              </div>
-              {data[tab] ? grid(data[tab], tab) : <p>Carregando…</p>}
             </>
           )}
           {[6, 7, 8].includes(page) && (
             <>
-              {status(
-                state.connected
-                  ? "Leitura configurada • validação por lote"
-                  : "Shopify • leitura desativada",
-                shop?.run
-                  ? "Retrato " +
-                      shop.origin +
-                      " • " +
-                      new Date(shop.at).toLocaleString("pt-BR") +
-                      " • " +
-                      state.events +
-                      " eventos pendentes"
-                  : "Nenhum retrato validado. Pedidos fora do escopo.",
-                sync,
-              )}
-              {progress && (
-                <section>
-                  <h2>Última sincronização</h2>
-                  <p>
-                    {progress.pages} lotes •{" "}
-                    {progress.state === "complete"
-                      ? "Completa"
-                      : progress.state === "failed"
-                        ? "Interrompida"
-                        : "Em preparação"}{" "}
-                    • {progress.points} pontos informados nas páginas
-                  </p>
-                  {progress.error && <p className="neg">{progress.error}</p>}
-                  {progress.resume > Date.now() && (
-                    <p>
-                      Retomar após{" "}
-                      {new Date(progress.resume).toLocaleString("pt-BR")}
-                    </p>
-                  )}
-                  {progress.policy && (
-                    <small>
-                      Concedidos •{" "}
-                      {progress.policy.granted.join(", ") || "nenhum"}
-                      <br />
-                      Ausentes •{" "}
-                      {progress.policy.missing.join(", ") || "nenhum"}
-                      <br />
-                      Excedentes •{" "}
-                      {progress.policy.extra.join(", ") || "nenhum"}
-                    </small>
-                  )}
-                </section>
-              )}
+              <ShopRead state={state} busy={busy} action={action} />
               {shop?.run && (
                 <ShopPage
                   key={page + shop.run}
@@ -1168,200 +826,81 @@ function App() {
               )}
             </>
           )}
-          {page === 10 && (
-            <>
-              {stats}
-              <section>
-                <div className="line">
-                  <h2>Premissas editáveis</h2>
-                  <button
-                    onClick={() => {
-                      C({});
-                      U(0);
-                      Q(50);
-                    }}
-                  >
-                    Restaurar
-                  </button>
-                </div>
-                <div className="fields">
-                  <label>
-                    Pedidos mensais
-                    <input
-                      type="number"
-                      value={qty}
-                      onChange={(e) =>
-                        Q(
-                          Math.min(
-                            100000,
-                            Math.max(1, Math.round(+e.target.value)),
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                  {inputs(["Preço teste R$", "Custo alvo R$", "Frete R$"], p)}
-                  {inputs(
-                    Object.keys(h).filter(
-                      (k) => k !== "Cenário" && !k.includes("×"),
-                    ),
-                    h,
-                  )}
-                  <label>
-                    IA mensal R$
-                    <input
-                      type="number"
-                      value={ai}
-                      onChange={(e) =>
-                        U(Math.min(100000, Math.max(+e.target.value, 0)))
-                      }
-                    />
-                  </label>
-                </div>
-                <p>
-                  Multiplicadores do cenário • preço ×{h["Preço ×"]} • custo ×
-                  {h["Produto ×"]} • frete ×{h["Frete ×"]}
-                </p>
-              </section>
-              <div className="stats">
-                {kpi("Ticket médio", money(f.price), "Por pedido")}
-                {kpi(
-                  "CAC máximo",
-                  money(f.max),
-                  "Com custos fixos",
-                  f.max <= 0,
-                )}
-                {kpi(
-                  "ROAS",
-                  f.roas?.toFixed(2) || "—",
-                  "Equilíbrio " + (f.minimum?.toFixed(2) || "inviável"),
-                )}
-                {kpi(
-                  "Equilíbrio",
-                  f.breakEven?.toString() || "Inviável",
-                  "Pedidos / mês",
-                )}
-              </div>
-              {f.profit < 0 && (
-                <p className="notice neg">
-                  Déficit projetado. Revise frete, preço e aquisição antes de
-                  investir.
-                </p>
+          {unavailable[page] && (
+            <section>
+              <h2>{page === 16 ? "Não integrado" : "Sem dados verificados"}</h2>
+              <p>{unavailable[page]}</p>
+              {page === 9 && (
+                <button onClick={() => nav(10)}>Abrir calculadora</button>
               )}
-            </>
+            </section>
           )}
+          {page === 10 && <CalculatorPanel />}
           {page === 11 && (
-            <>
-              {status(
-                "Rotina de pesquisa • horário de Brasília",
-                control.scheduled
-                  ? "Agenda habilitada. Pausar impede novas etapas."
-                  : "Agenda desativada. Sem execução comercial.",
+            <section>
+              <h2>Agenda e execução</h2>
+              <p>
+                {control.scheduled ? "Agenda configurada" : "Agenda desligada"}{" "}
+                ·{" "}
+                {control.paused
+                  ? "pausa ativa"
+                  : "sujeita aos limites do ambiente"}
+                . A agenda não executa a assistência externa.
+              </p>
+              {state.allowSchedule && (
                 <button
-                  disabled={read || control.paused}
-                  onClick={() => ctrl("scheduled", !control.scheduled)}
+                  disabled={read || busy}
+                  onClick={() =>
+                    confirm("Confirmar alteração da agenda local?") &&
+                    ctrl("scheduled", !control.scheduled)
+                  }
                 >
-                  {control.scheduled ? "Desativar" : "Agendar pesquisa"}
-                </button>,
+                  {control.scheduled
+                    ? "Desligar agenda"
+                    : "Ativar agenda local"}
+                </button>
               )}
-              {status(
-                "Limites",
-                "40 análises legadas por dia • " +
-                  state.budget +
-                  " chamadas de IA por dia no máximo • parada cooperativa entre etapas.",
-                stop,
-              )}
-            </>
+            </section>
           )}
-          {page === 12 && (
-            <>
-              {status(
-                "Revisão de riscos",
-                "Uma decisão registra a revisão. Nenhuma ação é enviada à loja. Nível 2 necessário para gerar novas solicitações.",
-              )}
-              {state.approvals.length === 0 ? (
-                <p>Sem solicitações.</p>
-              ) : (
-                state.approvals.map((a: Row) => (
-                  <section key={a.id}>
-                    <h2>{a.title}</h2>
-                    <p>
-                      {a.state} • {a.at}
-                    </p>
-                    {a.state === "Pendente" &&
-                      ["Aprovada", "Recusada"].map((v) => (
-                        <button
-                          key={v}
-                          disabled={read}
-                          onClick={() =>
-                            action("decision", { id: a.id, value: v })
-                          }
-                        >
-                          {v}
-                        </button>
-                      ))}
-                  </section>
-                ))
-              )}
-            </>
+          {page === 13 && (
+            <section>
+              <h2>Relatório operacional</h2>
+              <p>
+                Pedidos, receita e lucro N/D. Confira os custos de chamadas
+                registrados na aba Consumo da Central de agentes.
+              </p>
+            </section>
           )}
-          {page === 14 && audit}
+          {page === 14 && <Grid rows={state.logs} label="Auditoria" open={O} />}
           {page === 15 && (
-            <>
-              {status(
-                "Autonomia",
-                "1 • Análise local   /   2 • IA e pesquisa   /   3 • IA supervisionada",
+            <section>
+              <h2>Controles de acesso</h2>
+              <p>
+                Perfil {role} · nível {control.level} de {state.level}. As
+                permissões externas dependem de autorização específica.
+              </p>
+              <label>
+                Nível de autonomia{" "}
                 <select
-                  disabled={read}
+                  disabled={read || busy}
                   value={control.level}
-                  onChange={(e) => ctrl("level", +e.target.value)}
+                  onChange={(e) =>
+                    confirm("Confirmar alteração de nível?") &&
+                    ctrl("level", Number(e.target.value))
+                  }
                 >
-                  {[1, 2, 3].map((k) => (
-                    <option key={k} value={k} disabled={k > state.level}>
-                      Nível {k}
-                    </option>
-                  ))}
-                </select>,
-              )}
-              {status(
-                "Mercado dos sinais externos",
-                "O histórico de preços continua em reais.",
-                <select
-                  disabled={read}
-                  value={control.market || "Brasil"}
-                  onChange={(e) => ctrl("market", e.target.value)}
-                >
-                  {data.Mercados.map((r) => (
-                    <option key={r.Mercado}>{r.Mercado}</option>
-                  ))}
-                </select>,
-              )}
-              {status(
-                "Shopify Admin",
-                state.connected
-                  ? "Credenciais configuradas. Verifique a sincronização."
-                  : "Desativada até validação segura. Sem acesso a pedidos.",
-                sync,
-              )}
-              {status(
-                "OpenAI",
-                state.ai
-                  ? "Confira limites e diagnóstico na Central de agentes"
-                  : "Sem autorização de consumo. Nenhuma chamada automática.",
-              )}
-              {status(
-                "Inteligência externa",
-                state.feed
-                  ? "Endereço configurado. Consulte o histórico."
-                  : "Feed de demanda e estoque pendente.",
-              )}
-              {status(
-                "Banco D1",
-                "Pesquisa importada • " +
-                  data.Origem.length +
-                  " arquivos de origem.",
-              )}
-            </>
+                  {[1, 2, 3]
+                    .filter((n) => n <= state.level)
+                    .map((n) => (
+                      <option key={n}>{n}</option>
+                    ))}
+                </select>
+              </label>
+              <p>
+                Diagnósticos de Shopify, CJ e OpenAI em Central de agentes →
+                Conectividade.
+              </p>
+            </section>
           )}
         </article>
       </main>
@@ -1374,7 +913,7 @@ function App() {
           >
             <div className="line">
               <h2>Detalhes</h2>
-              <button onClick={() => O(null)}>
+              <button aria-label="Fechar" onClick={() => O(null)}>
                 <X size={18} />
               </button>
             </div>

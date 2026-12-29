@@ -33,7 +33,7 @@ export function responseFixture(url, opts) {
       body.tools ||
       schema.additionalProperties !== false ||
       schema.required.join(",") !== "selection" ||
-      schema.properties.selection.enum.length !== 124
+      schema.properties.selection.enum.length !== 123
     )
       throw Error("plan schema");
     const { objective } = JSON.parse(body.input[0].content);
@@ -191,7 +191,11 @@ export async function activationHTTP(t, DB, post, a, v, local, host) {
           409,
         );
         const r = await call(b);
-        assert.equal(r.status, 200);
+        assert.equal(
+          r.status,
+          200,
+          b.op + " " + (await r.clone().json()).error,
+        );
         assert.ok(!(await r.text()).includes("test_private_id"));
         const repeated = await call(b);
         assert.equal(repeated.status, 200);
@@ -221,7 +225,7 @@ export async function activationHTTP(t, DB, post, a, v, local, host) {
           : actor === "MERCURY"
             ? stage(actor, "Assistida", "catalog", "retrato")
             : actor === "APOLLO"
-              ? stage(actor, "Assistida", "economics", "base_demo")
+              ? stage(actor, "Assistida", "economics", "cabos")
               : stage(actor);
       const id = b.id + ":0";
       assert.equal((await call(b)).status, 200);
@@ -235,7 +239,7 @@ export async function activationHTTP(t, DB, post, a, v, local, host) {
       assert.equal(saved.origin, "Fixture interceptada");
       assert.equal(saved.items[0].tool, b.tool);
       if (actor === "MERCURY") assert.equal(saved.items[0].variants, 1);
-      if (actor === "APOLLO") assert.ok(Number.isInteger(saved.items[0].net));
+      if (actor === "APOLLO") assert.equal(saved.items[0].contribution, null);
       assert.equal(
         (
           await sql(
