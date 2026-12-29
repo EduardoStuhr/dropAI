@@ -1,5 +1,7 @@
 # dropAI
 
+> **05B.5 · CJ somente QA** — [Preparação, confirmação e reversão](ACTIVATION.md#cj-05b5). Em Equipe → Conectividade, o titular prepara e confirma a autenticação. A variante C4 tem confirmação separada. O Worker exige a migração local 0009, os segredos independentes `CJ_API_KEY` e `CJ_VAULT_KEY` e rotação comprovada antes de habilitar as flags. Não cole valores no painel. Emissão, renovação e leitura começam bloqueadas. Não há logout, automação ou homologação real nesta entrega.
+
 > **05B.1** • Consulte [ativação manual, conectividade e limites](ACTIVATION.md) antes de usar o motor. A nova autorização por etapa e os bloqueios de QA prevalecem sobre as orientações anteriores.
 
 Central administrativa de pesquisa. React + TypeScript no navegador, Worker com Static Assets, D1 e Cron no mesmo domínio. A aplicação não contém dados de clientes, pesquisas privadas, endereços da instalação, identificadores de banco ou credenciais de implantação. **Não adicione esses dados em issues, PRs, exemplos ou fixtures.**

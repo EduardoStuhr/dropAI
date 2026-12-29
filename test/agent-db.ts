@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 export function sandbox() {
   const db = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 8; i++)
+  for (let i = 1; i <= 9; i++)
     db.exec(readFileSync("migrations/000" + i + ".sql", "utf8"));
   db.exec(
     "UPDATE operators SET cap=500000;UPDATE engine_config SET daily=500000,monthly=500000,calls=100;UPDATE records SET value=json_set(value,'$.level',2) WHERE name='control'",

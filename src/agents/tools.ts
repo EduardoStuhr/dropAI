@@ -4,7 +4,7 @@ import { calculate, demos } from "../economics.ts";
 import { repo } from "../db.ts";
 import { shopRows, shopStatus } from "../shop-store.ts";
 import type { Shop } from "../shopify.ts";
-import { cachedCJ, publicCJ, points } from "../cj.ts";
+import { cachedCJ, publicCJ } from "../cj.ts";
 import type { Row } from "../core.ts";
 import { risky } from "../provider.ts";
 
@@ -201,13 +201,7 @@ export async function handle(e: Shop & { DB: D1Database }, t: Row, call: Row) {
       };
     }
     case "supplier": {
-      const checks = (
-        await Promise.all(
-          (Object.keys(points) as (keyof typeof points)[]).map(async (k) =>
-            publicCJ(await cachedCJ(e, k)),
-          ),
-        )
-      ).filter(Boolean);
+      const checks = [publicCJ(await cachedCJ(e, "variant"))].filter(Boolean);
       return {
         ...source,
         origin: checks.length ? "CJ • cache de 15 min" : "CJ indisponível",

@@ -1,3 +1,4 @@
+import { ownerCJ, type CJBindings } from "./cj-auth.ts";
 import { simulate } from "./sim/api.ts";
 import { marketing } from "./marketing/api.ts";
 import { designReview } from "./studio/decide.ts";
@@ -10,7 +11,7 @@ import { agents, analyze, validateFeed, type Data, type Row } from "./core.ts";
 import { batchShop, shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind, ReadError } from "./shopify.ts";
 import { enabled, shopGate, qa, type Runtime } from "./agents/runtime.ts";
-interface Env extends Runtime, IdentityBindings {
+interface Env extends Runtime, IdentityBindings, CJBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
@@ -374,8 +375,10 @@ async function route(r: Request, e: Env) {
       e.AI_ROTATED === "true" &&
       e.AI_SPEND_CONFIRMED === "true"
     );
+    const { CJ_API_KEY, CJ_VAULT_KEY, ...rest } = e;
+    const cjVault = access && titular ? ownerCJ(e) : undefined;
     return engine(
-      { ...e, legacyLocked },
+      { ...rest, legacyLocked, cjVault },
       post ? b : null,
       u.searchParams,
       titular,

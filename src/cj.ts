@@ -3,7 +3,7 @@ import type { Row } from "./core.ts";
 
 // One pre-approved PUBLIC reference from research.ts. No arbitrary search or destinations.
 const sku = "CJGJ1734054-Gray";
-const root = "https://developers.cjdropshipping.com/api2.0/v1/";
+export const root = "https://developers.cjdropshipping.com/api2.0/v1/";
 export interface CJ {
   CJ_ACCESS_TOKEN?: string;
   CJ_TOKEN_EXPIRES_AT?: string;
@@ -45,6 +45,45 @@ export function cjPolicy(e: CJ) {
   };
 }
 export class CJError extends Error {}
+export async function cjJSON(response: Response, max: number) {
+  if (response.status === 429)
+    throw new CJError("Limite de frequência ou pontos CJ");
+  if ([401, 403].includes(response.status))
+    throw new CJError("Acesso CJ recusado");
+  if (
+    !response.ok ||
+    response.redirected ||
+    !response.body ||
+    Number(response.headers.get("content-length") || 0) > max
+  )
+    return invalid();
+  const reader = response.body.getReader(),
+    data = new Uint8Array(max);
+  let n = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (n + value.length > max) return invalid();
+      data.set(value, n);
+      n += value.length;
+    }
+    const json = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(data.subarray(0, n)),
+    );
+    if (json?.code === 1600014)
+      throw new CJError("CJ suspensa • reativação manual");
+    if (json?.code === 429) throw new CJError("Limite de pontos CJ");
+    if (json?.code !== 200 || json.result !== true || json.success === false)
+      return invalid();
+    return json.data;
+  } catch (err) {
+    if (err instanceof CJError) throw err;
+    return invalid();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
 const invalid = (): never => {
   throw new CJError("Resposta CJ incompatível");
 };
@@ -144,16 +183,14 @@ function normalize(k: Kind, data: any, vid?: string) {
         route: "CN-BR",
         qty: 1,
         zip: null,
-        options: data
-          .slice(0, 10)
-          .map((x) => ({
-            freight: money(x.logisticPrice),
-            days:
-              typeof x.logisticAging === "string" &&
-              /^[0-9 -]{1,16}$/.test(x.logisticAging)
-                ? x.logisticAging
-                : null,
-          })),
+        options: data.slice(0, 10).map((x) => ({
+          freight: money(x.logisticPrice),
+          days:
+            typeof x.logisticAging === "string" &&
+            /^[0-9 -]{1,16}$/.test(x.logisticAging)
+              ? x.logisticAging
+              : null,
+        })),
       };
   }
 }
@@ -167,10 +204,12 @@ export async function readCJ(
   k: Kind,
   id: string,
   send: typeof fetch = fetch,
+  variantOnly = false,
 ) {
   const policy = cjPolicy(e),
     { stmt } = repo(e);
   if (
+    (variantOnly && k !== "variant") ||
     !Object.hasOwn(points, k) ||
     !policy.ready ||
     points[k] > policy.single ||
@@ -209,6 +248,7 @@ export async function readCJ(
   const claim = await stmt(
     `INSERT OR IGNORE INTO supplier_reads(id,scope,day,points,started,state)
  SELECT ?,?,?,?,?,'pending' WHERE ${scopeLive}
+ ${variantOnly ? "AND NOT EXISTS(SELECT 1 FROM cj_auth WHERE state='pending' OR started>? OR finished>?)" : ""}
  AND ?+(SELECT coalesce(sum(points),0) FROM supplier_reads WHERE day=?)<=?
  AND NOT EXISTS(SELECT 1 FROM supplier_reads WHERE started>? OR (scope=? AND ((state='pending' AND started>?) OR (state='complete' AND started>?))))`,
     id,
@@ -216,6 +256,7 @@ export async function readCJ(
     day,
     points[k],
     now,
+    ...(variantOnly ? [now - 1100, now - 1100] : []),
     points[k],
     day,
     policy.daily,
@@ -246,15 +287,8 @@ export async function readCJ(
             })
           : undefined,
     });
-    if (response.status === 429)
-      throw new CJError("Limite de frequência ou pontos CJ");
-    if ([401, 403].includes(response.status))
-      throw new CJError("Acesso CJ recusado");
-    const json = await response.json<Row>();
-    if (json.code === 1600014)
-      throw new CJError("CJ suspensa • reativação manual");
-    if (json.code === 429) throw new CJError("Limite de pontos CJ");
-    if (!response.ok || json.code !== 200 || json.result !== true)
+    const payload = await cjJSON(response, 131072);
+    if (variantOnly && (!Array.isArray(payload) || payload.length !== 1))
       return invalid();
     const data = {
       source: "CJ API 2.0",
@@ -263,12 +297,12 @@ export async function readCJ(
       observed: now,
       unit: "centavos USD",
       status: "Referência sem cotação ou aprovação",
-      ...normalize(k, json.data, vid),
+      ...normalize(k, payload, vid),
     };
     const saved = await stmt(
       "UPDATE supplier_reads SET state='complete',summary=? WHERE id=? AND state='pending' AND " +
         scopeLive,
-      JSON.stringify(data),
+      JSON.stringify(variantOnly ? publicCJ(data) : data),
       id,
     ).run();
     if (!saved.meta.changes) throw new CJError("Pausa ativa");

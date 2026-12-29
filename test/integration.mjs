@@ -1,10 +1,12 @@
+import { ownerCJ } from "../src/cj-auth.ts";
+import { settings } from "./access-fixtures.mjs";
 import { activationHTTP, responseFixture } from "./activation.mjs";
 import { simulateHTTP } from "./sim-http.mjs";
 // All data, tokens, webhook signatures and API responses are synthetic.
 // A fresh local workerd + D1 directory is destroyed in finally, including on failures.
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "esbuild";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -907,17 +909,48 @@ try {
     await activationHTTP(t, DB, post, a, v, local, host);
     assert.equal(outbound, 0);
   });
+  await test("05B.5 • envelope sintético preenchido antes do backup D1", async () => {
+    // The preceding synthetic variant read shares the 1 QPS fence.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const deadline = new Date(Date.now() + 86400000).toISOString();
+    const vault = ownerCJ(
+      {
+        ...settings().env,
+        DB,
+        CJ_AUTH_ENABLED: "true",
+        CJ_ROTATED: "true",
+        CJ_API_KEY: randomUUID(),
+        CJ_VAULT_KEY: randomBytes(32).toString("base64"),
+      },
+      async () =>
+        Response.json({
+          code: 200,
+          result: true,
+          data: {
+            accessToken: randomUUID(),
+            refreshToken: randomUUID(),
+            accessTokenExpiryDate: deadline,
+            refreshTokenExpiryDate: deadline,
+          },
+        }),
+    );
+    const id = randomUUID();
+    await vault.change("prepareCJ", id, "issue");
+    await vault.change("confirmCJ", id, "issue");
+    assert.equal((await vault.status()).last.state, "complete");
+  });
 } finally {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 22 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 23 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],
       { cwd: folder, encoding: "utf8" },
     );
     assert.match(output, /Restauração local verificada/);
+    assert.match(output, /'cj_auth': 1/);
     console.log(output.trim());
   });
 } finally {
