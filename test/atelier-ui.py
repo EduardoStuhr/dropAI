@@ -152,6 +152,17 @@ def exercise(browser, width):
         assert [x["decision"] for x in bodies[before:]]==["review","revoke"]
         assert all(set(x)=={"id","edition","version","stage","decision"} for x in bodies[before:])
         verify("procedures")
+        before=len(bodies)
+        button("Consultar metadados de pedidos").click()
+        expect(p.locator(".orderMeta")).to_have_count(2)
+        expect(p.get_by_text("Teste Shopify • excluído",exact=False)).to_be_visible()
+        expect(p.get_by_text("Indeterminado • conferir no Admin e gateway",exact=False)).to_be_visible()
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert "gid://" not in p.locator(".orderPreview").inner_text()
+        assert set(bodies[before])=={"op","id","confirmation"}
+        button("Atualizar checklist").click()
+        expect(p.locator(".orderPreview")).to_have_count(0)
+        print("PASS",width,"leitura pontual sintética, teste excluído, indefinido e limpeza")
         nav("Prontidão")
         expect(p.get_by_text("NO-GO",exact=True)).to_be_visible()
         expect(p.locator(".audit10 details")).to_have_count(15)
@@ -172,7 +183,7 @@ def exercise(browser, width):
             button("Exportar JSON").click()
         audit=json.loads(file.value.path().read_text())
         assert audit["verdict"]=="NO-GO" and audit["release"] is False
-        assert len(audit["profiles"])==10 and len(audit["areas"])==15 and len(bodies)==before+2
+        assert len(audit["profiles"])==10 and len(audit["areas"])==15 and len(bodies)==before+1
         assert not errors,errors
         nav("Mesa e tech")
         expect(p.get_by_text("Sem rascunhos vinculados",exact=False)).to_be_visible()

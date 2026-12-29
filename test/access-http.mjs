@@ -9,6 +9,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { calendar } from "../src/marketing/plan.ts";
 import { pair, settings } from "./access-fixtures.mjs";
+import { fixture as orderFixture, graphql as orderGraphql } from "./order-read-fixture.ts";
+import { recentOrders } from "../src/operations/orders-read.ts";
 import { nationalFixture } from "./desk-fixture.ts";
 
 export async function accessHTTP(migrations) {
@@ -47,6 +49,8 @@ export async function accessHTTP(migrations) {
     bc = 0;
   let issued = 0,
     reads = 0;
+  const orderId=randomUUID(), orderSecret=randomUUID(), orderToken=randomUUID();
+  let orderCalls=0;
   const clean = (text) => {
     for (const s of [
       apiKey,
@@ -54,7 +58,7 @@ export async function accessHTTP(migrations) {
       accessToken,
       refreshToken,
       extra,
-      env.ACCESS_OWNER_EMAIL,
+      env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken,
     ])
       assert.ok(!text.includes(s));
   };
@@ -96,10 +100,29 @@ export async function accessHTTP(migrations) {
         SHOP_CLIENT_ID: randomUUID(),
         SHOP_SECRET: randomUUID(),
         SHOP_READ_ENABLED: "false",
+        SHOP_ORDERS_READ_ENABLED: "true",
+        SHOP_ORDERS_PROTECTED_APPROVED: "true",
+        SHOP_ORDERS_CLIENT_ID: orderId, SHOP_ORDERS_SECRET: orderSecret,
         SHOP_ROTATED: "true",
         SHOP_SCOPE_CONFIRMED: "true",
       },
       outboundService: async (req) => {
+        if(req.url === "https://isolated.myshopify.com/admin/oauth/access_token" && req.method==="POST"){
+          const form=new URLSearchParams(await req.text());
+          assert.equal(form.get("client_id"),orderId);
+          assert.equal(form.get("client_secret"),orderSecret);
+          assert.equal(form.get("grant_type"),"client_credentials");
+          orderCalls++;
+          return Response.json({access_token:orderToken,expires_in:86400,scope:"read_orders"});
+        }
+        if(req.url === "https://isolated.myshopify.com/admin/api/2026-10/graphql.json" && req.method==="POST" && req.headers.get("X-Shopify-Access-Token")===orderToken){
+          const {query}=await req.json();
+          orderCalls++;
+          if(query==="query OrderReadScopes{currentAppInstallation{accessScopes{handle}}}") return orderGraphql({currentAppInstallation:{accessScopes:[{handle:"read_orders"}]}});
+          assert.equal(query,recentOrders);
+          return orderGraphql(orderFixture());
+        }
+
         if (
           req.url === env.ACCESS_TEAM_DOMAIN + "/cdn-cgi/access/certs" &&
           req.method === "GET" &&
@@ -269,7 +292,7 @@ export async function accessHTTP(migrations) {
         for (const v of [
           jwt,
           env.ACCESS_OWNER_SUB,
-          env.ACCESS_OWNER_EMAIL,
+          env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken,
           env.ACCESS_AUD,
           env.ACCESS_TEAM_DOMAIN,
         ])
@@ -853,6 +876,29 @@ export async function accessHTTP(migrations) {
       const planState=await(await request(proc,jwt,session)).json();
       assert.equal(planState.orders,null);
       assert.equal(planState.steps[0].reviewed,true);
+      assert.deepEqual(planState.orderRead,{configured:true,current:null,automatic:false});
+      const readOrders={op:"readOrders",id:randomUUID(),confirmation:"READ_ORDER_METADATA_ONCE"};
+      assert.equal((await request(proc,"",session,readOrders)).status,403);
+      assert.equal((await request(proc,jwt,"",readOrders)).status,401);
+      assert.equal((await request(proc,jwt,session,readOrders,"https://example.invalid")).status,403);
+      assert.equal(orderCalls,0);
+      await db.prepare("UPDATE records SET value=json_set(value,'$.paused',json('false'),'$.scheduled',json('false')) WHERE name='control'").run();
+      const orderRes=await request(proc,jwt,session,readOrders);
+      assert.equal(orderRes.status,200);
+      const orderRaw=await orderRes.text();
+      clean(orderRaw);
+      assert.ok(!orderRaw.includes("gid://")&&!orderRaw.includes("900000"));
+      const orderData=JSON.parse(orderRaw);
+      assert.equal(orderData.rows.length,2);
+      assert.ok(orderData.rows.every(x=>x.revenueEligible===false&&x.dispatchEligible===false&&x.paymentVerified===false));
+      assert.equal(orderData.revenue,null);
+      assert.equal(orderCalls,3);
+      assert.equal((await request(proc,jwt,session,readOrders)).status,429);
+      assert.equal(orderCalls,3);
+      const orderState=await(await request(proc,jwt,session)).json();
+      assert.equal(orderState.orders,null);
+      assert.equal(orderState.orderRead.current,null);
+
       const validation="/api/eligibility";
       const result=await request(validation,jwt,session);
       assert.equal(result.status,200);

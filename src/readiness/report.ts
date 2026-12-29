@@ -252,7 +252,7 @@ export async function report(e: Runtime, enabled: boolean) {
         snapshot +
         ". Pedidos não integrados.",
       "Dot",
-      "Revalidar retrato e escopos somente leitura antes de uso. Não solicitar read_orders.",
+      "Manter catálogo separado; leitura pontual de pedidos exige autorização de dados protegidos nível 1 e app distinto read_orders. Nenhuma integração de pedidos, receita ou expedição comprovada.",
       "Acesso",
       "Parcial",
     ),

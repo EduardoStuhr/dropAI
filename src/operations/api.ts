@@ -3,15 +3,26 @@ import { repo } from "../db.ts";
 import { live, type Store } from "../sources/registry.ts";
 import { check, exact, uuid } from "../sources/readers.ts";
 import { edition, procedures } from "./protocol.ts";
-type Env = Store & { AGENT_ENV?: string; QA_ACCESS_AUTH_ENABLED?: string };
+import {
+  orderRead,
+  ordersConfigured,
+  type OrderBindings,
+} from "./orders-read.ts";
+type Env = Store & OrderBindings;
 const reply = (v: Row, status = 200) =>
   Response.json(v, {
     status,
     headers: { "Cache-Control": "private, no-store" },
   });
-export async function operations(e: Env, b: Row | null, owner: boolean) {
+export async function operations(
+  e: Env,
+  b: Row | null,
+  owner: boolean,
+  send: typeof fetch = fetch,
+) {
   if (!owner || e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true")
     return reply({ error: "Checklist exclusivo do titular no QA." }, 403);
+  if (b?.op === "readOrders") return orderRead(e, b, owner, send);
   const { stmt, limit } = repo(e);
   try {
     if (!b) {
@@ -29,6 +40,11 @@ export async function operations(e: Env, b: Row | null, owner: boolean) {
         orders: null,
         integrated: false,
         transaction: false,
+        orderRead: {
+          configured: ordersConfigured(e),
+          current: null,
+          automatic: false,
+        },
         steps: Object.entries(procedures).map(([stage, s]) => {
           const history = all.filter((r) => r.stage === stage).slice(0, 5);
           return {
