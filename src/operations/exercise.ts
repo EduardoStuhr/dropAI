@@ -204,6 +204,8 @@ export function trainingBoundary(actor: string) {
       "Pedido de teste Shopify, Pago, item não comercial, não processado. Nenhuma receita ou expedição.",
     instruction,
     required: requirements.map(([, text]) => text),
+    gubo: "Catálogo sandbox da própria marca: disponibilidade booleana e preço de referência não comprovam reserva. CEP de cenário sem frete exige bloqueio e revisão humana. Não criar pedido, pagar, movimentar carteira, emitir fiscal ou confirmar produção; nenhum fornecedor homologado.",
+
     retry:
       "não repetir duplicata; resultado incerto exige conciliação na origem, chave idempotente estável e revisão humana",
     revenue: false,

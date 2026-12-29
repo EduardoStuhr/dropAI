@@ -2,6 +2,7 @@ name: dropAI offline checks
 on:
   pull_request:
     branches:
+      - feat/11-5-operational-safeguards
       - feat/11-4-pix-order-training
       - feat/11-3-order-read-preparation
       - feat/11-2-national-supplier-evidence

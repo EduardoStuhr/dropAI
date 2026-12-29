@@ -1,6 +1,7 @@
 import { desk } from "./desk/registry.ts";
 import { readiness } from "./readiness/api.ts";
 import { operations } from "./operations/api.ts";
+import type { GuboBindings } from "./operations/gubo.ts";
 import type { OrderBindings } from "./operations/orders-read.ts";
 import { editorial } from "./editorial/api.ts";
 import { atelier } from "./atelier/api.ts";
@@ -17,7 +18,8 @@ import { agents, type Row } from "./core.ts";
 import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
-interface Env extends Runtime, IdentityBindings, CJBindings, OrderBindings {
+interface Env
+  extends Runtime, IdentityBindings, CJBindings, OrderBindings, GuboBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
@@ -349,6 +351,7 @@ async function route(r: Request, e: Env) {
       CJ_VAULT_KEY,
       SHOP_ORDERS_CLIENT_ID,
       SHOP_ORDERS_SECRET,
+      GUBO_TEST_API_KEY,
       ...rest
     } = e;
     const vault = access && titular ? ownerCJ(e) : undefined;
@@ -450,7 +453,8 @@ export default {
   async scheduled(_event: ScheduledController, e: Env) {
     if (e.AGENT_ENV === "qa") return;
     if (!laboratory(e) || _event.cron !== "15 10 * * *") {
-      await tick({ ...e, legacyLocked: true }, true);
+      const { GUBO_TEST_API_KEY, ...runtime } = e;
+      await tick({ ...runtime, legacyLocked: true }, true);
       return;
     }
     // Backward compatibility for the original once-a-day research trigger.
