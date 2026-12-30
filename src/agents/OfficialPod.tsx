@@ -66,6 +66,12 @@ export function OfficialPod({ catalog: c, locked, act }: Row) {
           Última ação · {c.last.op} · {c.last.phase} · {date(c.last.at)}
         </p>
       )}
+      <p>
+        A Gubo recomenda sincronizar o catálogo uma vez por dia. Nunca consultar
+        a cada pedido. Uma atualização excepcional exige autorização específica
+        para cotação. Cinco minutos são o intervalo técnico mínimo entre
+        tentativas.
+      </p>
       {c.enabled ? (
         <button
           disabled={locked}
@@ -82,9 +88,8 @@ export function OfficialPod({ catalog: c, locked, act }: Row) {
       ) : (
         c.nextCatalog && (
           <p>
-            Limite de uma leitura a cada cinco minutos.{" "}
             {c.nextCatalog > now
-              ? "Próxima janela em " + date(c.nextCatalog)
+              ? "Limite técnico até " + date(c.nextCatalog)
               : "Atualize o painel para conferir autorização e pausa."}
           </p>
         )
@@ -183,21 +188,37 @@ export function OfficialPod({ catalog: c, locked, act }: Row) {
       <details>
         <summary>IRIS · Trocas e emissão fiscal · 30/12/2026</summary>
         <p>
-          Na revenda, a marca responde pelo atendimento e pelas desistências do
-          comprador. Para defeitos, abrir chamado com provas em até 30 dias da
-          entrega e aguardar autorização antes de devolver.
-        </p>
-        <p>
-          Na integração, a marca emite a nota de venda ao consumidor. A Gubo
+          A marca atende o cliente final e emite a nota fiscal de venda.
+          Também responde por trocas, devoluções e arrependimento. A Gubo
           documenta a operação com a marca e a remessa. Validar o enquadramento
           com a contabilidade.
         </p>
+        <p>
+          Prazos do parceiro para abrir chamado na Gubo com provas do pedido.
+          Os direitos do consumidor permanecem preservados.
+        </p>
+        <ul>
+          <li>
+            Avaria de transporte ou falta de peças — até 7 dias corridos da
+            entrega no destino. Incluir fotos do conteúdo, da embalagem e da
+            etiqueta do pacote.
+          </li>
+          <li>
+            Defeito — até 30 dias da entrega no destino. Incluir fotos e vídeo
+            da peça, do defeito e da etiqueta interna.
+          </li>
+        </ul>
+        <p>
+          Se a Gubo exigir a peça para análise, devolver em até 10 dias corridos
+          da solicitação pelo meio indicado. Sem devolução no prazo, o chamado
+          é encerrado sem reposição.
+        </p>
         <a
-          href="https://gubo.com.br/termos"
+          href="https://gubo.com.br/termos?doc=termos-de-uso"
           target="_blank"
           rel="noopener noreferrer"
         >
-          Termos de uso §§ 7–8
+          Termos de uso §§ 4.6, 6.7 e 8.2–8.4
         </a>
         {" · "}
         <a

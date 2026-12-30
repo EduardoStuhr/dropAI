@@ -11,6 +11,23 @@ import { pathToFileURL } from "node:url";
 
 import { launchProjection } from "../src/editorial/launch.ts";
 import { screenVariants } from "../src/operations/variant-research.ts";
+test("51 • IRIS e guia distinguem os prazos do parceiro e a frequência do catálogo", () => {
+  for (const path of ["src/agents/OfficialPod.tsx", "GUBO-51.md"]) {
+    const text = readFileSync(path, "utf8").replace(/\s+/g, " ");
+    for (const clause of [
+      "Avaria de transporte ou falta de peças — até 7 dias corridos da entrega no destino",
+      "Defeito — até 30 dias da entrega no destino",
+      "Se a Gubo exigir a peça para análise, devolver em até 10 dias corridos da solicitação",
+      "A marca atende o cliente final e emite a nota fiscal de venda",
+      "https://gubo.com.br/termos?doc=termos-de-uso",
+      "sincronizar o catálogo uma vez por dia. Nunca consultar a cada pedido.",
+      "Uma atualização excepcional exige autorização específica para cotação.",
+      "Cinco minutos são o intervalo técnico mínimo entre tentativas",
+    ])
+      assert.ok(text.includes(clause), path + " • " + clause);
+  }
+});
+
 test("Triagem e agenda • confirmação, fluxo local e expiração", async () => {
   const result = await build({
     stdin: {
@@ -102,6 +119,11 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       production(true,2,false,pod);await tick();
       if(!find("Cotar frete").disabled)return;
       production(false,2,false,pod);await tick();
+      const iris=Array.from(document.querySelectorAll("summary")).find(x=>x.innerText.includes("IRIS · Trocas"));
+      iris.click();await tick();
+      const terms=iris.parentElement.innerText;
+      if(!["7 dias corridos","30 dias da entrega","10 dias corridos","nota fiscal de venda"].every(t=>terms.includes(t))||!fits())return;
+      iris.click();
       const quote=find("Cotar frete");quote.focus();
       if(document.activeElement!==quote||!document.body.innerText.includes("LAB-B")||!fits())return;
       window.confirm=()=>false;quote.click();if(requests.length!==2)return;
