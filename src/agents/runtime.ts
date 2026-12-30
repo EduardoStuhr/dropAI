@@ -1,3 +1,11 @@
+import {
+  researchSubjects,
+  researchTopic,
+  isResearch,
+  researchSession,
+  analyzeResearch,
+  summarizeResearch,
+} from "./research.ts";
 import { live } from "../control.ts";
 import { edition } from "./skills.ts";
 import { comparison } from "../desk/registry.ts";
@@ -42,6 +50,8 @@ export type Runtime = Lab &
     cjVault?: Pick<ReturnType<typeof ownerCJ>, "status" | "change" | "variant">;
     DB: D1Database;
     AI_ASSISTED_ENABLED?: string;
+    QA_RESEARCH_DAY?: string;
+    QA_RESEARCH_USD?: string;
     AI_ROTATED?: string;
     AI_SPEND_CONFIRMED?: string;
     SHOP_ROTATED?: string;
@@ -91,19 +101,24 @@ async function record(
 }
 export async function readiness(e: Runtime, authorized: boolean) {
   const { stmt } = repo(e);
-  const [checks, shop, cjUsed, probe, latest, rounds] = await Promise.all([
-    stmt("SELECT * FROM provider_checks").all<Row>(),
-    shopStatus(e),
-    stmt(
-      "SELECT coalesce(sum(points),0) n FROM supplier_reads WHERE day=? AND scope NOT LIKE 'L1:%'",
-      new Date().toISOString().slice(0, 10),
-    ).first<number>("n"),
-    stmt("SELECT 1 WHERE " + oneShot).first(),
-    cachedCJ(e, "variant"),
-    stmt(
-      "SELECT task,charge,reserved,inputs,outputs,status,model FROM ledger WHERE task LIKE '%:2' ORDER BY created DESC LIMIT 80",
-    ).all<Row>(),
-  ]);
+  const [checks, shop, cjUsed, probe, latest, rounds, researchTasks] =
+    await Promise.all([
+      stmt("SELECT * FROM provider_checks").all<Row>(),
+      shopStatus(e),
+      stmt(
+        "SELECT coalesce(sum(points),0) n FROM supplier_reads WHERE day=? AND scope NOT LIKE 'L1:%'",
+        new Date().toISOString().slice(0, 10),
+      ).first<number>("n"),
+      stmt("SELECT 1 WHERE " + oneShot).first(),
+      cachedCJ(e, "variant"),
+      stmt(
+        "SELECT task,charge,reserved,inputs,outputs,status,model FROM ledger WHERE task LIKE '%:2' ORDER BY created DESC LIMIT 80",
+      ).all<Row>(),
+      stmt(
+        "SELECT actor,mode,kind,result FROM tasks WHERE state='Concluída' AND mode='Pesquisa' AND input_policy=? AND result IS NOT NULL ORDER BY updated DESC LIMIT 200",
+        policy(e),
+      ).all<Row>(),
+    ]);
   const sync = await syncState(
     e,
     authorized,
@@ -130,6 +145,9 @@ export async function readiness(e: Runtime, authorized: boolean) {
     choices,
     descriptions,
     rates,
+    researchSubjects,
+    researchProgress: summarizeResearch(researchTasks.results),
+    researchSession: authorized ? researchSession(e) : null,
     rounds: rounds.results,
     checks: checks.results.filter(
       (x) => laboratory(e) || x.origin === "Externo • QA",
@@ -176,6 +194,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
 }
 export const commands = [
   "stage",
+  "reviewResearch",
   "execute",
   "distribute",
   "abort",
@@ -184,7 +203,7 @@ export const commands = [
   "confirmCJ",
   "probeShop",
 ];
-type Reserve = (round: number) => string;
+type Reserve = (round: number, research?: boolean) => string;
 // Manual, individually approved actions use the same tasks, ledger and transitions as the queue.
 // No auto-dispatch from a provider response. Only D1 reads can run inside function calling.
 export async function manual(
@@ -278,7 +297,8 @@ export async function manual(
               (web
                 ? webActors.includes(b.actor) &&
                   typeof b.subject === "string" &&
-                  Object.hasOwn(questions, b.subject)
+                  (Object.hasOwn(questions, b.subject) ||
+                    researchTopic(b.subject)?.actor === b.actor)
                 : b.subject === ""),
       );
       ensure(
@@ -291,7 +311,8 @@ export async function manual(
           ? "web:" + b.subject
           : b.mode;
       const goal = web
-        ? "Fontes públicas sobre " + questions[b.subject]
+        ? "Fontes públicas sobre " +
+          (researchTopic(b.subject)?.label || questions[b.subject])
         : probe
           ? "Verificação textual única"
           : b.goal;
@@ -328,6 +349,55 @@ export async function manual(
         );
       return reply({ run: id });
     }
+    if (op === "reviewResearch") {
+      ensure(
+        qa(e) &&
+          uuid.test(id) &&
+          exact(b, ["op", "id", "sourceId"]) &&
+          typeof b.sourceId === "string" &&
+          /^[a-f0-9-]{36}:0$/.test(b.sourceId),
+        "Revisão de pesquisa indisponível",
+      );
+      const input = await stmt(
+        "SELECT * FROM tasks WHERE id=? AND input_policy=? AND state='Concluída' AND mode='Pesquisa'",
+        b.sourceId,
+        source,
+      ).first<Row>();
+      ensure(input && isResearch(input), "Origem da pesquisa ausente");
+      const observations = JSON.parse(input.result).research?.observations;
+      ensure(
+        Array.isArray(observations) && observations.length <= 4,
+        "Observações indisponíveis",
+      );
+      const result = {
+        answer:
+          "APOLLO · análise local das lacunas. Sem cálculo de margem confirmada.",
+        verdict: "sem_prova",
+        sources: [],
+        items: [],
+        origin: origin(e),
+        observedAt: now,
+        reviewOf: b.sourceId,
+        apolloResearch: analyzeResearch(observations),
+      };
+      const write = await stmt(
+        `INSERT OR IGNORE INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market,input_policy,result)
+        SELECT ?,?,'APOLLO','Titular','Revisão de pesquisa pública','research:review','Local',2,'[]',?,?,?,'Concluída',?,'Brasil','${source}',?
+        WHERE ${live} AND EXISTS(SELECT 1 FROM operators WHERE name='APOLLO' AND enabled)
+        AND NOT EXISTS(SELECT 1 FROM tasks WHERE input_policy=? AND kind='research:review' AND json_extract(result,'$.reviewOf')=?)`,
+        id + ":0",
+        id,
+        now,
+        now,
+        now + 3600000,
+        now,
+        JSON.stringify(result),
+        source,
+        b.sourceId,
+      ).run();
+      ensure(write.meta.changes, "Já revisada ou perfil indisponível");
+      return reply({ run: id });
+    }
     const t = await stmt(
       `SELECT * FROM tasks WHERE id=? AND ${restricted}`,
       id,
@@ -336,7 +406,18 @@ export async function manual(
       t && t.input_policy === source && now < t.deadline,
       "Etapa ausente ou expirada",
     );
-    const l = limits(e);
+    const baseline = limits(e);
+    const session = isResearch(t) ? researchSession(e, now) : null;
+    const l = session
+      ? {
+          ...baseline,
+          daily: session.cap,
+          model: session.cap,
+          run: session.cap,
+          task: session.cap,
+          web: session.cap,
+        }
+      : baseline;
     if (op === "distribute") {
       ensure(
         exact(b, ["op", "id"]) &&
@@ -405,8 +486,14 @@ export async function manual(
         e.AI_RUN_USD &&
         e.AI_MODEL_USD &&
         (!web || (l.search && l.web >= b.cap)) &&
-        Math.min(operator.cap, l.task, l.run, l.model, l.daily, l.monthly) >=
-          b.cap,
+        Math.min(
+          session ? session.cap : operator.cap,
+          l.task,
+          l.run,
+          l.model,
+          l.daily,
+          l.monthly,
+        ) >= b.cap,
       "Teto ou ferramenta bloqueada",
     );
     const focused = t.kind === "bench:mesa" && source === "live-v1";
@@ -463,6 +550,11 @@ export async function manual(
     ensure(claim.meta.changes, "Ocupado, já processado ou pausado");
     let sent = false;
     const guard = async () => {
+      if (session)
+        ensure(
+          researchSession(e)?.day === session.day,
+          "Sessão de pesquisa expirada",
+        );
       if (focused)
         ensure(
           JSON.stringify(benchmark) === JSON.stringify(await comparison(e)),
@@ -496,7 +588,8 @@ export async function manual(
         async () => {
           const today = day();
           const result = await stmt(
-            reserveFor(n) + (t.mode === "Sonda" ? " AND " + oneShot : ""),
+            reserveFor(n, !!session) +
+              (t.mode === "Sonda" ? " AND " + oneShot : ""),
             id,
             t.run,
             t.actor,
@@ -515,6 +608,7 @@ export async function manual(
             l.model,
             l.web,
             l.task,
+            ...(session ? [session.cap, session.day] : []),
           ).run();
           ensure(
             result.meta.changes,
