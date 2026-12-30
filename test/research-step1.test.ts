@@ -25,14 +25,33 @@ const observation = {
   evidence: "Organizador Flex FX-2 Marca Exemplo Brasil em estoque R$ 19,90.",
 };
 function response(rows: any[] = [observation]) {
-  const text = JSON.stringify({ observations: rows });
+  const text =
+    rows
+      .map((r) =>
+        ("name" in r
+          ? [
+              "P",
+              r.name,
+              r.supplier,
+              r.sku ?? "-",
+              r.origin,
+              r.availability,
+              r.priceKind,
+              r.price ?? "-",
+              r.evidence,
+              ...(r.source ? [r.source] : []),
+            ]
+          : ["F", r.supplier, r.origin, r.evidence]
+        ).join("|"),
+      )
+      .join("\n") || "SEM_FONTES";
   const annotations = rows.map((r) => {
-    const at = text.indexOf(JSON.stringify(r.evidence));
+    const at = text.indexOf(r.evidence);
     return {
       type: "url_citation",
       url: "https://example.com/catalogo/organizador",
-      start_index: at + 1,
-      end_index: at + JSON.stringify(r.evidence).length - 1,
+      start_index: at,
+      end_index: at + r.evidence.length,
     };
   });
   return {
@@ -309,7 +328,7 @@ const atlas = { actor: "ATLAS", mode: "Pesquisa", kind: "web:nacionais-pod" };
 function batch(action = "search", bills = 2) {
   const supplier = {
     supplier: "Fornecedor Exemplo",
-    origin:"nacional_declarado",
+    origin: "nacional_declarado",
     evidence: "Fornecedor Exemplo oferece produção sob demanda no Brasil.",
   };
   const v: any = response([supplier]);
@@ -328,9 +347,7 @@ function batch(action = "search", bills = 2) {
   });
   const part = v.output.at(-1).content[0];
   const marker = "([example.com](https://example.com/catalogo/organizador))";
-  part.text = JSON.stringify({
-    observations: [{ ...supplier, evidence: supplier.evidence + " " + marker }],
-  });
+  part.text += " " + marker;
   const start = part.text.indexOf(marker);
   Object.assign(part.annotations[0], {
     start_index: start,
@@ -447,7 +464,7 @@ test("Etapa 1 · telemetria opcional ausente retém reserva, anomalia bloqueia e
 test("Etapa 1 · nenhum crédito de evidência para ações ou citações inválidas e duplicadas", async () => {
   for (const change of [
     (v: any, p: any, a: any) => a.end_index--,
-    (v: any, p: any, a: any) => (a.start_index = p.text.indexOf("evidence")),
+    (v: any, p: any, a: any) => (a.start_index = p.text.indexOf("Fornecedor")),
     (v: any, p: any, a: any) => (a.url = "https://different.example/other"),
     (v: any, p: any, a: any) => p.annotations.push({ ...a }),
     (v: any, p: any, a: any) =>
@@ -599,7 +616,7 @@ function offlineTask(item = observation, now = Date.now()) {
     }),
   };
 }
-test("1.2 · fichas locais, vigência conservadora e lote inteiro em quarentena por incoerência", () => {
+test("1.8 · fichas locais, vigência conservadora e lote inteiro em quarentena por incoerência", () => {
   const now = Date.now(),
     t = offlineTask(observation, now);
   assert.equal(checkedBatch(t, true, now).length, 1);
@@ -627,7 +644,7 @@ test("1.2 · fichas locais, vigência conservadora e lote inteiro em quarentena 
     assert.equal(dossiers([invalid], true, now).held, 1);
   }
 });
-test("1.2 · revisões com SKU exato, preços separados por tipo e conflito sem aprovação", () => {
+test("1.8 · revisões com SKU exato, preços separados por tipo e conflito sem aprovação", () => {
   const x = offlineTask(),
     y = offlineTask({
       ...observation,

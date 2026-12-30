@@ -1,5 +1,38 @@
 # Etapa 1 — pesquisa pública executada pelos agentes do DropAI
 
+## Contrato vigente dos lotes públicos · text-v1
+
+Correção incremental sobre `3ef391cbf61dc164d2bc47b21d9acbfedbee6029` (#40). As notas do #40 sobre JSON descrevem a versão anterior. Segundo o relato da homologação, a chamada do ATLAS teve uma busca faturável e quatro descartes por falta de citação própria. O caminho do parser é compatível com zero anotações processadas. Não se recuperou a saída do modelo. Não se sabe por que as citações faltaram, nem se as observações eram verdadeiras. Os registros anteriores não são reprocessados.
+
+**Contrato externo.** A [referência de Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) admite saída de texto. O [guia de busca](https://developers.openai.com/api/docs/guides/tools-web-search) distingue as anotações de citação da lista de fontes consultadas e define intervalos com fim exclusivo. Consultados em 29/12/2026. A documentação não garante uma citação por linha nem atribui a falta de anotações ao formato anterior.
+
+Só os lotes predefinidos de ATLAS, TITAN e MERCURY enviam `text.format.type=text` e `include=["web_search_call.action.sources"]`. A configuração é conferida antes de reservar. Sem tentativa alternativa, execução adicional, URLs livres, ingestão de pesquisa manual ou acesso a páginas pelo Worker. Assistida, Proposta, Sonda e Pesquisa simples mantêm seus formatos. O contrato local usa campos fixos, tipos, enums e os limites de evidência já vigentes.
+
+| Tipo de linha | Campos na ordem exigida |
+|---|---|
+| F · fornecedores | supplier, origin, evidence |
+| P · produtos | name, supplier, sku, origin, availability, priceKind, price, evidence |
+
+Uma linha física por observação, iniciada por F ou P seguido de barra vertical. O mesmo separador precede cada campo subsequente. Hífen sozinho representa ausência de SKU ou preço. No máximo quatro linhas e doze anotações no total. `SEM_FONTES` sozinho aceita um lote vazio, sem alegações. Não há tabelas Markdown, JSON nem bibliografia. LF e CRLF são aceitos. O parser calcula os intervalos antes de aparar espaços, rejeita controles e caracteres fora do plano Unicode básico para evitar ambiguidades de índices.
+
+**Vínculo de evidência.** Apenas uma anotação nativa `url_citation` contida integralmente no último campo da própria linha atribui uma fonte. Pode cobrir texto da evidência ou o marcador inline do guia, com domínio e URL conferidos. Não se associa por ordem, título, domínio semelhante ou URL digitada. Citações deslocadas, sobrepostas, origem insegura, estrutura ambígua ou conteúdo perigoso bloqueiam o lote. Observações sem citação própria são descartadas. Se todas as linhas candidatas caírem, a execução falha explicitamente. As fichas e o APOLLO recebem apenas linhas aceitas, no contrato persistido de versão 1, sempre sem_prova. Uma referência clicável no detalhe da tarefa exige conferência posterior.
+
+**Diagnóstico.** Na primeira rodada do painel, o ledger registra contagens de ações, tokens, faturáveis, formato observado, partes output_text, anotações, url_citation e forma aparente (inline ou faixa). Registra sources, URLs válidas, únicas, descartadas, excedentes e listas inválidas. N/D significa lista ausente, inclusive quando malformada. Para cada lista de busca, valida até 256 entradas type=url em memória e elimina query e fragmento. Nenhuma URL de sources é usada como citação ou armazenada por essa via. O resultado conserva somente trechos e URLs sanitizadas de observações aceitas. Sem payload, identificadores do provedor, consultas ou URLs recusadas nos diagnósticos.
+
+| Código novo | Interpretação |
+|---|---|
+| TEXT_PREFIX | Tipo de linha não reconhecido para o tema |
+| TEXT_FIELDS | Quantidade incorreta de campos |
+| TEXT_ENCODING | Controles, linha ou Unicode ambíguos |
+| CITATION_MISSING | Linha sem intervalo próprio, mesmo que existam páginas consultadas |
+| OFFSETS_UNASSIGNED | Pelo menos um intervalo não cabe na evidência correspondente |
+
+**Aceite privado futuro.** Com autorização vigente, Dot deve conferir data BRT, cota mensal, orçamento, versão e gates. Se autorizado, testar apenas uma nova pesquisa de ATLAS em nacionais-pod, conferir formato, anotações, número de linhas aceitas, link da linha e registro da ficha. Uma busca faturada, lista de páginas ou simples término da tarefa não comprova a coleta. Se não houver linha atribuída, manter o bloqueio, preservar os agregados e não repetir automaticamente. Não acionar fornecedores. Reverter com pausa, agenda e web OFF, versão QA anterior e respectivos assets com MIME por arquivo. Conservar D1 e ledger. Nenhuma migração.
+
+**Reprodução.** Node 24, dependências do lockfile. Rodar `node --experimental-strip-types --test test/atlas-output.test.ts test/research-step1.test.ts` e `WRANGLER_SEND_METRICS=false STUDY='' npm run check`. Fixtures sintéticas, transporte interceptado. O exemplo do intervalo [69,152) usa frase sintética e a estrutura de anotação do guia. Não são resultados do ATLAS real.
+
+Ver [planejamento incremental e orçamento](RESEARCH-NEXT.md).
+
 ## Primeira entrega vertical (QA)
 
 - ATLAS: lotes de fornecedores nacionais, por área.
@@ -40,7 +73,7 @@ Reversão por Dot somente após autorização. Pausar, desligar web, manter a ag
 
 `npm run check` e `node --experimental-strip-types --test test/research-step1.test.ts`. Testes interceptam a única saída HTTP, verificam D1, fonte por linha, duplicações, texto hostil, preço/SKU ausentes, expiração, gates e APOLLO. Nenhuma resposta de fixture é prova comercial. O ensaio real com o modelo, formato de anotações da API, latência/restrições externas e completude de dados dependem de homologação QA separada.
 
-## Incremento 1.2 · fichas de triagem dos próprios agentes
+## Histórico do PR #39 · triagem para as fichas de 1.8
 
 Entrega separada sobre o PR #38. Em **Equipe → Pesquisa → Fichas de triagem**, o titular no QA pode inspecionar os lotes aceitos mesmo com web desligada e fila em pausa. A abertura apenas lê a projeção já calculada pelo servidor. Não há entrada de URL, upload, importação do estudo ou contribuição manual nesses registros. Sem nova chamada de rede a fornecedor ou modelo. Sem tabela, seed ou cópia de produto.
 
@@ -52,7 +85,7 @@ Entrega separada sobre o PR #38. Em **Equipe → Pesquisa → Fichas de triagem*
 
 **Reprodução e rollback.** Mesmos comandos do PR #38. Exercícios sintéticos em test/research-step1.test.ts, com alteração de resultado, lote vencido, laboratório isolado, vínculo de ledger, ator, colisão de SKU e conflito por modalidade de preço. A CI usa Chrome em 390 e 1440 com a interface e dados de teste. Para retirar apenas o incremento, restaurar após autorização os assets e Worker do #38, conservando o D1. Não há alteração de chaves, orçamento ou flags.
 
-## Correção de contrato após a medição em QA
+## Histórico do PR #40 · contrato JSON anterior
 
 Este PR de consolidação parte do head do #39 `b1b2a5d4d3a62cc3ebd4c6fc2fae4bce372bb5b2` e aponta para main. Inclui o #38 e mantém ORION, Gubo, revisão local e fichas. Sem nova migração, credencial ou autorização.
 

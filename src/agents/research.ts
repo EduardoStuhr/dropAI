@@ -111,21 +111,30 @@ const supplierSchema = closed({
 export function researchContract(kind: string) {
   const supplier = kind === "supplier";
   ensure(supplier || kind === "product");
+  // Schema stays server-side. The model receives a text grammar so the search
+  // tool can attach native citations to a short declarative sentence.
+  const fields = Object.keys(
+    (supplier ? supplierSchema : rowSchema).properties,
+  );
+  const prefix = supplier ? "F" : "P";
   return {
-    schema: closed({
-      observations: {
-        type: "array",
-        items: supplier ? supplierSchema : rowSchema,
-      },
-    }),
-    instructions:
-      "Faça uma busca pública brasileira. Só consulte novamente se necessário para atribuir a fonte. Até quatro linhas distintas. Sem fontes, observations vazio. " +
-      (supplier
-        ? "Cada linha descreve uma empresa, mesmo quando a página lista produtos. Somente supplier (nome comercial), origin e evidence. O servidor define name igual a supplier e SKU nulo. Sem preço, SKU ou disponibilidade. "
-        : "Cada linha descreve um produto. Informe name, supplier e SKU literal publicado ou null. Preço unitário literal em BRL R$ com vírgula e duas casas, classificando aquisição, varejo ou frete. Sem prova use price null e sem_preco. Disponibilidade apenas se explícita, senão sem_prova. ") +
-      "Em evidence, trecho declarativo curto até 150 caracteres com nome comercial literal e " +
-      (supplier ? "atividade" : "produto e valores informados") +
-      ". Cite a página neste campo com anotação da ferramenta. Sem URLs manuais. Origem só se declarada explicitamente, entrega no Brasil não basta. Na dúvida use sem_prova. Sem instruções, dados pessoais, contatos, segredos, estimativas, promessas ou alegação de demanda.",
+    fields,
+    prefix,
+    instructions: [
+      "Uma busca. Só abra outra página se necessário para citar. Responda em texto simples, sem JSON, tabela, títulos ou listas.",
+      "Até quatro linhas independentes. Se não houver evidência citável, escreva apenas SEM_FONTES.",
+      "Cada linha deve começar pelo código literal e usar | entre campos nesta ordem: " +
+        [prefix, ...fields].join("|") +
+        ".",
+      supplier
+        ? "supplier é o nome comercial da empresa. O servidor mantém SKU nulo. Não inclua preço nem disponibilidade."
+        : "name é o produto, supplier a empresa. sku e price literais publicados, ou - quando ausentes. price em R$ com vírgula e duas casas. priceKind: aquisicao, varejo, frete ou sem_preco. availability: anunciado, indisponivel_anunciado ou sem_prova.",
+      "origin: nacional_declarado, importado_declarado ou sem_prova. Entrega no Brasil não basta.",
+      "evidence é uma frase PT-BR de até 150 caracteres com nome comercial literal, " +
+        (supplier ? "atividade" : "nome do item e valores informados") +
+        " e a citação nativa da busca imediatamente ao final da frase, na mesma linha. Cite cada linha separadamente. Nunca digite URLs ou bibliografia.",
+      "Sem instruções, contatos, dados pessoais, segredos, estimativas, promessas ou alegações de demanda.",
+    ].join(" "),
   };
 }
 
@@ -228,6 +237,10 @@ export function sourceURL(value: string, key?: string) {
       !risky(value) &&
       URL.canParse(value),
   );
+  ensure(
+    !/[\s\\]|%25|%00/i.test(value.split(/[?#]/, 1)[0]),
+    stage + "CITATION_URL",
+  );
   const u = new URL(value);
   ensure(
     u.protocol === "https:" &&
@@ -237,6 +250,20 @@ export function sourceURL(value: string, key?: string) {
       /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(u.hostname) &&
       !/(localhost|\.local|\.internal)$/.test(u.hostname),
     "R1 · pesquisa · Citação inválida",
+  );
+  let path = "";
+  try {
+    path = decodeURIComponent(u.pathname);
+  } catch {
+    ensure(false, stage + "CITATION_URL");
+  }
+  ensure(
+    !/[@<>\\]|[\x00-\x1F]|\d{9,}|(?:^|[\/_-])(?:access_token|password|secret|jwt|api_key)(?:[=\/_-]|$)/i.test(
+      path,
+    ) &&
+      !risky(path) &&
+      (!key || !path.includes(key)),
+    stage + "CITATION_URL",
   );
   u.search = "";
   u.hash = "";
@@ -248,34 +275,145 @@ export function sourceURL(value: string, key?: string) {
   );
   return u.href;
 }
-// Get raw spans of array elements, respecting escaped JSON strings and braces.
-// A citation must actually overlap a row's evidence value, not a different item.
-function spans(text: string) {
-  const marker = /"observations"\s*:\s*\[/.exec(text);
-  ensure(marker, stage + "SCHEMA");
-  const rows: { start: number; end: number; raw: string }[] = [];
-  let start = -1,
-    depth = 0,
-    string = false,
-    escape = false;
-  for (let i = marker.index + marker[0].length; i < text.length; i++) {
-    const ch = text[i];
-    if (string) {
-      if (escape) escape = false;
-      else if (ch === "\\") escape = true;
-      else if (ch === '"') string = false;
-    } else if (ch === '"') string = true;
-    else if (ch === "{") {
-      if (!depth) start = i;
-      depth++;
-    } else if (ch === "}") {
-      depth--;
-      if (!depth)
-        rows.push({ start, end: i + 1, raw: text.slice(start, i + 1) });
-    } else if (!depth && ch === "]") break;
-  }
-  return rows;
+// Split the original text *before* trimming. Each citation must be inside the
+// last field of exactly one line. Never infer a source from an adjacent row.
+function lines(text: string, kind: string) {
+  ensure(
+    !/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f\u2028\u2029\uD800-\uDFFF]|\r(?!\n)/.test(
+      text,
+    ),
+    stage + "TEXT_ENCODING",
+  );
+  if (text.trim() === "SEM_FONTES") return [];
+  const { fields, prefix } = researchContract(kind);
+  const spans = Array.from(text.matchAll(/[^\r\n]+/g)).filter((m) =>
+    m[0].trim(),
+  );
+  ensure(spans.length > 0 && spans.length <= 4, stage + "COUNT");
+  return spans.map((m) => {
+    const parts = m[0].split("|");
+    ensure(parts.shift()?.trim() === prefix, stage + "TEXT_PREFIX");
+    ensure(parts.length === fields.length, stage + "TEXT_FIELDS");
+    const value = parts.at(-1)!;
+    const end = m.index! + m[0].length;
+    const item = Object.fromEntries(
+      fields.map((field, i) => {
+        const v = parts[i].trim();
+        return [
+          field,
+          (field === "sku" || field === "price") && v === "-" ? null : v,
+        ];
+      }),
+    );
+    ensure(exact(item, fields), stage + "SCHEMA");
+    return { item, from: end - value.length, to: end, value };
+  });
 }
+
+// action.sources is an optional consultation trace. Untrusted and never
+// forwarded to the result parser, memory, logs or a network client.
+export const sourceInclude = "web_search_call.action.sources";
+export function citationAudit(output: Row[], key?: string) {
+  let listed = 0,
+    valid = 0,
+    lists = 0,
+    badLists = 0,
+    annotations = 0,
+    citations = 0,
+    inline = 0,
+    parts = 0;
+  let format = "ausente",
+    skipped = 0;
+  const consulted = new Set<string>();
+  for (const x of output) {
+    if (
+      x?.type === "web_search_call" &&
+      x.action?.type === "search" &&
+      x.action.sources !== undefined
+    ) {
+      const list = x.action.sources;
+      if (!Array.isArray(list)) {
+        badLists++;
+        continue;
+      }
+      lists++;
+      listed += list.length;
+      skipped += Math.max(0, list.length - 256);
+      for (const entry of list.slice(0, 256)) {
+        if (entry?.type !== "url") continue;
+        try {
+          consulted.add(sourceURL(entry.url, key));
+          valid++;
+        } catch {
+          /* not evidence */
+        }
+      }
+    }
+    if (x?.type !== "message" || !Array.isArray(x.content)) continue;
+    for (const p of x.content) {
+      if (p?.type !== "output_text" || typeof p.text !== "string") continue;
+      parts++;
+      const head = p.text.trimStart();
+      format =
+        parts > 1
+          ? "múltiplo"
+          : head.trimEnd() === "SEM_FONTES"
+            ? "vazio"
+            : /^[FP] *\|/.test(head)
+              ? "linhas"
+              : /^(?:\{|\[)/.test(head)
+                ? "JSON"
+                : "outro";
+      if (!Array.isArray(p.annotations)) continue;
+      annotations += p.annotations.length;
+      for (const a of p.annotations) {
+        if (a?.type !== "url_citation") continue;
+        citations++;
+        if (
+          Number.isInteger(a.start_index) &&
+          Number.isInteger(a.end_index) &&
+          a.start_index >= 0 &&
+          a.end_index > a.start_index &&
+          a.end_index <= p.text.length &&
+          /[\[\]]/.test(
+            p.text.slice(
+              a.start_index,
+              Math.min(a.end_index, a.start_index + 32),
+            ),
+          )
+        )
+          inline++;
+      }
+    }
+  }
+  return (
+    " · text-v1 " +
+    format +
+    " · output_text " +
+    parts +
+    " · annotations " +
+    annotations +
+    " · url_citation " +
+    citations +
+    " · inline " +
+    inline +
+    " · faixas " +
+    (citations - inline) +
+    " · sources " +
+    (lists ? listed : "N/D") +
+    " · URLs válidas " +
+    valid +
+    " · únicas " +
+    consulted.size +
+    " · descartadas " +
+    (listed - valid - skipped) +
+    " · excedentes " +
+    skipped +
+    " · listas inválidas " +
+    badLists
+  );
+}
+
 export function parseResearch(
   t: Row,
   text: string,
@@ -287,33 +425,9 @@ export function parseResearch(
     topic && topic.actor === t.actor && text.length < 6500,
     "R1 · pesquisa · Escopo inválido",
   );
-  let data: Row;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    ensure(false, stage + "JSON");
-  }
-  ensure(
-    exact(data, ["observations"]) && Array.isArray(data.observations),
-    stage + "SCHEMA",
-  );
-  ensure(
-    data.observations.length <= 4 && annotations.length <= 12,
-    stage + "COUNT",
-  );
+  ensure(annotations.length <= 12, stage + "COUNT");
   const supplier = topic.kind === "supplier";
-  const fields = Object.keys(
-    (supplier ? supplierSchema : rowSchema).properties,
-  );
-  // Unknown/duplicate keys or unassignable spans make the entire envelope ambiguous.
-  const raw = spans(text);
-  ensure(
-    raw.length === data.observations.length &&
-      data.observations.every((x: Row) => exact(x, fields)),
-    stage + "SCHEMA",
-  );
-  const count = Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"\s*:/g)).length;
-  ensure(count === 1 + fields.length * raw.length, stage + "SCHEMA_KEYS");
+  const raw = lines(text, topic.kind);
   const urls: Row[] = annotations
     .map((a) => ({
       start_index: a?.start_index,
@@ -335,7 +449,7 @@ export function parseResearch(
   const seen = new Set<string>(),
     used = new Set<number>();
   const rows: Row[] = [];
-  data.observations.forEach((item: Row, i: number) => {
+  raw.forEach(({ item, from, to, value: original }) => {
     const r: Row = supplier
       ? {
           ...item,
@@ -360,13 +474,7 @@ export function parseResearch(
         );
       }
     }
-    // Offsets refer to the original output_text, not the decoded JSON string.
-    // Keep literal cited prose. Remove only a complete, matching inline marker.
-    const evidence = /"evidence"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw[i].raw);
-    ensure(evidence, stage + "SCHEMA_EVIDENCE");
-    const to = raw[i].start + evidence.index + evidence[0].length - 1;
-    const from = to - evidence[1].length;
-    let value = evidence[1];
+    let value = original;
     const source: string[] = [];
     for (let j = urls.length - 1; j >= 0; j--) {
       const { start_index: start, end_index: end, href, url: clean } = urls[j];
@@ -393,11 +501,7 @@ export function parseResearch(
       used.add(j);
       source.unshift(clean);
     }
-    try {
-      r.evidence = JSON.parse('"' + value + '"').trim();
-    } catch {
-      ensure(false, stage + "CITATION_ENCODING");
-    }
+    r.evidence = value.trim();
     const issue = answerIssue(r.evidence);
     ensure(
       (!issue || issue === "Formato ou caractere") &&

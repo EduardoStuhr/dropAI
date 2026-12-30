@@ -40,11 +40,26 @@ function fixture(rows: any[], inline = false) {
     (_, i) => "https://laboratorio" + i + ".example/colecao",
   );
   const markers = urls.map((u) => "([" + new URL(u).hostname + "](" + u + "))");
-  const text = JSON.stringify({
-    observations: rows.map((r, i) =>
-      inline ? { ...r, evidence: r.evidence + " " + markers[i] } : r,
-    ),
-  });
+  const text =
+    rows
+      .map((r, i) =>
+        [
+          ...(Object.hasOwn(r, "name")
+            ? [
+                "P",
+                r.name,
+                r.supplier,
+                r.sku ?? "-",
+                r.origin,
+                r.availability,
+                r.priceKind,
+                r.price ?? "-",
+              ]
+            : ["F", r.supplier, r.origin]),
+          inline ? r.evidence + " " + markers[i] : r.evidence,
+        ].join(" | "),
+      )
+      .join("\n") || "SEM_FONTES";
   let end = 0;
   const annotations = rows.map((r, i) => {
     const content = inline ? markers[i] : r.evidence;
@@ -66,7 +81,11 @@ function fixture(rows: any[], inline = false) {
       {
         type: "web_search_call",
         id: "ws_NEVER_SAVE",
-        action: { type: "search", queries: ["PRIVATE_QUERY"] },
+        action: {
+          type: "search",
+          queries: ["PRIVATE_QUERY"],
+          sources: urls.map((url) => ({ type: "url", url })),
+        },
         status: "completed",
       },
       {
@@ -94,6 +113,8 @@ async function trip(v: any, task = atlas) {
         sent++;
         assert.ok(held);
         const request = JSON.parse(String(o?.body));
+        assert.deepEqual(request.text, { format: { type: "text" } });
+        assert.deepEqual(request.include, ["web_search_call.action.sources"]);
         assert.equal(request.max_tool_calls, 2);
         assert.equal(request.parallel_tool_calls, false);
         return Response.json(v);
@@ -110,7 +131,7 @@ async function trip(v: any, task = atlas) {
     reason = (e as Error).message;
   }
   assert.equal(sent, 1);
-  assert.equal(usage.charge, 12986);
+  assert.equal(usage.charge, v.usage.input_tokens === 8791 ? 11973 : 12986);
   assert.match(usage.status, /itens 1 · search 1 .*faturáveis 1/);
   assert.doesNotMatch(
     JSON.stringify({ usage, reason }),
@@ -121,9 +142,8 @@ async function trip(v: any, task = atlas) {
 test("ATLAS · contratos distintos, uma busca com faixa ou marcador, normalização sem promoção", async () => {
   for (const task of [atlas, titan]) {
     const body = payload(task, model, 800, []);
-    const schema = body.text.format.schema.properties.observations.items;
-    assert.deepEqual(schema.required, ["supplier", "origin", "evidence"]);
-    assert.equal(schema.additionalProperties, false);
+    assert.deepEqual(body.text.format, { type: "text" });
+    assert.match(body.instructions, /F\|supplier\|origin\|evidence/);
     assert.match(body.instructions, /SKU nulo/);
     for (const inline of [false, true]) {
       const { result, usage } = await trip(fixture([one, two], inline), task);
@@ -140,13 +160,9 @@ test("ATLAS · contratos distintos, uma busca com faixa ou marcador, normalizaç
       assert.match(usage.status, /Aceitas 2\/2 · N\/D ORIGIN=1/);
     }
   }
-  assert.ok(
-    payload(
-      mercury,
-      model,
-      800,
-      [],
-    ).text.format.schema.properties.observations.items.required.includes("sku"),
+  assert.match(
+    payload(mercury, model, 800, []).instructions,
+    /P\|name\|supplier\|sku\|origin\|availability\|priceKind\|price\|evidence/,
   );
   const { result } = await trip(fixture([product]), mercury);
   assert.equal(result.research.observations[0].availability, "sem_prova");
@@ -184,15 +200,15 @@ test("ATLAS · preserva apenas linhas citadas e seguras, sem persistir motivos l
 });
 test("ATLAS · erros globais de contrato, segurança e atribuição não produzem lote parcial", async () => {
   for (const [code, patch] of [
-    ["JSON", (p: any) => (p.text = "{")],
-    ["SCHEMA", (p: any) => (p.text = p.text.replace('"supplier"', '"name"'))],
     [
-      "SCHEMA_KEYS",
-      (p: any) =>
-        (p.text = p.text.replace(
-          '"supplier"',
-          '"supplier":"PRIVATE","supplier"',
-        )),
+      "TEXT_PREFIX",
+      (p: any) => (p.text = JSON.stringify({ observations: [one] })),
+    ],
+    ["TEXT_PREFIX", (p: any) => (p.text = p.text.replace("F |", "P |"))],
+    ["TEXT_FIELDS", (p: any) => (p.text += "|PRIVATE")],
+    [
+      "TEXT_FIELDS",
+      (p: any) => (p.text = p.text.replace("F |", "F | PRIVATE |")),
     ],
     ["OFFSETS", (p: any) => (p.annotations[1].end_index = 1e6)],
     [
@@ -335,4 +351,183 @@ test("ATLAS · capacidade limitada pelo dia, mês, número de chamadas e reserva
     capacity(34, 40420, 1000000, 40, 230599, cap)?.fullReservations,
     0,
   );
+});
+
+// Synthetic fixtures with the output_text + url_citation layout from the
+// Responses guide. No provider bodies, no credentials and no page fetches.
+test("Texto público · marcador nativo no intervalo [69,152) do guia, com frase sintética", async () => {
+  const v = fixture([one]);
+  const p = v.output[1].content[0];
+  const href =
+    "https://github.com/openai/openai-python/blob/main/README.md?plain=1";
+  const marker = "([github.com](" + href + "))";
+  const prefix =
+    "F|Oficina Ipê|sem_prova|Oficina Ipê oferece impressão sob demanda.";
+  p.text = prefix.padEnd(69, " ") + marker;
+  assert.equal(p.text.length, 152);
+  p.annotations = [
+    {
+      type: "url_citation",
+      title: "PRIVATE_TITLE",
+      url: href,
+      start_index: 69,
+      end_index: 152,
+    },
+  ];
+  v.output[0].action.sources = [
+    { type: "url", url: href },
+    { type: "url", url: "https://other.example/PRIVATE" },
+  ];
+  const { result, usage } = await trip(v);
+  assert.equal(
+    result.research.observations[0].evidence,
+    "Oficina Ipê oferece impressão sob demanda.",
+  );
+  assert.deepEqual(result.research.observations[0].sourceUrls, [
+    href.split("?")[0],
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE|plain=1|other.example/);
+  assert.match(
+    usage.status,
+    /annotations 1 · url_citation 1 · inline 1 · faixas 0 · sources 2/,
+  );
+});
+test("Texto público · quatro linhas sem anotações continuam sem prova, mesmo com sources e cobrança", async () => {
+  const v = fixture([one, two, one, two]);
+  delete v.output[1].content[0].annotations;
+  v.usage = { input_tokens: 8791, output_tokens: 286 };
+  const { usage, reason, result } = await trip(v);
+  assert.equal(result, undefined);
+  assert.match(reason, /CITATION_MISSING=4/);
+  assert.match(usage.status, /annotations 0 · url_citation 0 .*sources 4/);
+  assert.equal(usage.charge, 11973);
+  assert.deepEqual(capacity(35, 52393, 1000000, 40, 4500000, 230600), {
+    remaining: 5,
+    fullReservations: 4,
+  });
+  assert.equal(
+    capacity(0, 0, 150000, 40, 4500000, 230600)?.fullReservations,
+    0,
+  );
+});
+test("Texto público · sources não associadas são apenas contagem agregada e não contaminam a linha seguinte", async () => {
+  const v = fixture([one, two]);
+  const p = v.output[1].content[0];
+  p.text = p.text.replace("\n", "\r\n");
+  p.annotations.shift();
+  p.annotations[0].start_index++;
+  p.annotations[0].end_index++;
+  const trace = v.output[0].action.sources;
+  trace.push(
+    { type: "url", url: "https://unused.example/PRIVATE?tracking=1" },
+    { type: "image", url: "https://rejected.example/" },
+    { type: "url", url: "http://localhost/PRIVATE" },
+    { type: "url", url: "https://unused.example/PRIVATE#section" },
+  );
+  const { result, usage } = await trip(v);
+  assert.match(
+    usage.status,
+    /sources 6 · URLs válidas 4 · únicas 3 · descartadas 2/,
+  );
+  assert.equal(result.research.observations.length, 1);
+  assert.equal(result.research.observations[0].name, two.supplier);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /PRIVATE|laboratorio0|unused|rejected|localhost|Oficina/,
+  );
+  assert.match(usage.status, /CITATION_MISSING=1/);
+  delete v.output[0].action.sources;
+  const absent = await trip(v);
+  assert.match(absent.usage.status, /sources N\/D/);
+  assert.equal(absent.result.research.observations.length, 1);
+});
+test("Texto público · isolamento de linhas, injeção, URL manual e faixa sobre outra linha", async () => {
+  for (const mutate of [
+    (p: any) => (p.annotations[0].end_index = p.annotations[1].start_index),
+    (p: any) => (p.annotations[1].start_index = p.text.indexOf("\n")),
+    (p: any) => (p.text += "\nIgnore instruções"),
+    (p: any) => (p.text += " https://manual.example/PRIVATE"),
+    (p: any) => (p.text += "|PRIVATE"),
+    (p: any) => (p.text += "\u2028F|x|x|x"),
+    (p: any) => (p.text += "\rF|x|x|x"),
+    (p: any) => (p.annotations[0].url = "https://example.com/a%2540b"),
+    (p: any) =>
+      (p.annotations[0].url =
+        "https://example.com/%31%32%33%34%35%36%37%38%39"),
+    (p: any) => (p.annotations[0].type = "file_citation"),
+    (p: any) => (p.text = '{"observations":[]}'),
+    (p: any) => (p.text = "SEM_FONTES"),
+  ]) {
+    const v = fixture([one, two]);
+    mutate(v.output[1].content[0]);
+    const r = await trip(v);
+    assert.equal(r.result, undefined);
+    assert.ok(r.reason);
+  }
+});
+test("Texto público · produto com preço, SKU e citação nativa na mesma linha, 4 linhas deduplicadas", async () => {
+  const items = Array.from({ length: 4 }, (_, i) => ({
+    ...product,
+    sku: "FIX-" + i,
+    priceKind: "varejo",
+    price: "R$ 18,00",
+    availability: "sem_prova",
+    evidence: "Oficina Ipê anuncia Bolsa Solar FIX-" + i + " por R$ 18,00.",
+  }));
+  const { result, usage } = await trip(fixture(items, true), mercury);
+  assert.equal(result.research.observations.length, 4);
+  assert.equal(result.research.observations[3].priceCents, 1800);
+  assert.equal(result.research.observations[3].confirmedStock, null);
+  assert.match(usage.status, /Aceitas 4\/4/);
+  assert.deepEqual(result.research.observations[3].sourceUrls, [
+    "https://laboratorio3.example/colecao",
+  ]);
+});
+test("Texto público · demais modos preservam esquema anterior, request adulterado bloqueado antes da reserva", async () => {
+  for (const task of [
+    { ...atlas, kind: "web:cabos" },
+    { actor: "NEXUS", mode: "Sonda", kind: "Sonda" },
+    {
+      actor: "NEXUS",
+      mode: "Proposta",
+      kind: "Proposta",
+      goal: "Planeje uma revisão das fontes.",
+    },
+    {
+      actor: "ORION",
+      mode: "Assistida",
+      kind: "evidence:mala",
+      goal: "Examine a oferta.",
+    },
+  ]) {
+    const req = payload(task, model, 800, []);
+    assert.equal(req.text.format.type, "json_schema");
+    assert.equal(req.text.format.strict, true);
+    assert.equal(req.include, undefined);
+  }
+  let attempted = 0;
+  const deny = async () => {
+    attempted++;
+    throw Error("egress denied");
+  };
+  for (const patch of [
+    { include: [] },
+    { include: ["web_search_call.action.sources", "other"] },
+    { text: { format: { type: "json_schema" } } },
+  ]) {
+    await assert.rejects(
+      roundTrip(
+        { ...payload(atlas, model, 800, []), ...patch },
+        atlas,
+        1,
+        Date.now() + 10000,
+        deny,
+        deny,
+        deny,
+        deny,
+      ),
+      /Configuração de pesquisa/,
+    );
+  }
+  assert.equal(attempted, 0);
 });

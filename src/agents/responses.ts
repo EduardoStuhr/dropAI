@@ -3,6 +3,8 @@ import {
   isResearch,
   researchTopic,
   researchContract,
+  sourceInclude,
+  citationAudit,
   batchSummary,
   parseResearch,
 } from "./research.ts";
@@ -123,13 +125,16 @@ export function payload(t: Row, model: string, max: number, parents: Row[]) {
         content: JSON.stringify({ objective, parents: web ? [] : parents }),
       },
     ],
+    ...(research ? { include: [sourceInclude] } : {}),
     text: {
-      format: {
-        type: "json_schema",
-        name: plan ? "plano" : "analise",
-        strict: true,
-        schema: plan ? planSchema : research ? research.schema : answerSchema,
-      },
+      format: research
+        ? { type: "text" }
+        : {
+            type: "json_schema",
+            name: plan ? "plano" : "analise",
+            strict: true,
+            schema: plan ? planSchema : answerSchema,
+          },
     },
   };
   if (tool)
@@ -457,6 +462,12 @@ export async function roundTrip(
   if (batch)
     ensure(
       round === 1 &&
+        exact(body.text, ["format"]) &&
+        exact(body.text.format, ["type"]) &&
+        body.text.format.type === "text" &&
+        Array.isArray(body.include) &&
+        body.include.length === 1 &&
+        body.include[0] === sourceInclude &&
         body.max_tool_calls === batchCalls &&
         body.parallel_tool_calls === false &&
         body.max_output_tokens === q.output &&
@@ -513,7 +524,8 @@ export async function roundTrip(
       outputs = v?.usage?.output_tokens;
     const meter = Array.isArray(v?.output) ? webMeter(v) : null;
     if (q.calls && meter) {
-      audit = " · " + meter.summary;
+      audit =
+        " · " + meter.summary + (batch ? citationAudit(v.output, t.key) : "");
       hold =
         batch && (meter.total > q.calls || meter.mismatch || !!meter.other);
     }
