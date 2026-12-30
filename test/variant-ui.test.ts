@@ -78,17 +78,19 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       if(calls.length!==2||calls[1].confirmation!=="GUBO_REGIONAL_TEST_ONCE"||calls[1].scenario!=="NE"||!fits())return;
       const requests=[];
       const production=(paused,level)=>flushSync(()=>root.render(<OfficialResearch
-        data={{control:{paused,scheduled:false,level},pilot:{phase:"PRONTO",enabled:true},catalog:{phase:"DESLIGADO"}}}
+        data={{control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"nacionais-pod",actor:"ATLAS",query:"fixture"}],history:[]},catalog:{phase:"DESLIGADO"}}}
         act={async(op,b)=>{requests.push({op,...b})}} pause={()=>{}}/>));
       production(true,2);await tick();
-      if(!find("Autorizar uma busca").disabled||find("Consultar catálogo oficial")||!fits())return;
-      production(false,1);await tick();if(!find("Autorizar uma busca").disabled)return;
+      if(!find("Confirmar lote").disabled||find("Consultar catálogo oficial")||!fits())return;
+      production(false,1);await tick();if(!find("Confirmar lote").disabled)return;
       production(false,2);await tick();
-      const permission=find("Autorizar uma busca");
+      const topic=document.querySelector("select");topic.value="nacionais-pod";
+      topic.dispatchEvent(new Event("change",{bubbles:true}));await tick();
+      const permission=find("Confirmar lote");
       permission.focus();if(document.activeElement!==permission)return;
       window.confirm=()=>false;permission.click();if(requests.length!==0)return;
       window.confirm=()=>true;permission.click();permission.click();await tick();
-      if(requests.length!==1||requests[0].op!=="tavilyBasic"||!fits())return;
+      if(requests.length!==1||requests[0].op!=="tavilyBatch"||requests[0].batch!=="nacionais-pod"||requests[0].used!==1||!fits())return;
       document.body.dataset.pass=String(window.innerWidth);
     }
     exercise();

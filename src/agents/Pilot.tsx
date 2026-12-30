@@ -58,7 +58,7 @@ export function Pilot({ status: p, locked, act }: Row) {
       )}
       {!p.at && !p.configured && (
         <small>
-          Exige configuração QA e conferência recente do plano, crédito e
+          Exige configuração e conferência recente do plano, crédito e
           cobrança.
         </small>
       )}

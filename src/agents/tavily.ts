@@ -1,4 +1,5 @@
 // Owner-only QA pilot. No model, queue, keyless fallback, site visit or second page.
+import { basic, searchRows, timeout } from "./tavily-search.ts";
 import { repo } from "../db.ts";
 import { live } from "../control.ts";
 import type { Row } from "../core.ts";
@@ -12,6 +13,7 @@ export type PilotEnv = {
   PROD_DATABASE_PIN?: string;
   PROD_ACCESS_AUTH_ENABLED?: string;
   PROD_TAVILY_ENABLED?: string;
+  PROD_TAVILY_BATCH_ENABLED?: string;
   PROD_TAVILY_API_KEY?: string;
   PROD_TAVILY_ACCOUNT_ATTESTATION?: string;
   PROD_TAVILY_RESEARCHER_CHECKED_AT?: string;
@@ -24,20 +26,16 @@ export type PilotEnv = {
   TAVILY_RESEARCHER_CHECKED_AT?: string;
   TAVILY_ACCOUNT_ATTESTATION?: string;
 };
+export const legacySlot = "production/research/tavily/basic-v1";
 const address = (e: PilotEnv) =>
-  e.AGENT_ENV === "production"
-    ? "production/research/tavily/basic-v1"
-    : "qa/research/tavily/basic-v1";
+  e.AGENT_ENV === "production" ? legacySlot : "qa/research/tavily/basic-v1";
 const keyFor = (e: PilotEnv) =>
   e.AGENT_ENV === "production" ? e.PROD_TAVILY_API_KEY : e.TAVILY_API_KEY;
 const scoped = (e: PilotEnv) =>
   e.AGENT_ENV === "production"
     ? e.PROD_ACCESS_AUTH_ENABLED === "true"
     : e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true"; // singleton for this DB, not per client/day/key
-const endpoint = "https://api.tavily.com/search";
 const max = 10,
-  cap = 65536,
-  timeout = 8000,
   ttl = 86400000;
 const query =
   researchSubjects["nacionais-pod"].label +
@@ -60,7 +58,7 @@ export function condition(e: PilotEnv) {
     "') AND NOT EXISTS(SELECT 1 FROM records WHERE name LIKE 'qa/%')"
   );
 }
-function config(e: PilotEnv, now = Date.now()) {
+export function config(e: PilotEnv, now = Date.now()) {
   const prod = e.AGENT_ENV === "production",
     key = keyFor(e);
   const checked =
@@ -72,7 +70,8 @@ function config(e: PilotEnv, now = Date.now()) {
     scoped(e) &&
     Number(e.MAX_LEVEL) === 2 &&
     (prod
-      ? e.PROD_TAVILY_ENABLED === "true" &&
+      ? e.PROD_TAVILY_ENABLED === "false" &&
+        e.PROD_TAVILY_BATCH_ENABLED === "true" &&
         e.PROD_TAVILY_KEY_CAP === "30" &&
         e.PROD_TAVILY_ACCOUNT_ATTESTATION === statement
       : e.TAVILY_QA_ENABLED === "true" &&
@@ -86,7 +85,7 @@ function config(e: PilotEnv, now = Date.now()) {
     now + timeout < at + 1800000
   );
 }
-function validDomain(x: unknown): x is string {
+export function validDomain(x: unknown): x is string {
   return (
     typeof x === "string" &&
     /^[a-z][a-z0-9-]{1,49}\.com\.br$/.test(x) &&
@@ -128,63 +127,6 @@ function project(rows: unknown, key: string) {
     });
   }
   return hits;
-}
-async function receive(send: typeof fetch, key: string) {
-  const signal = AbortSignal.timeout(timeout);
-  const r = await send(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + key,
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    redirect: "error",
-    credentials: "omit",
-    cache: "no-store",
-    signal,
-    body: JSON.stringify({
-      query,
-      topic: "general",
-      country: "brazil",
-      search_depth: "basic",
-      max_results: max,
-      auto_parameters: false,
-      include_usage: true,
-      include_answer: false,
-      include_raw_content: false,
-      include_images: false,
-    }),
-  });
-  ensure(
-    !signal.aborted &&
-      r.status === 200 &&
-      !r.redirected &&
-      !r.headers.has("Location") &&
-      (!r.url || r.url === endpoint) &&
-      /^application\/json(?:;|$)/i.test(r.headers.get("content-type") || "") &&
-      Number(r.headers.get("content-length") || 0) <= cap &&
-      r.body,
-  );
-  const reader = r.body.getReader(),
-    buf = new Uint8Array(cap);
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      ensure(!signal.aborted);
-      if (done) break;
-      ensure(size + value.length <= cap);
-      buf.set(value, size);
-      size += value.length;
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  const v = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(0, size)),
-  );
-  ensure(!signal.aborted && v && typeof v === "object" && !Array.isArray(v));
-  return v;
 }
 const phases = [
   "RESERVADO",
@@ -251,7 +193,7 @@ function review(hits: Row[], recent: Row[]) {
 
 export async function pilotStatus(e: PilotEnv) {
   const { stmt, get } = repo(e);
-  const ready = config(e),
+  const ready = e.AGENT_ENV === "qa" && config(e),
     slot = address(e),
     allowed = condition(e);
   const base = {
@@ -347,6 +289,7 @@ export async function pilot(
 ) {
   const slot = address(e),
     allowed = condition(e);
+  if (e.AGENT_ENV !== "qa") return reply({ error: "Piloto encerrado." }, 409);
   if (!owner || !scoped(e))
     return reply({ error: "Exige Access e titular." }, 403);
   if (
@@ -395,7 +338,7 @@ export async function pilot(
         409,
       );
     await guard();
-    const v = await receive(send, keyFor(e)!);
+    const v = await basic(send, keyFor(e)!, query);
     ensure(Date.now() - at < timeout);
     id = requestId(v.request_id);
     used = id ? credits(v.usage?.credits) : null;
@@ -405,14 +348,7 @@ export async function pilot(
     phase = "INTERROMPIDO";
     await guard();
     phase = "INVALIDO";
-    ensure(
-      v.query === query &&
-        v.error == null &&
-        v.answer == null &&
-        (v.auto_parameters == null ||
-          v.auto_parameters.search_depth === "basic"),
-    );
-    hits = project(v.results, keyFor(e)!);
+    hits = project(searchRows(v, query), keyFor(e)!);
     count = v.results.length;
     phase = "CONCLUIDO";
   } catch {

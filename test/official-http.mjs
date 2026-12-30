@@ -9,7 +9,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { pair, settings } from "./access-fixtures.mjs";
 import test from "node:test";
 
-await test("48 • release oficial com Access + Admin, restauração local 0001–0016 e pesquisa exclusiva", async () => {
+await test("49 • release oficial com Access + Admin, restauração local 0001–0016 e pesquisa exclusiva", async () => {
   const { release, stmts } = JSON.parse(
     execFileSync(
       "python3",
@@ -75,7 +75,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
         PROD_ACCESS_OWNER_SUB: env.ACCESS_OWNER_SUB,
         PROD_ACCESS_OWNER_EMAIL: env.ACCESS_OWNER_EMAIL,
         ADMIN_HASH: createHash("sha256").update(password).digest("hex"),
-        PROD_TAVILY_ENABLED: "true",
+        PROD_TAVILY_BATCH_ENABLED: "true",
         PROD_TAVILY_API_KEY: key,
         PROD_TAVILY_ACCOUNT_ATTESTATION:
           "RESEARCHER_PAYG_OFF_NO_CARD_FREE_CREDIT",
@@ -105,7 +105,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
             query: b.query,
             results: [
               {
-                url: "https://laboratorio-exemplo.com.br/PRIVATE",
+                url: "https://laboratorio-exemplo.com.br/catalogo?PRIVATE",
                 content: "catálogo sob demanda com frete e trocas PRIVATE",
               },
             ],
@@ -134,13 +134,37 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
         redirect: "manual",
       });
     for (const sql of stmts) await db.prepare(sql).run();
+    const legacy = JSON.stringify({
+      version: 1,
+      id: randomUUID(),
+      at: Date.now(),
+      phase: "INVALIDO",
+      reserved: 1,
+      request_id: randomUUID(),
+      credits: 1,
+    });
+    await db
+      .prepare(
+        "INSERT INTO records(name,value) VALUES('production/research/tavily/basic-v1',?)",
+      )
+      .bind(legacy)
+      .run();
     const state = async () => await (await call("/api/state")).json();
     const path = "/api/engine",
-      cmd = {
+      retired = {
         op: "tavilyBasic",
         id: randomUUID(),
         confirmation: "ONE_BASIC_FREE_ONLY",
       };
+    const cmd = {
+      op: "tavilyBatch",
+      id: randomUUID(),
+      confirmation: "ONE_FREE_BASIC_V2",
+      batch: "nacionais-pod",
+      cycle: new Date().toISOString().slice(0, 7),
+      used: 1,
+      revision: 0,
+    };
     for (const token of [
       "",
       signer.token(claims),
@@ -202,6 +226,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
       403,
     );
     assert.equal((await call(path, { ...cmd, query: "override" })).status, 409);
+    assert.equal((await call(path, retired)).status, 403);
     assert.equal(requests, 0);
     const attempts = await Promise.all([
       call(path, cmd),
@@ -212,18 +237,33 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     const raw = await (await call(path + "?actor=NEXUS")).text();
     for (const text of [key, password, "PRIVATE", jwt, env.ACCESS_OWNER_EMAIL])
       assert.ok(!raw.includes(text));
-    const { pilot: p, catalog } = JSON.parse(raw);
+    const { pilot: p, catalog, sourcing } = JSON.parse(raw);
     assert.equal(catalog.enabled, false);
-    assert.equal(p.request_id, receipt);
+    assert.equal(p.request_id, JSON.parse(legacy).request_id);
+    assert.equal(p.phase, "INVALIDO");
     assert.equal(p.credits, 1);
     assert.equal(p.enabled, false);
-    const x = p.results[0];
+    assert.equal(sourcing.held, 2);
+    assert.equal(sourcing.reported, 2);
+    const result = sourcing.history[0];
+    assert.equal(result.request_id, receipt);
+    const x = result.sources[0];
+    assert.equal(x.evidence.url, "https://laboratorio-exemplo.com.br/catalogo");
+    assert.equal(x.evidence.receipt, receipt);
+    assert.equal(
+      await db
+        .prepare(
+          "SELECT value FROM records WHERE name='production/research/tavily/basic-v1'",
+        )
+        .first("value"),
+      legacy,
+    );
     assert.equal(x.ATLAS.productionMention, true);
     assert.equal(x.MERCURY.catalogMention, true);
     assert.equal(x.TITAN.deliveryMention, true);
     assert.equal(x.APOLLO.margin, null);
     assert.equal(x.NEXUS.shortlisted, false);
-    assert.equal(x.SENTINEL, "sem_prova");
+    assert.equal(x.SENTINEL.verdict, "sem_prova");
     assert.equal(
       (
         await db
