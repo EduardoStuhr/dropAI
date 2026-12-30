@@ -95,21 +95,25 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       if(calls.length!==2||calls[1].confirmation!=="GUBO_REGIONAL_TEST_ONCE"||calls[1].scenario!=="NE"||!fits())return;
       const requests=[];
       const production=(paused,level,allowed=true,pod={phase:"DESLIGADO"},shop,review)=>flushSync(()=>root.render(<OfficialResearch
-        data={{primary:allowed?[{grant:"lab-only",phase:"PRONTO",enabled:true,rank:2,at:Date.now(),until:Date.now()+60000,excluded:3,receipt:"test-only",url:"https://example.invalid/",entity:"Laboratório"}]:[],control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"nacionais-pod",actor:"ATLAS",query:"fixture"}],history:[]},catalog:pod,shop,review}}
+        data={{primary:allowed?[{grant:"lab-only",phase:"PRONTO",enabled:true,rank:2,at:Date.now(),until:Date.now()+60000,excluded:3,receipt:"test-only",url:"https://example.invalid/",entity:"Laboratório"}]:[],control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"produtos-mesa",actor:"MERCURY",query:"fixture catálogo de mesa"}],history:[]},catalog:pod,shop,review}}
         act={async(op,b)=>{requests.push({op,...b})}} pause={()=>{}}/>));
       production(false,2,false);await tick();
       if(find("Verificar página")||!document.body.innerText.includes("Nenhuma rota autorizada")||!fits())return;
       production(true,2);await tick();
       if(!find("Verificar página").disabled||!find("Confirmar lote").disabled||find("Consultar catálogo oficial")||!fits())return;
+      const pending=Array.from(document.querySelectorAll("summary")).find(x=>x.innerText.includes("Ver consultas pendentes"));
+      pending.click();await tick();
+      if(!document.body.innerText.includes("fixture catálogo de mesa")||requests.length||!fits())return;
       production(false,1);await tick();if(!find("Confirmar lote").disabled)return;
       production(false,2);await tick();
-      const topic=document.querySelector("select");topic.value="nacionais-pod";
+      const topic=document.querySelector("select");topic.value="produtos-mesa";
       topic.dispatchEvent(new Event("change",{bubbles:true}));await tick();
+      if(!["fixture catálogo de mesa","variante ainda precisa","zero páginas aceitas"].every(s=>document.body.innerText.includes(s))||requests.length||!fits())return;
       const permission=find("Confirmar lote");
       permission.focus();if(document.activeElement!==permission)return;
       window.confirm=()=>false;permission.click();if(requests.length!==0)return;
       window.confirm=()=>true;permission.click();permission.click();await tick();
-      if(requests.length!==1||requests[0].op!=="tavilyBatch"||requests[0].batch!=="nacionais-pod"||requests[0].used!==1||!fits())return;
+      if(requests.length!==1||requests[0].op!=="tavilyBatch"||requests[0].batch!=="produtos-mesa"||requests[0].used!==1||!fits())return;
       const primary=find("Verificar página");
       primary.focus();if(document.activeElement!==primary)return;
       window.confirm=()=>false;primary.click();if(requests.length!==1)return;

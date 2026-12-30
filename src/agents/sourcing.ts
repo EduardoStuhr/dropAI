@@ -23,24 +23,40 @@ const finiteId = (x: unknown): x is string =>
 const month = (at: number) => new Date(at).toISOString().slice(0, 7);
 const lifetime = 86400000;
 const cap = 30;
-// Keep the same IDs, monthly exclusions and single Basic request. A new query
-// recipe never reopens an earlier topic or reinterprets its recorded content.
-const industries: Record<string, string> = {
-  "nacionais-pod": "impressão sob demanda",
-  "nacionais-utilidades": "utilidades domésticas",
-  "nacionais-tech": "acessórios de mesa e tecnologia",
-  "nacionais-casa": "organização da casa",
+// Keep the four completed recipes verbatim. Eligibility still comes from
+// immutable receipts (including FILTERED and EMPTY), never from this map.
+const historicalSupplier = (industry: string) =>
+  `Fabricante nacional de ${industry} catálogo próprio atacado documentação API integração envio direto Brasil`;
+const queries: Record<string, string> = {
+  "nacionais-pod": historicalSupplier("impressão sob demanda"),
+  "nacionais-utilidades": historicalSupplier("utilidades domésticas"),
+  "nacionais-casa": historicalSupplier("organização da casa"),
+  "produtos-viagem":
+    "Produtos nacionais para viagem e organização fabricante catálogo oficial atacado SKU variante ficha técnica Brasil",
+
+  // Positive terms only. No assumption that Basic supports URL operators.
+  "nacionais-tech":
+    "fabricante brasileiro de acessórios de informática e escritório site oficial catálogo próprio atacado",
+  "produtos-mesa":
+    "organizador de cabos para mesa fabricante brasileiro catálogo oficial produtos",
+  "produtos-pod":
+    "ecobags personalizadas sob demanda fabricante brasileiro catálogo próprio coleções",
+  "produtos-pet":
+    "acessórios pet fabricante brasileiro catálogo oficial produtos atacado",
+  "produtos-casa":
+    "organizadores para casa fabricante brasileiro catálogo próprio produtos",
+  "produtos-lifestyle":
+    "bolsas de uso diário fabricante brasileiro coleções catálogo oficial",
+  "logistica-pod":
+    "fabricante brasileiro de personalizados sob demanda site oficial política de entrega e trocas",
+  "logistica-utilidades":
+    "fabricante brasileiro de utilidades domésticas site oficial entregas e devoluções",
+  "logistica-tech":
+    "fabricante brasileiro de acessórios de informática site oficial frete prazos e trocas",
 };
-const recipes = Object.entries(researchSubjects).map(([id, s]) => ({
-  id,
-  actor: s.actor,
-  query:
-    s.actor === "ATLAS"
-      ? `Fabricante nacional de ${industries[id]} catálogo próprio atacado documentação API integração envio direto Brasil`
-      : s.actor === "MERCURY"
-        ? `${s.label} fabricante catálogo oficial atacado SKU variante ficha técnica Brasil`
-        : s.label + " frete prazo troca",
-}));
+const recipes = Object.entries(researchSubjects)
+  .filter(([id]) => Object.hasOwn(queries, id))
+  .map(([id, s]) => ({ id, actor: s.actor, query: queries[id] }));
 const allowed = (e: PilotEnv) =>
   condition(e) +
   " AND EXISTS(SELECT 1 FROM operators WHERE name='IRIS' AND enabled=1)";
