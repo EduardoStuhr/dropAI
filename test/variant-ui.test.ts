@@ -233,10 +233,20 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       "</script><script>" +
       js.replaceAll("</script", "<\\/script") +
       "</script>";
-    const page = join(dir, "panel.html");
-    writeFileSync(
-      page,
-      `<!doctype html><meta charset="utf-8">
+    checkFrames(chrome, dir, frame);
+    console.log(
+      "Triagem QA e oficial • Chrome 390/1440 • nível, foco, confirmação, clique duplo, expiração, Shopify por local e NO-GO por recibos",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+function checkFrames(chrome: string, dir: string, frame: string) {
+  const page = join(dir, "panel.html");
+  writeFileSync(
+    page,
+    `<!doctype html><meta charset="utf-8">
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
  <body><script>
  for(const width of [390,1440]){
@@ -247,35 +257,131 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
    document.body.appendChild(f);
  }
  </script>`,
+  );
+  const out = execFileSync(
+    chrome,
+    [
+      "--headless",
+      "--disable-gpu",
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--disable-sync",
+      "--no-first-run",
+      "--host-resolver-rules=MAP * ~NOTFOUND",
+      "--user-data-dir=" + join(dir, "profile"),
+      "--virtual-time-budget=2500",
+      "--dump-dom",
+      pathToFileURL(page).href,
+    ],
+    {
+      timeout: 30000,
+      encoding: "utf8",
+      maxBuffer: 6000000,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  for (const w of [390, 1440])
+    assert.ok(
+      out.includes('data-result="' + w + '"'),
+      "Chrome " +
+        w +
+        " • " +
+        (out.match(/data-result="[^"]+"/g) ?? []).join(", "),
     );
-    const out = execFileSync(
-      chrome,
-      [
-        "--headless",
-        "--disable-gpu",
-        "--disable-background-networking",
-        "--disable-component-update",
-        "--disable-sync",
-        "--no-first-run",
-        "--host-resolver-rules=MAP * ~NOTFOUND",
-        "--user-data-dir=" + join(dir, "profile"),
-        "--virtual-time-budget=2500",
-        "--dump-dom",
-        pathToFileURL(page).href,
-      ],
-      {
-        timeout: 30000,
-        encoding: "utf8",
-        maxBuffer: 6000000,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    for (const w of [390, 1440])
-      assert.ok(out.includes('data-result="' + w + '"'), "Triagem QA " + w);
+}
+
+// Exercise the actual Settings page and its fetch wrapper. No remote browser,
+// identity, provider or commercial data. The HTTP tests cover the real Worker.
+test("56 • painel oficial, seleção, cancelamento e confirmação após releitura", async (t) => {
+  const chrome =
+    process.env.CHROMIUM ||
+    (process.env.GITHUB_ACTIONS === "true" && "google-chrome");
+  const { outputFiles } = await build({
+    entryPoints: ["src/main.tsx"],
+    outdir: "out",
+    format: "iife",
+    jsx: "automatic",
+    bundle: true,
+    minify: true,
+    write: false,
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const js = outputFiles.find((f) => f.path.endsWith(".js"))!.text;
+  const css = outputFiles.find((f) => f.path.endsWith(".css"))!.text;
+  assert.ok(js.includes("Confirmar altera"));
+  if (!chrome)
+    return t.diagnostic("Bundle verificado. Chrome exigido no runner público.");
+  const dir = mkdtempSync(join(tmpdir(), "level-56-"));
+  try {
+    const frame = `<style>${css}</style><body><div id="root"></div><script>
+    const posts=[], unexpected=[];
+    let level=1, mode="ok", role="Admin", max=2;
+    window.confirm=()=>{unexpected.push("native");return false};
+    window.scrollTo=()=>{};
+    window.fetch=async(path,opt={})=>{
+      if(path==="/api/state" && !opt.method)
+        return Response.json({official:true,role,level:max,control:{level,paused:true,scheduled:false}});
+      if(path!=="/api/control" || opt.method!=="POST" || opt.redirect!=="error") {
+        unexpected.push("route");throw Error("denied");
+      }
+      const body=JSON.parse(opt.body);
+      posts.push(body);
+      await new Promise(r=>setTimeout(r,20));
+      if(mode==="denied")return Response.json({error:"Nível não autorizado"},{status:400});
+      if(mode!=="stale")level=body.value;
+      return Response.json({ok:mode!=="invalid"});
+    };
+    </script><script>${js.replaceAll("</script", "<\\/script")}</script><script>
+    const tick=()=>new Promise(r=>setTimeout(r,85));
+    const button=name=>Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()===name);
+    const selector=()=>document.querySelector("article select");
+    const fits=()=>document.documentElement.scrollWidth<=window.innerWidth;
+    const choose=async value=>{
+      selector().value=String(value);
+      selector().dispatchEvent(new Event("change",{bubbles:true}));
+      await tick();
+    };
+    const check=(value,label)=>{if(!value)throw Error(label)};
+    const submit=async()=>{
+      const btn=button("Confirmar alteração");
+      btn.focus();check(document.activeElement===btn,"focus");
+      btn.click();btn.click();await tick();
+    };
+    const status=()=>document.querySelector('article [role="status"]')?.textContent;
+    async function verify(){
+      await tick();
+      if(innerWidth===390){document.querySelector(".menu").click();await tick()}
+      button("Configurações").click();await tick();
+      check(selector().value==="1" && selector().options.length===2,"initial");
+      await choose(2);
+      check(posts.length===0 && selector().value==="2" && fits(),"selection");
+      button("Cancelar").click();await tick();
+      check(posts.length===0 && selector().value==="1" && !button("Confirmar alteração"),"cancel");
+      for(const value of [2,1]){
+        await choose(value);
+        const n=posts.length;
+        check(!status() && n===2-value,"before");
+        // Changing the DOM after selection must not replace the captured choice.
+        selector().value=String(level);
+        await submit();
+        check(posts.length===n+1 && JSON.stringify(posts[n])===JSON.stringify({key:"level",value}),"duplicate");
+        check(status()?.includes("Nível "+value+" confirmado") && selector().value===String(value) && fits(),"readback");
+      }
+      for(const failure of ["stale","denied","invalid"]){
+        mode=failure;await choose(2);await submit();
+        check(!status() && document.querySelector('article [role="alert"]') && !button("Confirmar alteração"),failure);
+      }
+      role="Leitura";document.querySelector('button[aria-label="Atualizar"]').click();await tick();
+      check(selector().disabled && !unexpected.length && posts.length===5,"role");
+      document.body.dataset.pass=String(innerWidth);
+    }
+    verify().catch(e=>{document.body.dataset.pass="fail-"+e.message.slice(0,60)});
+    </script>`;
+    checkFrames(chrome, dir, frame);
     console.log(
-      "Triagem QA e oficial • Chrome 390/1440 • nível, foco, confirmação, clique duplo, expiração, Shopify por local e NO-GO por recibos",
+      "56 • Chrome 390/1440 • cancelar, 1→2→1, clique duplo, divergência, recusa e perfil",
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
