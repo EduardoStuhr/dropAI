@@ -13,6 +13,7 @@ import {
   legacy as firstCatalog,
   command as podCommand,
 } from "./pod-fixture.ts";
+import { fixture as shopFixture, consent } from "./shop-release-fixture.ts";
 import { approved } from "./primary-registry.fixture.ts";
 
 for (const primary of [false, true])
@@ -28,13 +29,20 @@ await test("50 • bundle oficial vazio veta leitura mesmo com gate ligado e con
   exercise(true, false, true));
 await test("51 • release com autorização, CAS em D1, v1 imutável e transporte interceptado", () =>
   exercise(false, false, false, true));
+await test("52 • Worker oficial, Access, sessão, CAS e estoque local sem outras rotas", () =>
+  exercise(false, false, false, false, true));
+await test("52 • falha D1 durante promoção reverte recibo, páginas e ponteiro", () =>
+  exercise(false, false, false, false, true, true));
 async function exercise(
   primary,
   restricted = false,
   denyOnly = false,
   pod = false,
+  shop = false,
+  rollback = false,
 ) {
-  const lab = transport();
+  const lab = transport(),
+    reader = shopFixture();
   const { release, stmts } = JSON.parse(
     execFileSync(
       "python3",
@@ -118,6 +126,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
         ADMIN_HASH: createHash("sha256").update(password).digest("hex"),
         PROD_TAVILY_BATCH_ENABLED: primary || pod ? "false" : "true",
         ...(pod ? lab.vars : {}),
+        ...(shop ? reader.vars : {}),
         PROD_PRIMARY_READ_ENABLED: primary ? "true" : "false",
         PROD_TAVILY_API_KEY: key,
         PROD_TAVILY_ACCOUNT_ATTESTATION:
@@ -130,6 +139,8 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
         SHOP_READ_ENABLED: "true",
       },
       outboundService: async (r) => {
+        if (shop && r.url.startsWith("https://ap0ph9-tw.myshopify.com/admin/"))
+          return reader.mock(r);
         if (pod && r.url.startsWith("https://api.gubo.com.br/v1/"))
           return lab.mock(r);
         if (
@@ -245,6 +256,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     }
     assert.equal((await call("/")).status, 200);
     assert.equal((await call(path, cmd)).status, 401);
+    assert.equal((await call(path, consent())).status, 401);
     const login = await call("/api/login", { password });
     assert.equal(login.status, 200);
     cookie = login.headers.get("set-cookie").split(";")[0];
@@ -298,6 +310,92 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     assert.equal((await call(path, { ...cmd, query: "override" })).status, 409);
     assert.equal((await call(path, retired)).status, 403);
     assert.equal(requests, 0);
+    if (shop) {
+      const view = async () => (await (await call(path)).json()).shop;
+      const one = consent();
+      const ambiguous = await mf.dispatchFetch(origin + path, {
+        method: "POST",
+        headers: {
+          "Cf-Access-Jwt-Assertion": jwt,
+          cookie,
+          Origin: origin,
+          "Content-Type": "application/json",
+        },
+        body: '{"op":"publish",' + JSON.stringify(one).slice(1),
+      });
+      assert.equal(ambiguous.status, 400);
+      assert.equal((await view()).totals, null);
+      assert.equal((await call(path, one, "")).status, 403);
+      assert.equal(
+        (await call(path, one, jwt, "https://example.invalid")).status,
+        403,
+      );
+      assert.equal(
+        (await call(path, { ...one, query: "mutation" })).status,
+        409,
+      );
+      assert.equal((await call("/api/shop")).status, 403);
+      assert.equal((await control("paused", true)).status, 200);
+      assert.equal((await call(path, one)).status, 409);
+      assert.equal((await control("paused", false)).status, 200);
+      assert.equal(reader.calls.length, 0);
+      if (rollback)
+        await db
+          .prepare(
+            "CREATE TRIGGER offline_failure BEFORE INSERT ON shop_active BEGIN SELECT RAISE(ABORT,'fixture'); END",
+          )
+          .run();
+      const race = await Promise.all([call(path, one), call(path, consent())]);
+      assert.deepEqual(
+        race.map((r) => r.status).sort(),
+        rollback ? [409, 409] : [200, 409],
+      );
+      assert.equal((await call(path, one)).status, 409);
+      const s = await view();
+      assert.equal(s.revision, 1);
+      assert.equal(s.enabled, false);
+      if (rollback) {
+        assert.equal(s.phase, "PERSISTENCIA");
+        assert.equal(s.totals, null);
+        assert.equal(
+          await db.prepare("SELECT count(*) n FROM shop_rows").first("n"),
+          0,
+        );
+        assert.equal(
+          await db
+            .prepare(
+              "SELECT count(*) n FROM records WHERE name LIKE 'production/shopify/%'",
+            )
+            .first("n"),
+          0,
+        );
+      } else {
+        assert.equal(s.phase, "CONCLUÍDO");
+        assert.equal(s.drafts[0].locations[0].available, 0);
+        assert.equal(s.drafts[0].locations[1].available, null);
+        assert.equal(s.points, 13);
+      }
+      assert.equal(
+        await db.prepare("SELECT count(*) n FROM shop_active").first("n"),
+        rollback ? 0 : 1,
+      );
+      const visible = JSON.stringify([
+        s,
+        await state(),
+        await (await call(path)).json(),
+      ]);
+      for (const secret of [
+        reader.token,
+        reader.vars.PROD_SHOP_SECRET,
+        reader.vars.PROD_SHOP_CLIENT_ID,
+        "LAB-ECO-TEST",
+      ])
+        assert.ok(!visible.includes(secret));
+      assert.deepEqual(reader.calls, ["oauth", "scope", "stock"]);
+      assert.equal(unexpected + requests + lab.calls.length, 0);
+      return;
+    }
+    assert.equal((await call(path, consent())).status, 409);
     if (pod) {
       const original = firstCatalog();
       await db

@@ -94,8 +94,8 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       window.confirm=()=>true;find("Triar e cotar").click();await tick();
       if(calls.length!==2||calls[1].confirmation!=="GUBO_REGIONAL_TEST_ONCE"||calls[1].scenario!=="NE"||!fits())return;
       const requests=[];
-      const production=(paused,level,allowed=true,pod={phase:"DESLIGADO"})=>flushSync(()=>root.render(<OfficialResearch
-        data={{primary:allowed?[{grant:"lab-only",phase:"PRONTO",enabled:true,rank:2,at:Date.now(),until:Date.now()+60000,excluded:3,receipt:"test-only",url:"https://example.invalid/",entity:"Laboratório"}]:[],control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"nacionais-pod",actor:"ATLAS",query:"fixture"}],history:[]},catalog:pod}}
+      const production=(paused,level,allowed=true,pod={phase:"DESLIGADO"},shop)=>flushSync(()=>root.render(<OfficialResearch
+        data={{primary:allowed?[{grant:"lab-only",phase:"PRONTO",enabled:true,rank:2,at:Date.now(),until:Date.now()+60000,excluded:3,receipt:"test-only",url:"https://example.invalid/",entity:"Laboratório"}]:[],control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"nacionais-pod",actor:"ATLAS",query:"fixture"}],history:[]},catalog:pod,shop}}
         act={async(op,b)=>{requests.push({op,...b})}} pause={()=>{}}/>));
       production(false,2,false);await tick();
       if(find("Verificar página")||!document.body.innerText.includes("Nenhuma rota autorizada")||!fits())return;
@@ -131,6 +131,21 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       if(requests.length!==3||requests[2].op!=="quoteFreight"||requests[2].revision!==1||requests[2].sku||requests[2].cep)return;
       production(false,2,false,{...pod,revision:2,freight:{...pod.freight,quote:false,poll:true,phase:"PENDENTE",retryAt:Date.now()+30000,deadline:Date.now()+60000}});await tick();
       if(!find("Consultar cotação pendente").disabled||find("Cotar frete")||!fits())return;
+      const read={phase:"SEM_RETRATO",enabled:true,gate:true,revision:0,totals:null};
+      production(true,2,false,pod,read);await tick();
+      if(!find("Consultar estoque Shopify").disabled||!document.body.innerText.includes("estoque N/D"))return;
+      production(false,2,false,pod,read);await tick();
+      const button=find("Consultar estoque Shopify");button.focus();
+      if(document.activeElement!==button||!fits())return;
+      window.confirm=()=>false;button.click();if(requests.length!==3)return;
+      window.confirm=()=>true;button.click();button.click();await tick();
+      if(requests.length!==4||requests[3].op!=="shopSnapshot"||requests[3].revision!==0||requests[3].confirmation!=="ONE_OFFICIAL_STOCK_SNAPSHOT")return;
+      production(false,2,false,pod,{...read,enabled:false,phase:"CONCLUÍDO",until:Date.now()+60000,
+        totals:{products:1,variants:1,locations:2,levels:1},
+        drafts:[{variant:"41",tracked:true,locations:[{location:"25",active:true,available:0,committed:2},{location:"26",active:false}]}]});
+      await tick();
+      Array.from(document.querySelectorAll("summary")).find(x=>x.innerText.includes("Estoque por local")).click();await tick();
+      if(!document.body.innerText.includes("disponível 0")||!document.body.innerText.includes("disponível N/D")||find("Consultar estoque Shopify")||!fits())return;
       document.body.dataset.pass=String(window.innerWidth);
     }
     exercise();
@@ -244,7 +259,7 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
     for (const w of [390, 1440])
       assert.ok(out.includes('data-result="' + w + '"'), "Triagem QA " + w);
     console.log(
-      "Triagem QA e oficial • Chrome 390/1440 • nível, foco, confirmação, clique duplo e expiração",
+      "Triagem QA e oficial • Chrome 390/1440 • nível, foco, confirmação, clique duplo, expiração e Shopify por local",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });

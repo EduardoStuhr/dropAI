@@ -1,5 +1,5 @@
-// Separate release entry. No scheduled handler or merchant, sandbox or model secrets
-// are passed to the common application, even if old bindings remain on the script.
+// Separate release entry. No scheduled handler. Legacy, sandbox and model credentials are not
+// passed to the common application, even if old bindings remain on the script.
 import { productionPin } from "./agents/tavily.ts";
 import worker from "./worker.ts";
 import { productionHost } from "./access.ts";
@@ -34,7 +34,10 @@ export default {
       PROD_ACCESS_OWNER_EMAIL: e.PROD_ACCESS_OWNER_EMAIL,
       PROD_TAVILY_ENABLED: e.PROD_TAVILY_ENABLED,
       PROD_TAVILY_BATCH_ENABLED:e.PROD_TAVILY_BATCH_ENABLED,
-      PROD_SNAPSHOT_DOMAIN: e.SHOP_DOMAIN, // local snapshot lookup only
+      PROD_SHOP_READ_ENABLED: e.PROD_SHOP_READ_ENABLED,
+      PROD_SHOP_READ_CONFIRMED: e.PROD_SHOP_READ_CONFIRMED,
+      PROD_SHOP_CLIENT_ID: e.PROD_SHOP_READ_ENABLED === "true" ? e.PROD_SHOP_CLIENT_ID : undefined,
+      PROD_SHOP_SECRET: e.PROD_SHOP_READ_ENABLED === "true" ? e.PROD_SHOP_SECRET : undefined,
       PROD_PRIMARY_READ_ENABLED: e.PROD_PRIMARY_READ_ENABLED,
       PROD_TAVILY_API_KEY: e.PROD_TAVILY_API_KEY,
       PROD_TAVILY_ACCOUNT_ATTESTATION: e.PROD_TAVILY_ACCOUNT_ATTESTATION,

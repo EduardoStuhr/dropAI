@@ -109,11 +109,16 @@ export function OfficialPod({ catalog: c, locked, act }: Row) {
               <br />
               Shopify DRAFT ·{" "}
               {v.mapping?.until > now
-                ? "SKU vinculado exato, quantidade agregada no retrato " +
+                ? "SKU vinculado exato" +
+                  (v.mapping.variant
+                    ? " · variante " + v.mapping.variant
+                    : "") +
+                  " · quantidade agregada no retrato " +
                   v.mapping.quantity +
                   " em " +
                   date(v.mapping.at)
-                : "vínculo ou retrato N/D"}
+                : "N/D · " +
+                  (v.mapping?.reason ?? "vínculo ou retrato indisponível")}
             </p>
           ))}
         </>
@@ -188,14 +193,14 @@ export function OfficialPod({ catalog: c, locked, act }: Row) {
       <details>
         <summary>IRIS · Trocas e emissão fiscal · 30/12/2026</summary>
         <p>
-          A marca atende o cliente final e emite a nota fiscal de venda.
-          Também responde por trocas, devoluções e arrependimento. A Gubo
-          documenta a operação com a marca e a remessa. Validar o enquadramento
-          com a contabilidade.
+          A marca atende o cliente final e emite a nota fiscal de venda. Também
+          responde por trocas, devoluções e arrependimento. A Gubo documenta a
+          operação com a marca e a remessa. Validar o enquadramento com a
+          contabilidade.
         </p>
         <p>
-          Prazos do parceiro para abrir chamado na Gubo com provas do pedido.
-          Os direitos do consumidor permanecem preservados.
+          Prazos do parceiro para abrir chamado na Gubo com provas do pedido. Os
+          direitos do consumidor permanecem preservados.
         </p>
         <ul>
           <li>
@@ -210,8 +215,8 @@ export function OfficialPod({ catalog: c, locked, act }: Row) {
         </ul>
         <p>
           Se a Gubo exigir a peça para análise, devolver em até 10 dias corridos
-          da solicitação pelo meio indicado. Sem devolução no prazo, o chamado
-          é encerrado sem reposição.
+          da solicitação pelo meio indicado. Sem devolução no prazo, o chamado é
+          encerrado sem reposição.
         </p>
         <a
           href="https://gubo.com.br/termos?doc=termos-de-uso"

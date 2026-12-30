@@ -1,3 +1,4 @@
+import { OfficialShop } from "./OfficialShop";
 import { Primary } from "./Primary";
 import { OfficialPod } from "./OfficialPod";
 import { Sourcing } from "./Sourcing";
@@ -39,6 +40,9 @@ export function OfficialResearch({ data, act, pause, message, locked }: Row) {
         <summary>Recibo do piloto encerrado · histórico</summary>
         <Pilot status={pilot} locked={true} act={act} />
       </details>
+      {data.shop && (
+        <OfficialShop shop={data.shop} act={act} locked={disabled} />
+      )}
       <OfficialPod catalog={catalog} act={act} locked={disabled} />
     </div>
   );
