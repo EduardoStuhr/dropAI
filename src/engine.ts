@@ -408,7 +408,7 @@ export async function engine(
 
 // An atomic conditional insert serializes concurrent reservations on the D1 primary.
 // Uncertain calls stay reserved. A task can never be billed twice by this queue.
-function reservation(guided: boolean, second = false) {
+function reservation(guided: boolean, second = false, research = false) {
   return `INSERT OR IGNORE INTO ledger(task,run,actor,model,web,day,month,fx,reserved,status,created)
  SELECT ${second ? "?1||':2'" : "?1"},?2,?3,?4,?5,?6,?7,?8,?9,'Reservado',?10 FROM engine_config cfg
  JOIN operators o ON o.name=?3 JOIN tasks t ON t.id=?1 JOIN records c ON c.name='control'
@@ -416,16 +416,18 @@ function reservation(guided: boolean, second = false) {
  AND json_extract(c.value,'$.level')>=2 AND (json_extract(c.value,'$.level')<3 OR t.approval=1)
  AND (t.run NOT LIKE 'day-%' OR json_extract(c.value,'$.scheduled')=1)
  AND (SELECT count(*) FROM ledger WHERE day=?6)<min(cfg.calls,?12)
- AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6)<=min(cfg.daily,?13)
+ AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6)<=min(${research ? "?19" : "cfg.daily"},?13)
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE month=?7)<=min(cfg.monthly,?14)
- AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND actor=?3)<=o.cap
+ AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND actor=?3)<=${research ? "?19" : "o.cap"}
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE run=?2)<=?15
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND model=?4)<=?16
  AND (?5=0 OR ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND web=1)<=?17)
+ ${research ? "AND ?5=1 AND ?6=?20 AND ?19=1000000 AND t.mode='Pesquisa' AND t.kind LIKE 'web:%' AND t.actor IN ('ATLAS','MERCURY','TITAN')" : ""}
  ${guided ? `AND t.lease>?10 AND t.approval=1 AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE task IN (?1,?1||':2'))<=?18` : ""}`;
 }
 export const reserveSQL = reservation(false);
-const guidedReservation = (round: number) => reservation(true, round === 2);
+const guidedReservation = (round: number, research = false) =>
+  reservation(true, round === 2, research);
 
 export async function tick(e: Runtime, cron: boolean) {
   const lab = laboratory(e),

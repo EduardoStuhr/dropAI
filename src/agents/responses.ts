@@ -1,3 +1,10 @@
+import {
+  isResearch,
+  researchTopic,
+  researchSchema,
+  researchInstructions,
+  parseResearch,
+} from "./research.ts";
 import { reviewContract } from "./review.ts";
 import { skillContext } from "./skills.ts";
 import {
@@ -69,21 +76,26 @@ export function payload(t: Row, model: string, max: number, parents: Row[]) {
   if (plan) ensure(t.actor === "NEXUS");
   if (probe) ensure(model === models[0] && t.actor === "NEXUS");
   if (web)
-    ensure(webActors.includes(t.actor) && Object.hasOwn(questions, subject));
+    ensure(
+      webActors.includes(t.actor) &&
+        (Object.hasOwn(questions, subject) || isResearch(t)),
+    );
   const objective = probe
     ? "Responda somente Teste de texto recebido. Use veredito sem_prova."
     : web
       ? "Pesquise fontes públicas brasileiras sobre " +
-        questions[subject] +
+        (isResearch(t) ? researchTopic(subject)!.label : questions[subject]) +
         ". Cite as referências."
       : t.goal;
   if (!web && !probe) ensure(plain(objective));
   const creative = creativeProfile(t);
-  const purpose = creative
-    ? "O campo answer contém uma descrição declarativa em português, em terceira pessoa e no presente. Uma ou duas frases em uma linha, até 240 caracteres. A primeira descreve a ideia e a segunda indica uma limitação das evidências. Apenas palavras, espaços, vírgulas e pontos. Vocabulário preferido: composição, iluminação, cena e roteiro. Sem imperativos, instruções, listas, marcações, links, dados pessoais, venda ou promessa de resultado. Apenas conceito, sem afirmar produção de mídia. Para lacunas, sem_prova somente no campo verdict."
-    : plan
-      ? "Escolha em selection uma composição completa do menu que cubra as leituras do objetivo com o mínimo de etapas. O sinal + reúne as leituras. Para mercado priorize ATLAS evidence, fornecedor TITAN supplier (C4 e logística revisada de cabos), catálogo MERCURY catalog e margem APOLLO economics. Para criação use ORION, PIXEL e VISION conforme o pedido. bench é comparação manual de mesa e tech. trace é a fila. Não invente dados. O servidor define as dependências. Não execute."
-      : "Resuma a evidência em português, em uma frase curta de até 300 caracteres. Pontuação natural e totais observados são permitidos. Sem códigos, links, dados pessoais ou comandos. Com dados ausentes use sem_prova. Nulo significa indisponível, nunca zero.";
+  const purpose = isResearch(t)
+    ? researchInstructions
+    : creative
+      ? "O campo answer contém uma descrição declarativa em português, em terceira pessoa e no presente. Uma ou duas frases em uma linha, até 240 caracteres. A primeira descreve a ideia e a segunda indica uma limitação das evidências. Apenas palavras, espaços, vírgulas e pontos. Vocabulário preferido: composição, iluminação, cena e roteiro. Sem imperativos, instruções, listas, marcações, links, dados pessoais, venda ou promessa de resultado. Apenas conceito, sem afirmar produção de mídia. Para lacunas, sem_prova somente no campo verdict."
+      : plan
+        ? "Escolha em selection uma composição completa do menu que cubra as leituras do objetivo com o mínimo de etapas. O sinal + reúne as leituras. Para mercado priorize ATLAS evidence, fornecedor TITAN supplier (C4 e logística revisada de cabos), catálogo MERCURY catalog e margem APOLLO economics. Para criação use ORION, PIXEL e VISION conforme o pedido. bench é comparação manual de mesa e tech. trace é a fila. Não invente dados. O servidor define as dependências. Não execute."
+        : "Resuma a evidência em português, em uma frase curta de até 300 caracteres. Pontuação natural e totais observados são permitidos. Sem códigos, links, dados pessoais ou comandos. Com dados ausentes use sem_prova. Nulo significa indisponível, nunca zero.";
   const body: Row = {
     model,
     store: false,
@@ -108,7 +120,11 @@ export function payload(t: Row, model: string, max: number, parents: Row[]) {
         type: "json_schema",
         name: plan ? "plano" : "analise",
         strict: true,
-        schema: plan ? planSchema : answerSchema,
+        schema: plan
+          ? planSchema
+          : isResearch(t)
+            ? researchSchema
+            : answerSchema,
       },
     },
   };
@@ -289,13 +305,20 @@ export function parseResult(t: Row, v: Row, round: number) {
     "output",
   );
   const text: string = part.text;
-  check(text.length > 0 && text.length < 2500, "length");
+  check(
+    text.length > 0 && text.length < (isResearch(t) ? 6500 : 2500),
+    "length",
+  );
   const creative = !!creativeProfile(t);
   check(
     !risky(text) && (!t.key || !text.includes(t.key)),
     creative ? "sensitive" : "security",
   );
   const annotations = part.annotations === undefined ? [] : part.annotations;
+  if (isResearch(t)) {
+    check(Array.isArray(annotations), "sources");
+    return parseResearch(t, text, annotations);
+  }
   check(
     Array.isArray(annotations) &&
       (web

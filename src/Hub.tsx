@@ -143,6 +143,61 @@ export const show = (s: string) => {
           ))}
         </details>
       )}
+      {r.research?.version === 1 && (
+        <section className="grounded" aria-label="Observações públicas">
+          <h4>
+            Observações públicas · {r.research.observations.length} no lote
+          </h4>
+          <p>
+            Citações atribuídas pelo modelo, ainda não verificadas
+            individualmente. Nenhuma aprovação comercial.
+          </p>
+          <ol>
+            {r.research.observations.map((x: Row, i: number) => (
+              <li key={i}>
+                <b>
+                  {x.name} · {x.supplier}
+                </b>
+                <p>
+                  SKU: {x.sku || "N/D"} · Origem: {x.origin} · Disponibilidade:{" "}
+                  {x.availability}
+                </p>
+                <p>
+                  Preço anunciado ({x.priceKind}):{" "}
+                  {x.priceCents == null
+                    ? "N/D"
+                    : (x.priceCents / 100).toLocaleString("pt-BR", {
+                        style: "currency",
+                        currency: "BRL",
+                      })}
+                </p>
+                <p>Trecho atribuído: {x.evidence}</p>
+                <small>
+                  Consulta: {when(x.observedAt)} · Demanda, quantidade e
+                  reserva: N/D.
+                </small>
+                {x.sourceUrls.map((u: string) => (
+                  <p key={u}>
+                    <a href={u} rel="noreferrer" target="_blank">
+                      Citação ↗ {u}
+                    </a>
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {r.apolloResearch && (
+        <section className="grounded" aria-label="Revisão APOLLO">
+          <h4>APOLLO · lacunas financeiras sem chamada externa</h4>
+          {r.apolloResearch.map((x: Row, i: number) => (
+            <p key={i}>
+              {x.name} · margem N/D. Faltam: {x.missing.join(", ")}.
+            </p>
+          ))}
+        </section>
+      )}
       {r.referência && <p>{r.referência}</p>}
       {r.sources?.map(
         (x: Row, i: number) =>
