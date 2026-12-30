@@ -14,7 +14,7 @@ import {
 } from "./tavily-search.ts";
 import { collect, discards, projectEvidence } from "./index-evidence.ts";
 import { uuid } from "../sources/readers.ts";
-import { excluded, screening } from "./primary-policy.ts";
+import { excluded, minimumObservation, screening } from "./primary-policy.ts";
 import { researchSubjects } from "./research.ts";
 
 const prefix = "production/research/tavily/v2/";
@@ -23,7 +23,7 @@ const finiteId = (x: unknown): x is string =>
 const month = (at: number) => new Date(at).toISOString().slice(0, 7);
 const lifetime = 86400000;
 const cap = 30;
-// Keep the four completed recipes verbatim. Eligibility still comes from
+// Keep the seven completed recipes verbatim. Eligibility still comes from
 // immutable receipts (including FILTERED and EMPTY), never from this map.
 const historicalSupplier = (industry: string) =>
   `Fabricante nacional de ${industry} catálogo próprio atacado documentação API integração envio direto Brasil`;
@@ -42,17 +42,17 @@ const queries: Record<string, string> = {
   "produtos-pod":
     "ecobags personalizadas sob demanda fabricante brasileiro catálogo próprio coleções",
   "produtos-pet":
-    "acessórios pet fabricante brasileiro catálogo oficial produtos atacado",
+    "acessórios pet fabricante brasileiro catálogo oficial venda unitária envio direto ao consumidor",
   "produtos-casa":
-    "organizadores para casa fabricante brasileiro catálogo próprio produtos",
+    "organizadores para casa fabricante brasileiro catálogo próprio venda unitária sem lote mínimo",
   "produtos-lifestyle":
-    "bolsas de uso diário fabricante brasileiro coleções catálogo oficial",
+    "bolsas de uso diário fabricante brasileiro catálogo oficial envio direto por unidade",
   "logistica-pod":
-    "fabricante brasileiro de personalizados sob demanda site oficial política de entrega e trocas",
+    "fabricante brasileiro de personalizados sob demanda site oficial envio unitário sem lote mínimo trocas",
   "logistica-utilidades":
-    "fabricante brasileiro de utilidades domésticas site oficial entregas e devoluções",
+    "fabricante brasileiro de utilidades domésticas site oficial envio direto ao consumidor devoluções",
   "logistica-tech":
-    "fabricante brasileiro de acessórios de informática site oficial frete prazos e trocas",
+    "fabricante brasileiro de acessórios de informática site oficial envio unitário direto frete e trocas",
 };
 const recipes = Object.entries(researchSubjects)
   .filter(([id]) => Object.hasOwn(queries, id))
@@ -207,6 +207,24 @@ async function read(e: PilotEnv, now: number) {
         ? x.sources.map((s: Row) => {
             const indexed = projectEvidence(s, x.at, x.request_id, x.batch);
             const triage = screening(s);
+            const observation = minimumObservation(
+              x.batch,
+              indexed.evidence.url,
+            );
+            if (observation) {
+              const reason = "BLOQUEADO_LOTE_MINIMO";
+              return {
+                ...indexed,
+                triage: excluded(triage) ? triage : reason,
+                observation,
+                NEXUS: {
+                  ...indexed.NEXUS,
+                  status: "NO-GO",
+                  reason,
+                  next: "Exigir prova de personalização unitária e envio direto ao consumidor para o piloto sem estoque",
+                },
+              };
+            }
             if (excluded(triage))
               indexed.NEXUS.next = "Excluir da qualificação";
             else if (triage === "REVISAR_API" || triage === "REVISAR_CATALOGO")

@@ -14,6 +14,7 @@ const triage = {
     "Possível lista ou artigo · fora da seleção de fornecedores",
   NO_GO_CUSTO_PERMISSAO:
     "NO-GO · acesso contratado e automação sem permissão comprovada. Leitura bloqueada.",
+  BLOQUEADO_LOTE_MINIMO: "Personalização bloqueada pelo lote mínimo.",
 };
 const disposition = (s: Row) => s.triage as keyof typeof triage;
 function Source({ source: s }: { source: Row }) {
@@ -34,6 +35,22 @@ function Source({ source: s }: { source: Row }) {
         {v.rank} · {v.url}
       </b>
       <p>{triage[disposition(s)]}</p>
+      {s.observation && (
+        <p>
+          <strong>
+            {s.observation.scope} · mínimo de {s.observation.units} unidades{" "}
+            {s.observation.basis}.
+          </strong>{" "}
+          {s.observation.method} em {s.observation.date} ·{" "}
+          <a href={s.observation.url} target="_blank" rel="noopener noreferrer">
+            {s.observation.url}
+          </a>
+          <br />
+          NEXUS · {s.NEXUS.status} · {s.NEXUS.reason}. Fornecimento unitário e
+          envio direto sem prova. Outros produtos não foram avaliados.
+          Integração não homologada.
+        </p>
+      )}
       <p>
         ATLAS · {v.method} · {when(v.at)} BRT. Menções no índice:{" "}
         {mentions.join(", ") || "N/D"}.
