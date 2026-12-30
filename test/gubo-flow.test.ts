@@ -66,6 +66,32 @@ function fixture(t: import("node:test").TestContext) {
   };
   return { e, db, run, read, tick, next, update, ...f };
 }
+// A random UUID can contain a CEP-shaped substring. Exclude only the
+// known top-level reservation nonce when the complete value is a v4 UUID.
+function containsDestination(row: { name: string; value: string }) {
+  const value = JSON.parse(row.value);
+  if (
+    row.name === "qa/gubo/flow-v1" &&
+    typeof value?.nonce === "string" &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(
+      value.nonce,
+    )
+  )
+    delete value.nonce;
+  return /\d{5}-\d{3}|PRIVATE|CANARY|CRU-U/.test(
+    JSON.stringify([row.name, value]),
+  );
+}
+test("1.1 • privacidade distingue nonce UUID de CEP sem ignorar outros campos", () => {
+  const check = (v: object) =>
+    containsDestination({ name: "qa/gubo/flow-v1", value: JSON.stringify(v) });
+  const nonce = "aaa12345-6789-4000-8000-aaaaaaaaaaaa";
+  assert.equal(check({ nonce }), false);
+  assert.equal(check({ nonce: "12345-678" }), true);
+  assert.equal(check({ nonce, nested: { dest: "12345-678" } }), true);
+  assert.equal(check({ nonce, other: nonce }), true);
+  assert.equal(check({ nonce, other: "CANARY" }), true);
+});
 test("1.1 • cinco regiões somente para cotação, referência separada e sem dados persistidos de destino", async (t) => {
   const { next, read, postcodes, db, calls } = fixture(t);
   const p = await next("preview");
@@ -86,12 +112,15 @@ test("1.1 • cinco regiões somente para cotação, referência separada e sem 
   assert.equal((await next("quote", "N")).status, 429);
   assert.equal((await read()).commercialEvidence, false);
   assert.equal(calls.length, 17);
-  assert.doesNotMatch(
-    JSON.stringify(
-      db.prepare("SELECT * FROM records WHERE name LIKE 'qa/gubo/%'").all(),
-    ),
-    /\d{5}-\d{3}|PRIVATE|CANARY|CRU-U/,
-  );
+  const records = db
+    .prepare("SELECT * FROM records WHERE name LIKE 'qa/gubo/%'")
+    .all();
+  assert.ok(records.length > 0);
+  for (const row of records)
+    assert.equal(
+      containsDestination(row as { name: string; value: string }),
+      false,
+    );
 });
 test("1.1 • uma criação manual, 202 não liquida, leitura explícita confirma e rastreio é sanitizado", async (t) => {
   const { next, read, calls, keys, lab, db } = fixture(t);
