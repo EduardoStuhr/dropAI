@@ -64,14 +64,13 @@ function project(rows: unknown, key: string) {
   ensure(Array.isArray(rows) && rows.length <= max);
   const hits: Row[] = [];
   for (const row of rows) {
+    ensure(typeof row?.url === "string" && typeof row.content === "string");
     if (
-      typeof row?.url !== "string" ||
       row.url.length > 512 ||
       row.url.includes(key) ||
       !/^https:\/\/(?:www\.)?[a-z0-9-]+\.com\.br(?:\/[^\s\\]*)?$/i.test(
         row.url,
       ) ||
-      typeof row.content !== "string" ||
       row.content.length > 10000 ||
       row.content.includes(key)
     )
@@ -248,7 +247,7 @@ export async function pilotStatus(e: PilotEnv) {
       phase,
       at: row.at,
       reserved: 1,
-      credits: credits(row.credits),
+      credits: requestId(row.request_id) ? credits(row.credits) : null,
       request_id: requestId(row.request_id),
     };
     if (phase !== "CONCLUIDO") return receipt;
@@ -356,7 +355,7 @@ export async function pilot(
     const v = await receive(send, e.TAVILY_API_KEY!);
     ensure(Date.now() - at < timeout);
     id = requestId(v.request_id);
-    used = credits(v.usage?.credits);
+    used = id ? credits(v.usage?.credits) : null;
     ensure(id && used !== null);
     phase = "DIVERGENTE";
     ensure(used === 1);

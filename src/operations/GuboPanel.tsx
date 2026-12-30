@@ -1,3 +1,4 @@
+import { regions } from "./gubo-contract";
 import { readNotice } from "./read-stage";
 import { useEffect, useRef, useState } from "react";
 import type { Row } from "../core";
@@ -8,6 +9,7 @@ export function GuboPanel({ status, api, paused, read }: Row) {
     [error, setError] = useState("");
   const generation = useRef(0),
     pending = useRef(false);
+  const [region, selectRegion] = useState<keyof typeof regions>("SE");
   const [triage, choose] = useState(false);
   useEffect(() => {
     generation.current++;
@@ -34,8 +36,11 @@ export function GuboPanel({ status, api, paused, read }: Row) {
     );
     return () => clearTimeout(timer);
   }, [result]);
-  async function consult(scenario: "catalog" | "freight_unavailable") {
-    const inspect = triage && scenario === "catalog";
+  async function consult(
+    scenario: "catalog" | "freight_unavailable" | keyof typeof regions,
+  ) {
+    const regional = Object.hasOwn(regions, scenario);
+    const inspect = regional || (triage && scenario === "catalog");
     if (
       pending.current ||
       !status?.configured ||
@@ -43,9 +48,13 @@ export function GuboPanel({ status, api, paused, read }: Row) {
       read ||
       busy ||
       !confirm(
-        inspect
-          ? "Somente com custo e cota confirmados pelo titular. Fazer uma leitura Gubo teste (conexão e uma página) e comparar localmente com o acervo? Sem modelo, frete ou gravação."
-          : "Consultar Gubo em modo teste? Sem pedido, pagamento, carteira, dados de cliente ou alteração de loja; a cotação usa apenas CEP de cenário.",
+        regional
+          ? "Confirmar conexão, catálogo e uma cotação de teste para uma unidade, CEP público " +
+              regions[region] +
+              "? Consome a triagem do dia UTC. Sem pedido, carteira ou pagamento."
+          : inspect
+            ? "Somente com custo e cota confirmados pelo titular. Fazer uma leitura Gubo teste (conexão e uma página) e comparar localmente com o acervo? Sem modelo, frete ou gravação."
+            : "Consultar Gubo em modo teste? Sem pedido, pagamento, carteira, dados de cliente ou alteração de loja; a cotação usa apenas CEP de cenário.",
       )
     )
       return;
@@ -58,9 +67,11 @@ export function GuboPanel({ status, api, paused, read }: Row) {
       const value = await api("procedures", {
         op: "guboRead",
         id: crypto.randomUUID(),
-        confirmation: inspect
-          ? "GUBO_CATALOG_TRIAGE_ONCE"
-          : "GUBO_SANDBOX_READ_ONCE",
+        confirmation: regional
+          ? "GUBO_REGIONAL_TEST_ONCE"
+          : inspect
+            ? "GUBO_CATALOG_TRIAGE_ONCE"
+            : "GUBO_SANDBOX_READ_ONCE",
         scenario,
       });
       if (
@@ -122,9 +133,40 @@ export function GuboPanel({ status, api, paused, read }: Row) {
           >
             Testar frete indisponível Gubo
           </button>
+          {status.quotationOnly && (
+            <>
+              <label>
+                Destino público de teste
+                <select
+                  value={region}
+                  onChange={(event) =>
+                    selectRegion(event.target.value as keyof typeof regions)
+                  }
+                  disabled={busy || read || paused}
+                >
+                  {Object.entries(regions).map(([code, cep]) => (
+                    <option key={code} value={code}>
+                      {code} · {cep}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                disabled={busy || read || paused}
+                onClick={() => consult(region)}
+              >
+                Triar e cotar 1 unidade · Gubo teste
+              </button>
+              <small>
+                Exige SKU padrão exato, pagamento manual e chave restrita. A
+                cotação regional pode consultar preços de transportadora. Uma
+                triagem por dia UTC, compartilhada com o catálogo.
+              </small>
+            </>
+          )}
           <small>
             Até uma página, três tentativas por dia UTC e intervalo de um
-            minuto. Cotação usa somente CEP de cenário documentado, sem
+            minuto. O teste de frete indisponível usa CEP de cenário, sem
             transportadora real.
           </small>
         </div>
@@ -169,6 +211,21 @@ export function GuboPanel({ status, api, paused, read }: Row) {
           {result.analysis && <VariantFindings value={result.analysis} />}
           {result.quote && (
             <p>
+              {result.quote.region && (
+                <>
+                  TITAN · {result.quote.sku} · {result.quote.region} ·{" "}
+                  {result.quote.service} ·{" "}
+                  {(result.quote.cents / 100).toLocaleString("pt-BR", {
+                    style: "currency",
+                    currency: "BRL",
+                  })}{" "}
+                  · {result.quote.days} dias úteis de referência. Válida até{" "}
+                  {new Date(result.quote.expires).toLocaleString("pt-BR", {
+                    timeZone: "America/Sao_Paulo",
+                  })}{" "}
+                  BRT.{" "}
+                </>
+              )}
               Cotação de cenário: {result.quote.status}. Opções:{" "}
               {result.quote.options ?? "N/D"}. Não é frete comercial.
             </p>
@@ -232,9 +289,23 @@ function VariantFindings({ value: v }: Row) {
             {item.mercury}
           </p>
           <p>
-            TITAN · {item.titan} Estoque em unidades, frete e custo entregue
-            N/D.
+            TITAN · {item.titan} Estoque do fornecedor e custo entregue N/D.
+            Exigir política datada de troca, logística reversa, responsável e
+            custo.
           </p>
+          {item.shop && (
+            <p>
+              Shopify · {item.shop.reason} · saldo do rascunho{" "}
+              {item.shop.quantity ?? "N/D"}{" "}
+              {item.shop.at &&
+                "em " +
+                  new Date(item.shop.at).toLocaleString("pt-BR", {
+                    timeZone: "America/Sao_Paulo",
+                  }) +
+                  " BRT"}
+            </p>
+          )}
+          <p>APOLLO · margem N/D. NEXUS · fora da seleção.</p>
         </details>
       ))}
       <small>

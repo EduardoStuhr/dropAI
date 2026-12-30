@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { sandbox } from "./agent-db.ts";
 import { pilot, pilotStatus } from "../src/agents/tavily.ts";
+import { limits } from "../src/provider.ts";
 let forbidden = 0;
 globalThis.fetch = async () => {
   forbidden++;
@@ -191,6 +192,7 @@ test("Fase 1 · quota retida em timeout, redirect, erro, ausência de recibo, co
     { query: "outra" },
     { auto_parameters: { search_depth: "advanced" } },
     { results: Array(11).fill({}) },
+    { results: [{}] },
     "timeout",
     "redirect",
     "oversize",
@@ -222,6 +224,7 @@ test("Fase 1 · quota retida em timeout, redirect, erro, ausência de recibo, co
     const state = await pilotStatus(e);
     assert.equal(state.enabled, false);
     assert.equal(state.results.length, 0);
+    if (!state.request_id) assert.equal(state.credits, null);
     assert.match(state.phase, /INCERTO|DIVERGENTE|INVALIDO/);
     assert.ok(!JSON.stringify(state).includes("PRIVATE"));
     assert.equal(calls, 1);
@@ -258,5 +261,25 @@ test("Fase 1 · falha local após o envio mantém a reserva exclusiva mesmo apó
   assert.equal(
     (await pilot(e, { ...command, id: randomUUID() }, true)).status,
     409,
+  );
+});
+test("Fase 1 · teto QA após janela extraordinária não eleva limites individuais", () => {
+  const c = limits({
+    AGENT_ENV: "qa",
+    AI_DAILY_BUDGET: "1",
+    AI_MONTHLY_BUDGET: "30",
+    AI_MAX_CALLS_PER_DAY: "150",
+    AI_TASK_USD: "0.002",
+    AI_RUN_USD: "0.005",
+    AI_MODEL_USD: "0.003",
+  });
+  assert.deepEqual(
+    [c.daily, c.monthly, c.calls, c.task, c.run, c.model],
+    [150000, 4500000, 40, 2000, 5000, 3000],
+  );
+  assert.equal(limits({ AGENT_ENV: "qa" }).daily, 0);
+  assert.equal(
+    limits({ AGENT_ENV: "qa", AI_DAILY_BUDGET: "0.04" }).daily,
+    40000,
   );
 });

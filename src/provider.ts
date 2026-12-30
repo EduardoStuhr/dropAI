@@ -32,14 +32,16 @@ export interface WorkersAIAdapter {
 export const models = ["gpt-6-luna", "gpt-6.1-terra"];
 export const micro = (n: unknown) =>
   Number(n) > 0 && Number(n) <= 1000 ? Math.floor(Number(n) * 1e6) : 0;
-export function limits(e: Policy) {
-  const daily = micro(e.AI_DAILY_BUDGET),
-    monthly = micro(e.AI_MONTHLY_BUDGET);
+export function limits(e: Policy & { AGENT_ENV?: string }) {
+  // A stale QA budget binding must never renew the temporary research ceiling.
+  const qa = e.AGENT_ENV === "qa";
+  const daily = Math.min(qa ? 150000 : Infinity, micro(e.AI_DAILY_BUDGET)),
+    monthly = Math.min(qa ? 4500000 : Infinity, micro(e.AI_MONTHLY_BUDGET));
   return {
     daily,
     monthly,
     calls: Math.min(
-      200,
+      qa ? 40 : 200,
       Math.floor(Math.max(0, Number(e.AI_MAX_CALLS_PER_DAY) || 0)),
     ),
     task: micro(e.AI_TASK_USD ?? e.AI_DAILY_BUDGET),

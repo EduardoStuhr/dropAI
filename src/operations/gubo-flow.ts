@@ -34,6 +34,7 @@ const profile = (e: FlowBindings) => {
   const enabled =
     e.AGENT_ENV === "qa" &&
     e.QA_ACCESS_AUTH_ENABLED === "true" &&
+    e.GUBO_QA_QUOTE_ENABLED !== "true" &&
     e.GUBO_FLOW_ENABLED === "true" &&
     e.GUBO_FLOW_SCOPE_CONFIRMED === "true" &&
     typeof key === "string" &&

@@ -20,9 +20,11 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
     import {createRoot} from "react-dom/client";
     import {flushSync} from "react-dom";
     import {GuboPanel} from "./src/operations/GuboPanel.tsx";
+    import {Pilot} from "./src/agents/Pilot.tsx";
     import {LaunchPanel} from "./src/editorial/LaunchPanel.tsx";
     const root=createRoot(document.querySelector("main")), calls=[];
-    const base=JSON.parse(document.querySelector("#fixture").textContent),status={configured:true};
+    const base=JSON.parse(document.querySelector("#fixture").textContent),status={configured:true,quotationOnly:true};
+    const attempts=[];
     async function api(path,b){
       if(path!=="procedures")throw Error("denied");
       calls.push(b);
@@ -30,6 +32,7 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
     }
     const render=(paused=false,now=1)=>flushSync(()=>root.render(<>
       <GuboPanel api={api} status={status} paused={paused} read={false}/>
+      <Pilot status={{enabled:true,phase:"PRONTO"}} locked={paused} act={async(op,b)=>{attempts.push({op,...b})}}/>
       <div className="ed"><LaunchPanel value={base.launch} now={now}/></div></>));
     const find=(s)=>Array.from(document.querySelectorAll("button")).find(x=>x.innerText.includes(s));
     const fits=()=>document.documentElement.scrollWidth<=window.innerWidth;
@@ -38,6 +41,7 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       render(true);await tick();
       const opt=document.querySelector("input[type=checkbox]");
       if(!opt.disabled||find("Consultar catálogo").disabled!==true)return;
+      if(!find("Autorizar uma busca").disabled||!find("Triar e cotar").disabled)return;
       render();await tick();
       opt.focus();if(document.activeElement!==opt)return;
       opt.click();await tick();
@@ -45,7 +49,12 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       window.confirm=()=>false;
       find("Consultar catálogo").click();
       if(calls.length!==0)return;
+      find("Autorizar uma busca").click();
+      if(attempts.length)return;
       window.confirm=()=>true;
+      const pilot=find("Autorizar uma busca");pilot.click();pilot.click();
+      await tick();
+      if(attempts.length!==1||attempts[0].op!=="tavilyBasic"||attempts[0].confirmation!=="ONE_BASIC_FREE_ONLY")return;
       const btn=find("Consultar catálogo");btn.click();btn.click();
       await tick();
       if(calls.length!==1||calls[0].confirmation!=="GUBO_CATALOG_TRIAGE_ONCE"||calls[0].scenario!=="catalog")return;
@@ -60,6 +69,12 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       if(!document.body.innerText.includes("VISION")||!document.body.innerText.includes("FIXTURE-MKT")||!fits()||document.querySelector(".launch46 button"))return;
       render(true,201);await tick();
       if(document.body.innerText.includes("FIXTURE-MKT")||calls.length!==1||!fits())return;
+      render();await tick();
+      const region=document.querySelector("select");region.value="NE";
+      region.dispatchEvent(new Event("change",{bubbles:true}));await tick();
+      window.confirm=()=>false;find("Triar e cotar").click();if(calls.length!==1)return;
+      window.confirm=()=>true;find("Triar e cotar").click();await tick();
+      if(calls.length!==2||calls[1].confirmation!=="GUBO_REGIONAL_TEST_ONCE"||calls[1].scenario!=="NE"||!fits())return;
       document.body.dataset.pass=String(window.innerWidth);
     }
     exercise();
