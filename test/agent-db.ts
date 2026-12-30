@@ -47,6 +47,8 @@ export function sandbox() {
     DB,
     AGENT_ENV: "fixture",
     testTransport: () => true,
+    fixtureSearch: (url: string | URL | Request, init?: RequestInit) =>
+      globalThis.fetch(url, init),
     AI_ASSISTED_ENABLED: "true",
     AI_ENABLED: "true",
     AI_ROTATED: "true",

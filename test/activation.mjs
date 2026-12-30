@@ -9,6 +9,8 @@ export function responseFixture(url, opts) {
   const body = JSON.parse(opts.body);
   if (
     !url.endsWith("/v1/responses") ||
+    body.service_tier !== "default" ||
+    body.prompt_cache_options?.mode !== "explicit" ||
     body.store !== false ||
     !body.text?.format?.strict ||
     body.reasoning.effort !== "none"
@@ -17,7 +19,19 @@ export function responseFixture(url, opts) {
   const ok = (output) =>
     Response.json({
       status: "completed",
-      usage: { input_tokens: 150, output_tokens: 45 },
+      // This function is serialized as a self-contained Worker fixture.
+      model: body.model,
+      service_tier: "default",
+      usage: {
+        input_tokens: 150,
+        output_tokens: 45,
+        total_tokens: 195,
+        input_tokens_details: {
+          cached_tokens: 0,
+          cache_write_tokens: 0,
+          cache_write_tokens_details: { ttl_30m_tokens: 0, ttl_12h_tokens: 0 },
+        },
+      },
       output,
     });
   const answer = (x) =>

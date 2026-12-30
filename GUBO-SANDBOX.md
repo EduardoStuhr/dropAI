@@ -1,5 +1,7 @@
 # 11.6 · Gubo — integração de treinamento em sandbox, NO-GO
 
+> Este documento descreve somente o leitor restrito original. Para o fluxo isolado de outra chave TEST, ver [Ensaio Gubo no QA](GUBO-ENSAIO.md).
+
 Base PR29 dbaabf02a3a0b5384ea8bc90e0050e2da2081e97. Não há credencial no repo, chamada real, contratação, dado fiscal ou de cliente, pedido, pagamento, carteira, vínculo, envio ou produção. Nenhum deploy/merge.
 
 ## Contrato verificado nas páginas oficiais

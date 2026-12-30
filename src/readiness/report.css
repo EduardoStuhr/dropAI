@@ -160,3 +160,43 @@
     transition: none;
   }
 }
+.roadmap {
+  margin-top: 14px;
+  min-width: 0;
+}
+.roadmap details {
+  padding: 6px 0 14px;
+}
+.roadmap details small {
+  display: block;
+  margin-bottom: 10px;
+  color: #bad1de;
+}
+.roadmap summary {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.roadmap li {
+  padding-block: 5px;
+  color: #ffd4a8;
+}
+.roadmap .auditChoices {
+  margin: 16px 0;
+}
+.roadmap .auditChoices button {
+  white-space: normal;
+  text-align: left;
+}
+.roadmap label,
+.research-files .triage label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+.roadmap input,
+.roadmap select,
+.research-files .triage input,
+.research-files .triage select {
+  width: 100%;
+  min-width: 0;
+}

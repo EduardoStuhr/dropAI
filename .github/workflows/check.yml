@@ -2,6 +2,8 @@ name: dropAI offline checks
 on:
   pull_request:
     branches:
+      - fix/1-1-atlas-web-meter
+      - fix/11-9-grounded-agent-review
       - fix/11-7-gubo-canonical-unicode
       - feat/11-7-agent-academy
       - feat/11-6-gubo-sandbox
@@ -17,6 +19,11 @@ on:
       - feat/05b12-verified-commercial-sources
       - fix/05b11-real-only-shopify
       - main
+      - feat/qa-variant-research-envelope
+      - feat/qa-service-incident-drafts
+      - feat/qa-local-research-operating-plan
+      - feat/supplier-triage-monitor
+      - fix/atlas-field-security
       - fix/05b10-nexus-plan-compiler
       - fix/05b9-nexus-plan-routes
       - fix/05b8-creative-text-contract

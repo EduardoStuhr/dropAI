@@ -1,3 +1,11 @@
+import {
+  billingBlock,
+  billingPolicy,
+  requestPolicy,
+  verifiedUsage,
+  webReserve,
+  searchBlock,
+} from "./billing.ts";
 import type { Row } from "./core.ts";
 import { profiles, webActors } from "./team.ts";
 export interface Policy {
@@ -24,14 +32,16 @@ export interface WorkersAIAdapter {
 export const models = ["gpt-6-luna", "gpt-6.1-terra"];
 export const micro = (n: unknown) =>
   Number(n) > 0 && Number(n) <= 1000 ? Math.floor(Number(n) * 1e6) : 0;
-export function limits(e: Policy) {
-  const daily = micro(e.AI_DAILY_BUDGET),
-    monthly = micro(e.AI_MONTHLY_BUDGET);
+export function limits(e: Policy & { AGENT_ENV?: string }) {
+  // A stale QA budget binding must never renew the temporary research ceiling.
+  const qa = e.AGENT_ENV === "qa";
+  const daily = Math.min(qa ? 150000 : Infinity, micro(e.AI_DAILY_BUDGET)),
+    monthly = Math.min(qa ? 4500000 : Infinity, micro(e.AI_MONTHLY_BUDGET));
   return {
     daily,
     monthly,
     calls: Math.min(
-      200,
+      qa ? 40 : 200,
       Math.floor(Math.max(0, Number(e.AI_MAX_CALLS_PER_DAY) || 0)),
     ),
     task: micro(e.AI_TASK_USD ?? e.AI_DAILY_BUDGET),
@@ -102,6 +112,7 @@ export function requestFor(
     instructions,
     input,
     store: false,
+    ...billingPolicy(),
     max_output_tokens: max,
     ...(web
       ? {
@@ -111,14 +122,14 @@ export function requestFor(
         }
       : {}),
   };
-  const reserved = price(
-    model,
-    web
-      ? 1050000
-      : new TextEncoder().encode(JSON.stringify(body)).length + 2048,
-    max,
-    Number(web),
-  );
+  const reserved = web
+    ? webReserve(model === models[1], max, 1)
+    : price(
+        model,
+        new TextEncoder().encode(JSON.stringify(body)).length + 2048,
+        max,
+        0,
+      );
   return { body, reserved, web };
 }
 export function diagnostic(status: number, code: string) {
@@ -138,6 +149,9 @@ export async function respond(
   send: typeof fetch = fetch,
 ): Promise<Row> {
   try {
+    if (!requestPolicy(req.body)) return { error: billingBlock };
+    if ((req.web || req.body.tools) && send === fetch)
+      return { error: searchBlock };
     const r = await send("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: {
@@ -152,9 +166,6 @@ export async function respond(
     if (!r.ok)
       return {
         error: diagnostic(r.status, String(v.error?.code)),
-        ...([400, 401, 402, 403, 404, 429].includes(r.status)
-          ? { charge: 0 }
-          : {}),
       };
     const inputs = v.usage?.input_tokens,
       outputs = v.usage?.output_tokens;
@@ -166,6 +177,13 @@ export async function respond(
     const searches = v.output.filter(
       (x: Row) => x.type === "web_search_call",
     ).length;
+    if (
+      !verifiedUsage(v, req.body.model) ||
+      (req.web
+        ? v.tool_usage?.web_search?.num_requests !== searches
+        : searches || v.tool_usage?.web_search)
+    )
+      return { error: billingBlock };
     const usage = {
       inputs,
       outputs,

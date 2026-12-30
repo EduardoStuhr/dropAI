@@ -1,3 +1,4 @@
+import { Board } from "./PlanPanel";
 import { useEffect, useState } from "react";
 import {
   Download,
@@ -138,7 +139,13 @@ export function Readiness({ api, read, paused }: Row) {
             aria-label="Seções do relatório"
             className="auditChoices"
           >
-            {["Áreas", "Agentes", "Histórico", "Diagnóstico CJ"].map((v) => (
+            {[
+              "Plano operacional",
+              "Áreas",
+              "Agentes",
+              "Histórico",
+              "Diagnóstico CJ",
+            ].map((v) => (
               <button
                 key={v}
                 aria-pressed={page === v}
@@ -148,6 +155,7 @@ export function Readiness({ api, read, paused }: Row) {
               </button>
             ))}
           </div>
+          {page === "Plano operacional" && <Board api={api} read={read} />}
           {page === "Áreas" && (
             <section>
               <h2>Critérios de prontidão</h2>

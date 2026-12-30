@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 // Responses contract tests with no network. The in-memory SQLite adapter exercises
 // the same SQL as D1. Local workerd tests cover the real binding separately.
 import test from "node:test";
@@ -118,7 +119,8 @@ test("Citação exigida e uso reconciliado no contrato de busca", async () => {
   const body = {
     status: "completed",
     output: [{ type: "web_search_call" }, { type: "message", content: [part] }],
-    usage: { input_tokens: 400, output_tokens: 80 },
+    tool_usage: { web_search: { num_requests: 1 } },
+    ...metered(400, 80),
   };
   assert.equal(
     (await respond("", req, mock(200, body))).error,
@@ -223,7 +225,9 @@ test("Reserva condicional aplica todos os tetos, retém saldo incerto e impede r
   assert.equal(insert(0, 60), 1);
   assert.equal(insert(0, 20), 0);
   assert.equal(insert(1, 60), 0);
-  db.exec("update ledger set charge=30");
+  // Even a second affordable request cannot race an unsettled one.
+  assert.equal(insert(1, 10), 0);
+  db.exec("update ledger set charge=30,status='Conectado'");
   assert.equal(insert(1, 60), 1);
 });
 test("Pipeline IA isolado • contrato HTTP, contexto seletivo, razão e bloqueio por cota", async () => {
@@ -263,7 +267,7 @@ test("Pipeline IA isolado • contrato HTTP, contexto seletivo, razão e bloquei
             content: [{ type: "output_text", text: "resposta do teste" }],
           },
         ],
-        usage: { input_tokens: 200, output_tokens: 40 },
+        ...metered(200, 40),
       });
     };
     await tick(cfg, false);

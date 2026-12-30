@@ -1,3 +1,4 @@
+import { privateLaunch } from "./launch.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
 import { live, type Store } from "../sources/registry.ts";
@@ -115,6 +116,7 @@ export async function editorial(e: Env, b: Row | null, owner: boolean) {
       return reply({
         style,
         list,
+        launch: await privateLaunch(e.DB, list[0]),
         proof: {
           audience: null,
           claim: null,

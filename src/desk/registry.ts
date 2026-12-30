@@ -560,3 +560,50 @@ export async function desk(e: Env, b: Row | null, owner: boolean) {
     );
   }
 }
+
+// Internal, short-lived comparator. Never serialize this closure or return the
+// private journal, shop identifiers, title or quantity to the agent.
+export async function researchReference(e: Env) {
+  if (e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true") return null;
+  const { list, stamp } = await load(e);
+  const item = list.find(
+    (p) => p.shared && p.reviewedAt && p.status === "Revisado",
+  );
+  if (!item) return null;
+  const proof = item.proof;
+  const s = proof ? await snapshot(e) : null;
+  const match =
+    proof && s && !s.pendingChanges && proof.run === s.run
+      ? draft(s, item, proof.product, proof.created)
+      : null;
+  const linked = !!(
+    match &&
+    match.variant === proof?.variant &&
+    stockGate(match.stock).validUntil
+  );
+  const current = await repo(e)
+    .stmt("SELECT max(rowid) AS latest FROM sku_journal")
+    .first<number>("latest");
+  if (current !== stamp) return null;
+  return (sku: string, page: string) => {
+    if (!sku || item.sku !== sku || item.expires <= Date.now()) return null;
+    const rows = item.rows.filter(
+      (r) =>
+        r.url === page &&
+        r.currency === "BRL" &&
+        (r.mode === "national" || (r.mode === "match" && item.comparable)),
+    );
+    if (rows.length !== 1) return null;
+    const r = rows[0];
+    return {
+      method: r.mode,
+      observed: r.observed,
+      reviewed: item.reviewedAt,
+      until: item.expires,
+      cents: r.cents,
+      draftUntil: linked && match ? stockGate(match.stock).validUntil : null,
+      draftAt:
+        linked && match && stockGate(match.stock).validUntil ? match.at : null,
+    };
+  };
+}

@@ -11,6 +11,7 @@ import { calendar } from "../src/marketing/plan.ts";
 import { pair, settings } from "./access-fixtures.mjs";
 import { fixture as orderFixture, graphql as orderGraphql } from "./order-read-fixture.ts";
 import { key as guboKey, guboTransport, command as guboCommand } from "./gubo-fixture.ts";
+import { command as flowCommand, flowFlags, labFlow } from "./gubo-flow-fixture.ts";
 import { recentOrders } from "../src/operations/orders-read.ts";
 import { nationalFixture } from "./desk-fixture.ts";
 
@@ -52,15 +53,18 @@ export async function accessHTTP(migrations) {
     reads = 0;
   const orderId=randomUUID(), orderSecret=randomUUID(), orderToken=randomUUID();
   let orderCalls=0;
+  const pilotSecret="tvly-"+randomUUID(), receiptId=randomUUID();
+  let pilotCalls=0;
+  const flowSecret=guboKey(), flow=labFlow(flowSecret);
   const guboSecret=guboKey(), gubo=guboTransport(guboSecret,{accented:true});
   const clean = (text) => {
     for (const s of [
-      apiKey,
+      pilotSecret,apiKey,
       vault,
       accessToken,
       refreshToken,
       extra,
-      env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret,
+      env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret, flowSecret,
     ])
       assert.ok(!text.includes(s));
   };
@@ -102,6 +106,10 @@ export async function accessHTTP(migrations) {
         SHOP_CLIENT_ID: randomUUID(),
         SHOP_SECRET: randomUUID(),
         SHOP_READ_ENABLED: "false",
+        ...flowFlags,GUBO_FLOW_TEST_KEY:flowSecret,
+        TAVILY_QA_ENABLED:"true",TAVILY_API_KEY:pilotSecret,
+        TAVILY_ACCOUNT_ATTESTATION:"RESEARCHER_PAYG_OFF_NO_CARD_FREE_CREDIT",
+        TAVILY_RESEARCHER_CHECKED_AT:new Date().toISOString().slice(0,19)+"Z",
         GUBO_SANDBOX_ENABLED:"true",GUBO_SCOPE_CONFIRMED:"true",GUBO_TEST_API_KEY:guboSecret,
         SHOP_ORDERS_READ_ENABLED: "true",
         SHOP_ORDERS_PROTECTED_APPROVED: "true",
@@ -110,7 +118,18 @@ export async function accessHTTP(migrations) {
         SHOP_SCOPE_CONFIRMED: "true",
       },
       outboundService: async (req) => {
-        if(req.url.startsWith("https://api.gubo.com.br/v1/")) return gubo.mock(req);
+        if(req.url==="https://api.tavily.com/search"){
+          pilotCalls++;
+          assert.equal(req.method,"POST");
+          assert.ok(req.headers.get("authorization")==="Bearer "+pilotSecret);
+          const input=await req.json();
+          assert.equal(input.search_depth,"basic");
+          assert.equal(input.auto_parameters,false);
+          assert.equal(input.include_usage,true);
+          return Response.json({request_id:receiptId,usage:{credits:1},query:input.query,
+            results:[{url:"https://teste-laboratorio.com.br/PRIVATE",content:"catálogo",title:"PRIVATE"}]});
+        }
+        if(req.url.startsWith("https://api.gubo.com.br/v1/")) return req.headers.get("authorization")==="Bearer "+flowSecret?flow.mock(req):gubo.mock(req);
         if(req.url === "https://isolated.myshopify.com/admin/oauth/access_token" && req.method==="POST"){
           const form=new URLSearchParams(await req.text());
           assert.equal(form.get("client_id"),orderId);
@@ -296,7 +315,7 @@ export async function accessHTTP(migrations) {
         for (const v of [
           jwt,
           env.ACCESS_OWNER_SUB,
-          env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret,
+          env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret, flowSecret,
           env.ACCESS_AUD,
           env.ACCESS_TEAM_DOMAIN,
         ])
@@ -845,6 +864,31 @@ export async function accessHTTP(migrations) {
       assert.equal(nListing.rows[1].nationalSummary.partialDeliveredCents,null);
       assert.equal(nListing.supplier,null);
       assert.ok((await request(deskPath,jwt,session,{sku:national.sku,op:"revoke",id:randomUUID(),version:2})).ok);
+      const boardPath="/api/plan", criterion={id:randomUUID(),edition:1,item:"2.1",version:0,action:"review"};
+      assert.equal((await request(boardPath,"",session)).status,403);
+      assert.equal((await request(boardPath,jwt,"")).status,401);
+      assert.equal((await request(boardPath+"?x",jwt,session)).status,400);
+      assert.equal((await request(boardPath,jwt,session,criterion,"https://example.invalid")).status,403);
+      assert.equal((await request(boardPath,jwt,session,{...criterion,action:"publish"})).status,409);
+      assert.ok((await request(boardPath,jwt,session,criterion)).ok);
+      const boardView=await(await request(boardPath,jwt,session)).json();
+      assert.equal(boardView.verdict,"NO-GO");
+      assert.equal(boardView.state["2.1"].reviewed,true);
+      assert.equal(boardView.signals.logistics.orders,null);
+      const service="/api/service-plan", draftService={edition:1,id:randomUUID(),topic:"reverse",voice:"direct",action:"save",version:0};
+      assert.equal((await request(service,"",session)).status,403);
+      assert.equal((await request(service,jwt,"")).status,401);
+      assert.equal((await request(service+"?order=x",jwt,session)).status,400);
+      assert.equal((await request(service,jwt,session,draftService,"https://example.invalid")).status,403);
+      for(const action of ["publish","refund","notify","dispatch","contact","payment"])
+        assert.equal((await request(service,jwt,session,{...draftService,action})).status,409);
+      assert.ok((await request(service,jwt,session,draftService)).ok);
+      assert.ok((await(await request(service,jwt,session,draftService)).json()).replayed);
+      const serviceView=await(await request(service,jwt,session)).json();
+      assert.equal(serviceView.verdict,"NO-GO");
+      assert.equal(serviceView.orders,null);
+      assert.equal(serviceView.guides.find(x=>x.key==="reverse").version,1);
+      assert.equal(serviceView.report.profiles.length,10);
       const audit="/api/readiness", detail="/api/cj-details";
       const draftAudit=await request(audit,jwt,session);
       assert.equal(draftAudit.status,200);
@@ -1006,6 +1050,68 @@ export async function accessHTTP(migrations) {
       assert.equal(gubo.calls.length,3);
       assert.equal(outbound,0);
     });
+    await test("1.1 • Access + Admin + CSRF, duas chaves e ciclo de teste isolado HTTP/D1", async()=>{
+      const proc="/api/procedures", preview=flowCommand("preview",0);
+      assert.equal((await request(proc,"",session,preview)).status,403);
+      assert.equal((await request(proc,jwt,"",preview)).status,401);
+      assert.equal((await request(proc,jwt,session,preview,"https://example.invalid")).status,403);
+      assert.equal((await request(proc,jwt,session,preview)).status,409);
+      assert.equal(flow.calls.length,0);
+      const pause=value=>request("/api/control",jwt,session,{key:"paused",value});
+      assert.ok((await pause(false)).ok);
+      // Advance only the test throttle in this disposable D1. Keep revisions, reservations and ledger intact.
+      const once=async(body,status)=>{
+        await db.prepare("UPDATE records SET value=json_set(value,'$.next',0) WHERE name='qa/gubo/flow-v1'").run();
+        const r=await request(proc,jwt,session,body);
+        const text=await r.text();clean(text);assert.equal(r.status,status,JSON.parse(text).stage);
+        assert.doesNotMatch(text,/CANARY|ped_Synthetic|TESTE123|00000-400|12345678909/);
+        return JSON.parse(text);
+      };
+      assert.equal((await once(preview,200)).flow.price,3347);
+      await once(preview,409);
+      await once(flowCommand("quote",1,"N"),200);
+      const created=await once(flowCommand("create",2,null,3347),200);
+      assert.equal(created.flow.order.total,6337);
+      assert.equal((await once(flowCommand("pay",3,null,6337),409)).stage,"PENDING_202");
+      await once(flowCommand("pay",4,null,6337),409);
+      const polled=await once(flowCommand("poll",4),200);
+      assert.equal(polled.flow.order.state,"confirmado");
+      assert.equal(polled.flow.commercialEvidence,false);
+      assert.equal(flow.keys.length,2);
+      assert.equal(gubo.calls.length,3);
+      assert.ok((await pause(true)).ok);
+      await once(flowCommand("poll",5),409);
+      assert.equal(outbound,0);
+    });
+    await test("46 • triagem HTTP/D1 com transporte de laboratório e zero escrita comercial",async()=>{
+      const route="/api/procedures",cmd={...guboCommand(),confirmation:"GUBO_CATALOG_TRIAGE_ONCE"};
+      const count=()=>db.prepare("SELECT (SELECT count(*) FROM ledger) l,(SELECT count(*) FROM tasks) t,(SELECT count(*) FROM source_facts) f").first();
+      const prev=await count(),before=gubo.calls.length;
+      assert.equal((await request(route,"",session,cmd)).status,403);
+      assert.equal((await request(route,jwt,"",cmd)).status,401);
+      assert.equal((await request(route,jwt,session,cmd,"https://example.invalid")).status,403);
+      assert.equal((await request(route,jwt,session,cmd)).status,409);
+      assert.equal(gubo.calls.length,before);
+      await db.prepare("UPDATE quota SET n=0 WHERE k='gubo-test/lease'").run();
+      const pause=value=>request("/api/control",jwt,session,{key:"paused",value});
+      assert.ok((await pause(false)).ok);
+      assert.equal((await request(route,jwt,session,{...cmd,url:"https://example.invalid"})).status,409);
+      const trial=await request(route,jwt,session,cmd);
+      const raw=await trial.text();clean(raw);
+      assert.equal(trial.status,200,JSON.parse(raw).stage);
+      const result=JSON.parse(raw);
+      assert.equal(result.analysis.modelCalls,0);
+      assert.equal(result.analysis.commercialEvidence,false);
+      assert.equal(result.analysis.variants[0].mentions,null);
+      assert.equal(result.analysis.variants[0].stock,null);
+      assert.equal(result.quote,null);
+      assert.doesNotMatch(raw,/PRIVATE_|example.invalid|CRU-U/);
+      assert.equal((await request(route,jwt,session,cmd)).status,429);
+      assert.deepEqual(gubo.calls.slice(before),["/conexao","/catalogo/variantes?limite=10"]);
+      assert.deepEqual(await count(),prev);
+      assert.ok((await pause(true)).ok);
+      assert.equal(outbound,0);
+    });
     await test("11.8 • inteiros legados lidos sem escrita e convertidos pelo próximo controle",async()=>{
       // Reproduce the old serialization, never use SQL to enable the happy path.
       await db.prepare("UPDATE records SET value=json_set(value,'$.paused',json_extract('true','$'),'$.scheduled',json_extract('false','$')) WHERE name='control'").run();
@@ -1016,6 +1122,34 @@ export async function accessHTTP(migrations) {
       assert.deepEqual(await types(),{p:"integer",s:"integer"});
       assert.ok((await request("/api/control",jwt,session,{key:"level",value:2})).ok);
       assert.deepEqual(await types(),{p:"true",s:"false"});
+      assert.equal(outbound,0);
+    });
+    await test("Fase 1 • Access, sessão e D1 reservam um único Basic, sem modelo e sem compras",async()=>{
+      const route="/api/engine",cmd={op:"tavilyBasic",id:randomUUID(),confirmation:"ONE_BASIC_FREE_ONLY"};
+      const send=(b)=>request(route,jwt,session,b);
+      const pause=(value)=>request("/api/control",jwt,session,{key:"paused",value});
+      const counts=()=>db.prepare("SELECT (SELECT count(*) FROM ledger) l,(SELECT count(*) FROM tasks) t,(SELECT count(*) FROM supplier_reads) s").first();
+      const before=await counts();
+      assert.equal((await request(route,"",session,cmd)).status,403);
+      assert.equal((await request(route,jwt,"",cmd)).status,401);
+      assert.equal((await request(route,jwt,session,cmd,"https://example.invalid")).status,403);
+      assert.equal((await send(cmd)).status,409);
+      assert.equal(pilotCalls,0);
+      assert.ok((await pause(false)).ok);
+      const pair=await Promise.all([send(cmd),send({...cmd,id:randomUUID()})]);
+      assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+      assert.equal((await send(cmd)).status,409);
+      assert.ok((await pause(true)).ok);
+      const raw=await (await send()).text();
+      clean(raw);
+      assert.ok(!raw.includes("/PRIVATE"));
+      const r=JSON.parse(raw).connectivity.pilot;
+      assert.equal(r.request_id,receiptId);
+      assert.equal(r.credits,1);
+      assert.equal(r.results[0].NEXUS.shortlisted,false);
+      assert.equal(r.results[0].APOLLO.margin,null);
+      assert.equal(pilotCalls,1);
+      assert.deepEqual(await counts(),before);
       assert.equal(outbound,0);
     });
     await test("05B.2 • JWT válido não eleva papel nem reabre sessão vencida, zero provedores", async () => {

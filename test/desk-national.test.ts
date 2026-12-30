@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -320,7 +321,7 @@ test("11.2 • quatro agentes em duas rodadas interceptadas, retirada, pausa, DR
       const emit = (row: any) =>
         Response.json({
           status: "completed",
-          usage: { input_tokens: 400, output_tokens: 35 },
+          ...metered(400, 35),
           output: [row],
         });
       if (++rounds === 1)
@@ -420,7 +421,7 @@ test("11.2 • observação nacional expirada, consentimento retirado entre roda
     const emit = (row: any) =>
       Response.json({
         status: "completed",
-        usage: { input_tokens: 400, output_tokens: 35 },
+        ...metered(400, 35),
         output: [row],
       });
     if (++rounds === 1)
@@ -466,4 +467,40 @@ test("11.2 • observação nacional expirada, consentimento retirado entre roda
   t.mock.method(Date, "now", () => actual + 7 * 86400000);
   assert.equal(await comparison(e), null);
   assert.equal((await inspect()).status, "Expirado");
+});
+
+test("Validação local · SKU, URL exata, revisão compartilhada e retrato ativo sem promoção", async (t) => {
+  const { e, db, run, cmd, approve } = setup(t);
+  const { researchReference } = await import("../src/desk/registry.ts");
+  const f = nationalFixture(),
+    url = f.rows[0].url;
+  seedDraft(db);
+  assert.ok((await run(f)).ok);
+  assert.equal(await researchReference(e), null);
+  assert.ok((await approve()).ok);
+  const ref = (await researchReference(e))!;
+  assert.equal(ref(sku.toLowerCase(), url), null);
+  assert.equal(ref(sku, url + "?x"), null);
+  assert.equal(ref(sku, url)?.draftAt, null);
+  assert.equal(ref(sku, url)?.method, "national");
+  assert.ok(
+    (
+      await run(
+        cmd(2, "link", { product, created: stamp() - 60000, manual: true }),
+      )
+    ).ok,
+  );
+  const check = async () => (await researchReference(e))!(sku, url);
+  const linked = await check();
+  assert.ok(linked?.draftAt);
+  assert.doesNotMatch(
+    JSON.stringify(linked),
+    /https|gid:|canary|Objeto|inventory|stock|LAB-/,
+  );
+  db.exec(
+    "INSERT INTO events(id,topic,synced) VALUES('isolated.myshopify.com|event','inventory_levels/update',0)",
+  );
+  assert.equal((await check())?.draftAt, null);
+  assert.ok((await run(cmd(3, "revoke"))).ok);
+  assert.equal(await researchReference(e), null);
 });

@@ -1,4 +1,6 @@
+import { ServicePanel } from "./ServicePanel";
 import { readNotice, readFailure } from "./read-stage";
+import { GuboFlowPanel } from "./GuboFlowPanel";
 import { GuboPanel } from "./GuboPanel";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -239,8 +241,17 @@ export function Operations({
           </section>
         )}
       </section>
+      {state && <ServicePanel api={api} blocked={blocked} read={read} />}
       {state?.gubo && (
         <GuboPanel status={state.gubo} api={api} paused={blocked} read={read} />
+      )}
+      {state?.flow && (
+        <GuboFlowPanel
+          flow={state.flow}
+          api={api}
+          blocked={blocked || read || busy}
+          refresh={load}
+        />
       )}
       {state?.training && (
         <section className="proc-training">
@@ -249,12 +260,14 @@ export function Operations({
             {state.training.id} · {state.training.mode}
           </small>
           <p>
-            Observação sanitizada do checkout de teste · Mercado Pago Pix · Pago
-            na Shopify · 1 item não comercial · Não processado · Sem frete.
+            {state.training.observation.banner} · transação de teste confirmada.
+            O rótulo “Pago” e a timeline “Processado” são do teste Pix. Item não
+            comercial e sem frete.
           </p>
           <p>
-            Sem crédito em carteira comprovado, receita, pedido ao fornecedor ou
-            expedição. {state.training.actual.decision} · NO-GO.
+            Sem prova de débito, crédito ou liquidação. Excluído de receita e
+            expedição. Registro de envio de e-mail não comprova recebimento.{" "}
+            {state.training.actual.decision} · NO-GO.
           </p>
           <button
             aria-expanded={showTraining}

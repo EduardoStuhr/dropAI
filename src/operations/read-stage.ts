@@ -9,6 +9,7 @@ const labels = {
   INTENT: "intenção já registrada",
   CONNECTION: "conexão ou modo de teste",
   SCOPES: "conferência de escopos",
+  TRIAGE: "triagem local ou perfis indisponíveis",
   CATALOG: "catálogo de teste",
   FREIGHT: "cotação de cenário",
   GRANT: "autorização de leitura",

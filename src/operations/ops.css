@@ -96,3 +96,113 @@
 
 .guboPanel {display:grid; gap:10px; min-width:0; overflow-wrap:anywhere;}
 .guboPanel p {margin:0;}
+.rehearsal {border: 1px solid #316254;}
+.rehearsal h3 {margin: 12px 0 0;}
+.rehearsal button {height: auto; min-height: 42px; white-space: normal; max-width: 100%; justify-self: start;}
+.guboRegions {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); gap: 10px;}
+.guboRegions > div {display: grid; gap: 8px; align-content: space-between; background: #101e28; border: 1px solid var(--edge); padding: 14px; border-radius: 12px;}
+
+.service-plan {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.service-plan .line,
+.svc-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.service-plan :is(nav, ol, label, .svc-copy, .svc-cards, .svc-grid) {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.svc-grid {
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2.6fr);
+  align-items: start;
+  margin: 18px 0;
+}
+.svc-grid nav button,
+.svc-buttons button {
+  min-height: 42px;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+}
+.svc-grid nav button[aria-pressed="true"] {
+  background: #153631;
+  border-color: #5bdcbe;
+  color: #94f6dc;
+}
+.svc-grid h3 {
+  margin: 0 0 10px;
+  font-size: 20px;
+}
+.service-plan small {
+  display: block;
+  margin: 6px 0;
+  color: #b3c4d6;
+}
+.svc-steps {
+  padding-left: 24px;
+}
+.svc-steps > li {
+  padding: 10px 0;
+  border-top: 1px solid #33404c;
+}
+.svc-steps > li::marker {
+  color: #83e3d3;
+  font-weight: bold;
+}
+.svc-steps ul {
+  padding-left: 18px;
+  color: #dce4ec;
+  line-height: 1.6;
+}
+.svc-copy,
+.svc-cards article {
+  padding: 16px;
+  border: 1px solid #374653;
+  background: #111e28;
+  border-radius: 12px;
+  min-width: 0;
+}
+.svc-copy blockquote {
+  border-left: 3px solid #75dfc8;
+  padding-left: 14px;
+  margin: 0;
+  line-height: 1.65;
+}
+.svc-copy select {
+  max-width: 100%;
+  width: 100%;
+}
+.svc-report {
+  border-top: 1px solid #33404c;
+  padding-top: 14px;
+}
+.svc-report summary {
+  cursor: pointer;
+  padding: 8px 0;
+  color: #90efdb;
+}
+.svc-cards {
+  margin-top: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+.service-plan :focus-visible {
+  outline: 3px solid #97efde;
+  outline-offset: 3px;
+}
+@media (max-width: 850px) {
+  .svc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .svc-grid nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .svc-buttons button {
+    width: 100%;
+  }
+}

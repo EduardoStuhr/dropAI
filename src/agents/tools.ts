@@ -1,3 +1,6 @@
+import { Stop, closed, ensure, exact, select } from "./contracts.ts";
+export { Stop, closed, ensure, exact, select } from "./contracts.ts";
+import { flowSignal, type SignalBindings } from "../operations/gubo-signal.ts";
 import { comparison } from "../desk/registry.ts";
 import { operationalBoundary } from "../operations/protocol.ts";
 import { creativeContext } from "../editorial/api.ts";
@@ -41,22 +44,6 @@ export const descriptions: Record<string, string> = {
   supplier: "C4, estoque e estimativa de frete revisados",
   economics: "Subtotal de referências e lacunas de margem",
 };
-export class Stop extends Error {}
-export function ensure(
-  test: unknown,
-  reason = "Contrato recusado",
-): asserts test {
-  if (!test) throw new Stop(reason);
-}
-export function exact(x: any, keys: string[]) {
-  return (
-    x &&
-    typeof x === "object" &&
-    !Array.isArray(x) &&
-    Object.keys(x).length === keys.length &&
-    keys.every((k) => Object.hasOwn(x, k))
-  );
-}
 export function plain(s: unknown, max = 320): s is string {
   return (
     typeof s === "string" &&
@@ -80,15 +67,6 @@ export const validTool = (actor: string, tool: string, subject: string) =>
   people.includes(actor) &&
   grants[actor].includes(tool) &&
   choices[tool].includes(subject);
-export function closed(properties: Row) {
-  return {
-    type: "object",
-    properties,
-    required: Object.keys(properties),
-    additionalProperties: false,
-  };
-}
-export const select = (items: string[]) => ({ type: "string", enum: items });
 export function definition(name: string, subject: string) {
   return {
     type: "function",
@@ -246,7 +224,7 @@ export function argumentsFor(call: Row, t: Row) {
   return { name, subject };
 }
 export async function handle(
-  e: Shop & Lab & { DB: D1Database },
+  e: Shop & Lab & SignalBindings,
   t: Row,
   call: Row,
 ) {
@@ -255,7 +233,19 @@ export async function handle(
   const operational =
     e.AGENT_ENV === "qa" && !laboratory(e) && t.input_policy === "live-v1";
   const operations = operational ? operationalBoundary(t.actor) : undefined;
-  const source = { tool: name, subject, ...(operations ? { operations } : {}) };
+  const signal =
+    operational &&
+    t.mode === "Assistida" &&
+    ["NEXUS", "TITAN", "APOLLO", "SENTINEL"].includes(t.actor) &&
+    /\bgubo\b/i.test(t.goal)
+      ? await flowSignal(e)
+      : null;
+  const source = {
+    tool: name,
+    subject,
+    ...(operations ? { operations } : {}),
+    ...(signal ? { sandboxCheck: signal } : {}),
+  };
   if (name === "bench") {
     const market =
       operational && t.mode === "Assistida" ? await comparison(e) : null;

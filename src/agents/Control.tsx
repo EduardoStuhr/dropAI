@@ -1,3 +1,5 @@
+import { Pilot } from "./Pilot";
+import { DossierList } from "./DossierList";
 import { useState } from "react";
 import {
   Activity,
@@ -273,6 +275,7 @@ export function Connect({ s, off, act, open }: Row) {
           );
         })}
       </div>
+      <Pilot status={c.pilot} locked={locked || s.control.scheduled!==false} act={act}/>
       <section>
         <h2>Antes de uma chamada externa</h2>
         <p>
@@ -291,46 +294,71 @@ export function Connect({ s, off, act, open }: Row) {
     </div>
   );
 }
-function estimate(s: Row, actor: string, mode: string) {
+function estimate(s: Row, actor: string, mode: string, subject = "") {
   const c = s.connectivity,
     op = s.ops.find((v: Row) => v.name === actor),
     l = s.limits;
   const model = mode === "Sonda" ? "gpt-6-luna" : op.model || l.defaultModel;
-  const cap = c.rates[model]?.[mode];
-  const reason = !Number.isSafeInteger(cap)
-    ? "Modelo indisponível"
-    : !c.authorized
-      ? "Titular não confirmado"
-      : !c.qa
-        ? "QA não autorizado"
-        : !op.enabled
-          ? "Perfil desativado"
-          : s.control.paused
-            ? "Pausa ativa"
-            : !c.ai.present
-              ? "Binding ausente"
-              : mode !== "Sonda" && !c.ai.assisted
-                ? "Modo assistido desativado"
-                : !c.ai.ready || s.control.level < 2
-                  ? "Verifique rotação, nível e custeio"
-                  : mode === "Sonda" && !c.ai.probe
-                    ? "Sonda já reservada"
-                    : mode === "Pesquisa" && (!l.search || l.web < cap)
-                      ? "Pesquisa bloqueada"
-                      : !cap ||
-                          !Math.min(l.calls, s.config.calls) ||
-                          Math.min(
-                            l.monthly,
-                            l.daily,
-                            l.model,
-                            l.run,
-                            l.task,
-                            s.config.daily,
-                            s.config.monthly,
-                            op.cap,
-                          ) < cap
-                        ? "Teto insuficiente"
-                        : "";
+  const batch =
+    mode === "Pesquisa" && c.researchSubjects?.[subject]?.actor === actor;
+  const cap = batch ? c.batchRates?.[model] : c.rates[model]?.[mode];
+  const session = batch ? c.researchSession : null;
+  const effective = session
+    ? {
+        ...l,
+        web: session.cap,
+        daily: session.cap,
+        model: session.cap,
+        run: session.cap,
+        task: session.cap,
+      }
+    : l;
+  const financial = c.billingBlock || (mode === "Pesquisa" && c.webBlock);
+  if (financial) return { model, cap, reason: financial };
+  const reason = session?.blocked
+    ? "Pesquisa suspensa após divergência. Reconciliar o consumo antes de outro ensaio."
+    : session &&
+        (session.calls >= Math.min(40, l.calls, s.config.calls) ||
+          session.spent + cap > session.cap)
+      ? "Cota diária insuficiente para reservar outro lote"
+      : batch &&
+          (!session || model !== "gpt-6-luna" || s.control.scheduled !== false)
+        ? "Exige sessão QA Luna vigente e agenda desligada"
+        : !Number.isSafeInteger(cap)
+          ? "Modelo indisponível"
+          : !c.authorized
+            ? "Titular não confirmado"
+            : !c.qa
+              ? "QA não autorizado"
+              : !op.enabled
+                ? "Perfil desativado"
+                : s.control.paused
+                  ? "Pausa ativa"
+                  : !c.ai.present
+                    ? "Binding ausente"
+                    : mode !== "Sonda" && !c.ai.assisted
+                      ? "Modo assistido desativado"
+                      : !c.ai.ready || s.control.level < 2
+                        ? "Verifique rotação, nível e custeio"
+                        : mode === "Sonda" && !c.ai.probe
+                          ? "Sonda já reservada"
+                          : mode === "Pesquisa" &&
+                              (!l.search || effective.web < cap)
+                            ? "Pesquisa bloqueada"
+                            : !cap ||
+                                !Math.min(l.calls, s.config.calls) ||
+                                Math.min(
+                                  l.monthly,
+                                  effective.daily,
+                                  effective.model,
+                                  effective.run,
+                                  effective.task,
+                                  session ? session.cap : s.config.daily,
+                                  s.config.monthly,
+                                  session ? session.cap : op.cap,
+                                ) < cap
+                              ? "Teto insuficiente"
+                              : "";
   return { model, cap, reason };
 }
 export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
@@ -342,17 +370,27 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
   const list: string[] = tool
     ? c.choices[tool]
     : mode === "Pesquisa"
-      ? c.choices.evidence
+      ? [
+          ...Object.keys(c.researchSubjects || {}).filter(
+            (k) => c.researchSubjects[k].actor === actor,
+          ),
+          ...c.choices.evidence,
+        ]
       : [];
   const subject = choice || list[0] || "";
-  const { model, cap, reason } = estimate(s, actor, mode);
+  const { model, cap, reason } = estimate(s, actor, mode, subject);
   const fixed = ["Pesquisa", "Sonda"].includes(mode);
+  const recent = mode === "Pesquisa" && c.dossiers?.recent?.[subject];
+  const slots =
+    mode === "Pesquisa" &&
+    c.researchSubjects?.[subject] &&
+    c.researchSession?.capacity;
   return (
     <div className="ac-prepare">
       <small>
         {model} ·{" "}
         {mode === "Assistida" ? "2 rodadas • 1 ferramenta" : "1 rodada"} ·{" "}
-        {cap ? usd(cap) : "Teto N/D"} de reserva máxima
+        {cap ? usd(cap) : "Teto N/D"} de reserva interna
       </small>
       {mode === "Proposta" && (
         <small>
@@ -386,11 +424,55 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
           <select value={subject} onChange={(e) => C(e.target.value)}>
             {list.map((k) => (
               <option value={k} key={k}>
-                {name[k]}
+                {c.researchSubjects?.[k]?.label || name[k]}
               </option>
             ))}
           </select>
         </label>
+      )}
+      {mode === "Pesquisa" && c.dossiers && <DossierList view={c.dossiers} />}
+      {mode === "Pesquisa" && c.researchProgress && (
+        <small>
+          Histórico (até 200 lotes, inclusive vencidos) · fornecedores indicados{" "}
+          {c.researchProgress.suppliers}/10 · produtos indicados{" "}
+          {c.researchProgress.products}/50 · SKU citado{" "}
+          {c.researchProgress.exactSkuQuoted}. Nenhum finalista aprovado por
+          esta etapa.
+        </small>
+      )}
+      {mode === "Pesquisa" && c.researchSubjects?.[subject] && (
+        <small>
+          A pesquisa local das fichas dispensa IA e chamadas. Na web, a reserva
+          deste lote é {usd(cap)} e o teto diário padrão configurado é{" "}
+          {usd(s.limits.daily)}. Até quatro observações por lote, uma resposta
+          com até duas ações web e citações por observação. Dados extraídos são
+          não verificados.{" "}
+          {c.researchSession
+            ? "Sessão temporária QA · até US$ 1 no dia BRT " +
+              c.researchSession.day +
+              " · " +
+              c.researchSession.calls +
+              " de " +
+              Math.min(40, s.config.calls, s.limits.calls) +
+              " respostas · " +
+              usd(c.researchSession.spent) +
+              " contabilizados, incluindo reservas."
+            : "Sessão temporária inativa."}
+        </small>
+      )}
+      {slots && (
+        <small>
+          {slots.remaining} chamadas restantes pelo limite diário. Orçamento
+          disponível para {slots.fullReservations} reservas integrais no
+          momento, antes dos demais bloqueios. Não há garantia de resultados.
+        </small>
+      )}
+      {recent && (
+        <small className="ac-amber">
+          Tema já consultado em {date(recent.at)} · fluxo {recent.run} ·{" "}
+          {recent.accepted} observações. Confira o lote e as fichas antes de
+          consumir outra chamada.
+        </small>
       )}
       {fixed ? (
         <p>
@@ -443,7 +525,12 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
 }
 export function Step({ s, t, act, off }: Row) {
   const c = s.connectivity;
-  const { model, cap, reason } = estimate(s, t.actor, t.mode);
+  const { model, cap, reason } = estimate(
+    s,
+    t.actor,
+    t.mode,
+    t.kind?.split(":")[1],
+  );
   const data = t.result ? JSON.parse(t.result) : null;
   const next = c.rounds.find((v: Row) => v.task === t.id + ":2");
   const locked = off || !c.authorized;
@@ -459,7 +546,7 @@ export function Step({ s, t, act, off }: Row) {
         <p>
           1ª rodada · {usd(t.charge ?? t.reserved)}{" "}
           {t.charge == null ? "reservado" : "estimado pelo uso"} ·{" "}
-          {t.charge == null
+          {t.charge == null && !t.inputs && !t.outputs
             ? "uso N/D"
             : t.inputs + " / " + t.outputs + " tokens"}
           <small>{diagnosis(t.status)}</small>
@@ -476,7 +563,40 @@ export function Step({ s, t, act, off }: Row) {
           )}
         </p>
       ) : (
-        <p>Reserva máxima · {cap ? usd(cap) : "N/D"}</p>
+        <p>Reserva interna · {cap ? usd(cap) : "N/D"}</p>
+      )}
+      {data?.research?.version === 1 && t.state === "Concluída" && (
+        <>
+          <button
+            disabled={locked || s.control.paused}
+            onClick={() =>
+              confirm(
+                "Revisão local das lacunas por APOLLO, sem consulta externa?",
+              ) &&
+              act("reviewResearch", { id: crypto.randomUUID(), sourceId: t.id })
+            }
+          >
+            APOLLO · revisar lacunas sem custo de IA
+          </button>
+          {c.qa && data.research.observations?.length > 0 && (
+            <button
+              disabled={
+                locked || s.control.paused || s.control.scheduled !== false
+              }
+              onClick={() =>
+                confirm(
+                  "Conferir este lote com seis perfis locais e reutilizar a revisão APOLLO existente? Sem custo de IA ou despacho.",
+                ) &&
+                act("routeResearch", {
+                  id: crypto.randomUUID(),
+                  sourceId: t.id,
+                })
+              }
+            >
+              Encaminhar lote · seis análises locais
+            </button>
+          )}
+        </>
       )}
       {data?.plan && (
         <>
@@ -521,7 +641,10 @@ export function Step({ s, t, act, off }: Row) {
             disabled={locked || !!reason || waiting}
             onClick={() =>
               confirm(
-                "Autorizar esta etapa de leitura com reserva máxima de " +
+                (t.mode === "Pesquisa" && c.dossiers?.recent?.[t.kind.slice(4)]
+                  ? "Já existe um lote recente para este tema. Repetir consome uma nova chamada. "
+                  : "") +
+                  "Autorizar esta etapa de leitura com reserva interna de " +
                   usd(cap) +
                   "?",
               ) && act("execute", { id: t.id, model, cap })

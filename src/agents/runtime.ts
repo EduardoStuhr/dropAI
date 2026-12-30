@@ -1,6 +1,24 @@
+import {
+  intercepted,
+  searchBlock,
+  unresolved,
+  billingBlock,
+} from "../billing.ts";
+import { relay } from "./relay.ts";
+import { batchSQL, checkedBatch, dossiers } from "./dossiers.ts";
+import { webHold } from "./web-meter.ts";
+import {
+  researchSubjects,
+  researchTopic,
+  isResearch,
+  researchSession,
+  capacity,
+  analyzeResearch,
+  summarizeResearch,
+} from "./research.ts";
 import { live } from "../control.ts";
 import { edition } from "./skills.ts";
-import { comparison } from "../desk/registry.ts";
+import { comparison, researchReference } from "../desk/registry.ts";
 import { laboratory, policy, type Lab } from "../policy.ts";
 import { runShop, syncState } from "../shop-sync.ts";
 import { cachedCJ, publicCJ } from "../cj.ts";
@@ -41,7 +59,11 @@ export type Runtime = Lab &
   CJ & {
     cjVault?: Pick<ReturnType<typeof ownerCJ>, "status" | "change" | "variant">;
     DB: D1Database;
+    GUBO_FLOW_SHARE_ENABLED?: string;
     AI_ASSISTED_ENABLED?: string;
+    QA_ACCESS_AUTH_ENABLED?: string;
+    QA_RESEARCH_DAY?: string;
+    QA_RESEARCH_USD?: string;
     AI_ROTATED?: string;
     AI_SPEND_CONFIRMED?: string;
     SHOP_ROTATED?: string;
@@ -51,6 +73,8 @@ export type Runtime = Lab &
     legacyLocked?: boolean;
     viewer?: boolean;
     testTransport?: () => boolean;
+    fixtureSearch?: typeof fetch;
+    pilotView?: Row;
   };
 const restricted = "mode IN ('Assistida','Proposta','Sonda','Pesquisa')";
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -91,19 +115,35 @@ async function record(
 }
 export async function readiness(e: Runtime, authorized: boolean) {
   const { stmt } = repo(e);
-  const [checks, shop, cjUsed, probe, latest, rounds] = await Promise.all([
-    stmt("SELECT * FROM provider_checks").all<Row>(),
-    shopStatus(e),
-    stmt(
-      "SELECT coalesce(sum(points),0) n FROM supplier_reads WHERE day=? AND scope NOT LIKE 'L1:%'",
-      new Date().toISOString().slice(0, 10),
-    ).first<number>("n"),
-    stmt("SELECT 1 WHERE " + oneShot).first(),
-    cachedCJ(e, "variant"),
-    stmt(
-      "SELECT task,charge,reserved,inputs,outputs,status,model FROM ledger WHERE task LIKE '%:2' ORDER BY created DESC LIMIT 80",
-    ).all<Row>(),
-  ]);
+  const session = authorized && intercepted(e) ? researchSession(e) : null;
+  const blocked = !!(await stmt(
+    "SELECT 1 FROM ledger WHERE " + unresolved + " LIMIT 1",
+  ).first());
+  const tally = session
+    ? await stmt(
+        "SELECT count(*) calls, coalesce(sum(coalesce(charge,reserved)),0) spent, count(CASE WHEN web=1 AND status LIKE ? THEN 1 END) blocked FROM ledger WHERE day=?",
+        webHold + "%",
+        session.day,
+      ).first<Row>()
+    : null;
+  const [checks, shop, cjUsed, probe, latest, rounds, researchTasks] =
+    await Promise.all([
+      stmt("SELECT * FROM provider_checks").all<Row>(),
+      shopStatus(e),
+      stmt(
+        "SELECT coalesce(sum(points),0) n FROM supplier_reads WHERE day=? AND scope NOT LIKE 'L1:%'",
+        new Date().toISOString().slice(0, 10),
+      ).first<number>("n"),
+      stmt("SELECT 1 WHERE " + oneShot).first(),
+      cachedCJ(e, "variant"),
+      stmt(
+        "SELECT task,charge,reserved,inputs,outputs,status,model FROM ledger WHERE task LIKE '%:2' ORDER BY created DESC LIMIT 80",
+      ).all<Row>(),
+      stmt(
+        batchSQL + " ORDER BY t.updated DESC,t.id DESC LIMIT 200",
+        policy(e),
+      ).all<Row>(),
+    ]);
   const sync = await syncState(
     e,
     authorized,
@@ -116,6 +156,23 @@ export async function readiness(e: Runtime, authorized: boolean) {
   const cj = cjPolicy(e);
   const secure =
     authorized && e.cjVault ? await e.cjVault.status().catch(() => null) : null;
+  const quota =
+    session && tally
+      ? await stmt(
+          "SELECT min(calls,?) cap, max(0,min(monthly,?)-(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE month=?)) monthLeft FROM engine_config LIMIT 1",
+          l.calls,
+          l.monthly,
+          session.day.slice(0, 7),
+        ).first<Row>()
+      : null;
+  const reference =
+    authorized &&
+    e.AGENT_ENV === "qa" &&
+    e.QA_ACCESS_AUTH_ENABLED === "true" &&
+    !e.testTransport &&
+    researchTasks.results.length
+      ? await researchReference(e).catch(() => null)
+      : null;
   const rates = Object.fromEntries(
     models.map((m) => [
       m,
@@ -130,6 +187,38 @@ export async function readiness(e: Runtime, authorized: boolean) {
     choices,
     descriptions,
     rates,
+    batchRates: Object.fromEntries(
+      models.map((m) => [m, quote("Pesquisa", m, l.output, true).total]),
+    ),
+    pilot: authorized ? e.pilotView : undefined,
+    webBlock: intercepted(e) ? null : searchBlock,
+    billingBlock: blocked ? billingBlock : null,
+    researchSubjects,
+    researchProgress: summarizeResearch(researchTasks.results),
+    dossiers:
+      authorized && qa(e)
+        ? dossiers(
+            researchTasks.results,
+            !!e.testTransport,
+            Date.now(),
+            reference,
+          )
+        : null,
+    researchSession:
+      session && tally && quota
+        ? {
+            ...session,
+            ...tally,
+            capacity: capacity(
+              tally.calls,
+              tally.spent,
+              session.cap,
+              quota.cap,
+              quota.monthLeft,
+              quote("Pesquisa", models[0], l.output, true).total,
+            ),
+          }
+        : null,
     rounds: rounds.results,
     checks: checks.results.filter(
       (x) => laboratory(e) || x.origin === "Externo • QA",
@@ -140,6 +229,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
       rotated: e.AI_ROTATED === "true",
       confirmed: e.AI_SPEND_CONFIRMED === "true",
       ready:
+        !blocked &&
         enabled(e) &&
         ["2", "3"].includes(String(e.MAX_LEVEL)) &&
         !!e.AI_TASK_USD &&
@@ -176,6 +266,8 @@ export async function readiness(e: Runtime, authorized: boolean) {
 }
 export const commands = [
   "stage",
+  "reviewResearch",
+  "routeResearch",
   "execute",
   "distribute",
   "abort",
@@ -184,7 +276,7 @@ export const commands = [
   "confirmCJ",
   "probeShop",
 ];
-type Reserve = (round: number) => string;
+type Reserve = (round: number, research?: boolean) => string;
 // Manual, individually approved actions use the same tasks, ledger and transitions as the queue.
 // No auto-dispatch from a provider response. Only D1 reads can run inside function calling.
 export async function manual(
@@ -270,6 +362,7 @@ export async function manual(
       const web = b.mode === "Pesquisa",
         tool = b.mode === "Assistida",
         probe = b.mode === "Sonda";
+      ensure(!web || intercepted(e), searchBlock);
       ensure(probe || b.mode === "Proposta" ? b.actor === "NEXUS" : true);
       ensure(
         tool
@@ -278,7 +371,8 @@ export async function manual(
               (web
                 ? webActors.includes(b.actor) &&
                   typeof b.subject === "string" &&
-                  Object.hasOwn(questions, b.subject)
+                  (Object.hasOwn(questions, b.subject) ||
+                    researchTopic(b.subject)?.actor === b.actor)
                 : b.subject === ""),
       );
       ensure(
@@ -291,7 +385,8 @@ export async function manual(
           ? "web:" + b.subject
           : b.mode;
       const goal = web
-        ? "Fontes públicas sobre " + questions[b.subject]
+        ? "Fontes públicas sobre " +
+          (researchTopic(b.subject)?.label || questions[b.subject])
         : probe
           ? "Verificação textual única"
           : b.goal;
@@ -328,6 +423,71 @@ export async function manual(
         );
       return reply({ run: id });
     }
+    if (op === "reviewResearch" || op === "routeResearch") {
+      ensure(
+        qa(e) &&
+          uuid.test(id) &&
+          exact(b, ["op", "id", "sourceId"]) &&
+          typeof b.sourceId === "string" &&
+          /^[a-f0-9-]{36}:0$/.test(b.sourceId),
+        "Revisão de pesquisa indisponível",
+      );
+      if (op === "routeResearch") {
+        ensure(
+          control.scheduled === false &&
+            (laboratory(e) ||
+              (e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true")),
+          "Exige QA e agenda desligada",
+        );
+        return reply(await relay(e, id, b.sourceId));
+      }
+      const input = await stmt(
+        batchSQL + " AND t.id=?",
+        source,
+        b.sourceId,
+      ).first<Row>();
+      ensure(input && isResearch(input), "Origem da pesquisa ausente");
+      let observations: Row[];
+      try {
+        observations = checkedBatch(input, !!e.testTransport, now);
+      } catch {
+        throw new Stop("Lote expirado ou sem procedência íntegra");
+      }
+      ensure(observations.length > 0, "Nenhuma observação para revisão");
+      const result = {
+        answer:
+          "APOLLO · análise local das lacunas. Sem cálculo de margem confirmada.",
+        verdict: "sem_prova",
+        sources: [],
+        items: [],
+        origin: origin(e),
+        observedAt: now,
+        reviewOf: b.sourceId,
+        apolloResearch: analyzeResearch(observations),
+      };
+      const write = await stmt(
+        `INSERT OR IGNORE INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market,input_policy,result)
+        SELECT ?,?,'APOLLO','Titular','Revisão de pesquisa pública','research:review','Local',2,'[]',?,?,?,'Concluída',?,'Brasil','${source}',?
+        WHERE ${live} AND EXISTS(SELECT 1 FROM operators WHERE name='APOLLO' AND enabled)
+        AND EXISTS(SELECT 1 FROM tasks t JOIN ledger l ON t.id=l.task WHERE t.id=? AND t.result=? AND t.state='Concluída' AND t.input_policy=? AND l.status=?)
+        AND NOT EXISTS(SELECT 1 FROM tasks WHERE input_policy=? AND kind IN ('research:review','research:route') AND json_extract(result,'$.reviewOf')=?)`,
+        id + ":0",
+        id,
+        now,
+        now,
+        now + 3600000,
+        now,
+        JSON.stringify(result),
+        b.sourceId,
+        input.result,
+        source,
+        input.receipt,
+        source,
+        b.sourceId,
+      ).run();
+      ensure(write.meta.changes, "Já revisada ou perfil indisponível");
+      return reply({ run: id });
+    }
     const t = await stmt(
       `SELECT * FROM tasks WHERE id=? AND ${restricted}`,
       id,
@@ -336,7 +496,19 @@ export async function manual(
       t && t.input_policy === source && now < t.deadline,
       "Etapa ausente ou expirada",
     );
-    const l = limits(e);
+    const baseline = limits(e);
+    const session = isResearch(t) ? researchSession(e, now) : null;
+    const l = session
+      ? {
+          ...baseline,
+          calls: Math.min(40, baseline.calls),
+          daily: session.cap,
+          model: session.cap,
+          run: session.cap,
+          task: session.cap,
+          web: session.cap,
+        }
+      : baseline;
     if (op === "distribute") {
       ensure(
         exact(b, ["op", "id"]) &&
@@ -390,8 +562,15 @@ export async function manual(
     ensure(operator, "Agente desativado");
     const model =
       t.mode === "Sonda" ? models[0] : operator.model || l.defaultModel;
-    const budget = quote(t.mode, model, l.output);
+    const budget = quote(t.mode, model, l.output, isResearch(t));
     const web = t.mode === "Pesquisa";
+    ensure(!web || intercepted(e), searchBlock);
+    ensure(
+      !(await stmt(
+        "SELECT 1 FROM ledger WHERE " + unresolved + " LIMIT 1",
+      ).first()),
+      billingBlock,
+    );
     ensure(b.model === model && b.cap === budget.total, "Teto ou modelo mudou");
     ensure(
       enabled(e) &&
@@ -405,10 +584,24 @@ export async function manual(
         e.AI_RUN_USD &&
         e.AI_MODEL_USD &&
         (!web || (l.search && l.web >= b.cap)) &&
-        Math.min(operator.cap, l.task, l.run, l.model, l.daily, l.monthly) >=
-          b.cap,
+        Math.min(
+          session ? session.cap : operator.cap,
+          l.task,
+          l.run,
+          l.model,
+          l.daily,
+          l.monthly,
+        ) >= b.cap,
       "Teto ou ferramenta bloqueada",
     );
+    if (isResearch(t))
+      ensure(
+        session &&
+          model === models[0] &&
+          control.scheduled === false &&
+          researchSession(e, now + 20000)?.day === session.day,
+        "Lote exige sessão QA Luna vigente e agenda desligada",
+      );
     const focused = t.kind === "bench:mesa" && source === "live-v1";
     const benchmark = focused ? await comparison(e) : null;
     if (focused)
@@ -463,6 +656,17 @@ export async function manual(
     ensure(claim.meta.changes, "Ocupado, já processado ou pausado");
     let sent = false;
     const guard = async () => {
+      if (session)
+        ensure(
+          (await repo(e).get("control"))?.scheduled === false,
+          "Agenda deve permanecer desligada",
+        );
+      if (session)
+        ensure(
+          researchSession(e)?.day === session.day &&
+            researchSession(e, Date.now() + 20000)?.day === session.day,
+          "Sessão de pesquisa expirada",
+        );
       if (focused)
         ensure(
           JSON.stringify(benchmark) === JSON.stringify(await comparison(e)),
@@ -492,11 +696,12 @@ export async function manual(
         { ...t, key: e.OPENAI_API_KEY, evidence },
         n,
         until,
-        send,
+        web ? e.fixtureSearch! : send,
         async () => {
           const today = day();
           const result = await stmt(
-            reserveFor(n) + (t.mode === "Sonda" ? " AND " + oneShot : ""),
+            reserveFor(n, !!session) +
+              (t.mode === "Sonda" ? " AND " + oneShot : ""),
             id,
             t.run,
             t.actor,
@@ -515,6 +720,7 @@ export async function manual(
             l.model,
             l.web,
             l.task,
+            ...(session ? [session.cap, session.day] : []),
           ).run();
           ensure(
             result.meta.changes,
@@ -549,6 +755,7 @@ export async function manual(
             {
               DB: e.DB,
               SHOP_DOMAIN: e.SHOP_DOMAIN,
+              GUBO_FLOW_SHARE_ENABLED: e.GUBO_FLOW_SHARE_ENABLED,
               AGENT_ENV: e.AGENT_ENV,
               testTransport: e.testTransport,
             },
@@ -557,6 +764,12 @@ export async function manual(
           );
         const output = await reread();
         const current = async () => {
+          if ("sandboxCheck" in output)
+            ensure(
+              JSON.stringify(output.sandboxCheck) ===
+                JSON.stringify((await reread()).sandboxCheck),
+              "Ensaio técnico alterado ou vencido",
+            );
           if (
             "validUntil" in output ||
             "exactSkuMatches" in output ||

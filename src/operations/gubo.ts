@@ -1,3 +1,11 @@
+import { regions, freight, quoteView, sku } from "./gubo-contract.ts";
+import { matchDrafts } from "./variant-stock.ts";
+import { localIndex } from "../agents/dossiers.ts";
+import {
+  enabledReaders,
+  researchConfirmation,
+  screenVariants,
+} from "./variant-research.ts";
 import { manualGuard, readFailure } from "./read-stage.ts";
 // Gubo test-mode transport, deliberately no order, payment, wallet, shipping,
 // tax registration, SKU-link mutation or arbitrary endpoint. No stored payload.
@@ -11,6 +19,11 @@ export type GuboBindings = {
   GUBO_SANDBOX_ENABLED?: string;
   GUBO_SCOPE_CONFIRMED?: string;
   GUBO_TEST_API_KEY?: string;
+  SHOP_DOMAIN?: string;
+  GUBO_QA_QUOTE_ENABLED?: string;
+  GUBO_FLOW_ENABLED?: string;
+  GUBO_FLOW_CREATE_ENABLED?: string;
+  GUBO_FLOW_PAY_ENABLED?: string;
 };
 const root = "https://api.gubo.com.br/v1";
 const testCEP = "00000-100";
@@ -22,9 +35,16 @@ export const guboConfigured = (e: GuboBindings) =>
   e.GUBO_SCOPE_CONFIRMED === "true" &&
   typeof e.GUBO_TEST_API_KEY === "string" &&
   /^gubo_test_[A-Za-z0-9_-]{16,256}$/.test(e.GUBO_TEST_API_KEY);
+const quotationOnly = (e: GuboBindings) =>
+  guboConfigured(e) &&
+  e.GUBO_QA_QUOTE_ENABLED === "true" &&
+  e.GUBO_FLOW_ENABLED === "false" &&
+  e.GUBO_FLOW_CREATE_ENABLED === "false" &&
+  e.GUBO_FLOW_PAY_ENABLED === "false";
 export function guboStatus(e: GuboBindings) {
   return {
     configured: guboConfigured(e),
+    quotationOnly: quotationOnly(e),
     connected: false,
     verified: false,
     mode: "Apenas sandbox",
@@ -69,7 +89,7 @@ function safeStandardSku(v: Row) {
 }
 const cents = (x: unknown): x is number =>
   typeof x === "number" && Number.isSafeInteger(x) && x > 0 && x <= 100000000;
-async function body(res: Response) {
+export async function body(res: Response) {
   check(
     !res.redirected &&
       res.headers.get("Gubo-Modo") === "teste" &&
@@ -102,7 +122,7 @@ async function body(res: Response) {
 // Only fields required for test-mode verification and fixed catalog/freight
 // contract are parsed. Never return connection name, key suffix, raw body,
 // errors, IDs, custom bound SKU, links, arbitrary text, address or customer.
-function catalog(data: Row) {
+export function catalog(data: Row) {
   check(
     data.objeto === "lista" &&
       Array.isArray(data.dados) &&
@@ -152,6 +172,8 @@ async function run(
   scenario: string,
   guard: ReturnType<typeof manualGuard>["guard"],
   send: typeof fetch,
+  triage: boolean,
+  region?: keyof typeof regions,
 ) {
   // URLs are closed constants; never follow Location, pagination or model/user URLs.
   async function request(
@@ -166,6 +188,7 @@ async function run(
           : "FREIGHT",
     );
     check(path === "/fretes/cotacoes" ? data : data === undefined);
+    const signal = AbortSignal.timeout(15000);
     const res = await send(root + path, {
       method: data ? "POST" : "GET",
       redirect: "error",
@@ -177,7 +200,7 @@ async function run(
         ...(data ? { "Content-Type": "application/json" } : {}),
       },
       ...(data ? { body: JSON.stringify(data) } : {}),
-      signal: AbortSignal.timeout(15000),
+      signal,
     });
     await guard();
     check(res.headers.get("Gubo-Modo") === "teste");
@@ -186,7 +209,14 @@ async function run(
         ? [201, 202].includes(res.status)
         : res.status === 200,
     );
+    if (triage)
+      check(
+        !signal.aborted &&
+          !res.headers.has("Location") &&
+          (!res.url || res.url === root + path),
+      );
     const result = await body(res);
+    if (triage) check(!signal.aborted);
     await guard();
     check(
       !result.erro ||
@@ -222,9 +252,52 @@ async function run(
       ) &&
       (scenario === "catalog" || scopes.includes("fretes:cotar")),
   );
+  const observedAt = Date.now();
   const { data } = await request("/catalogo/variantes?limite=10");
   const entries = catalog(data);
+  let analysis = null;
+  if (triage) {
+    await guard("TRIAGE");
+    const index = await localIndex(e.DB);
+    await enabledReaders(e.DB);
+    await guard();
+    analysis = screenVariants(
+      entries,
+      data.tem_mais,
+      index,
+      observedAt,
+      send !== fetch || typeof (e as Row).testTransport === "function",
+    );
+  }
   let quote: Row | null = null;
+  if (region && analysis) {
+    // No fallback to another size, region, product or transport on failure.
+    await guard("FREIGHT");
+    const hit = entries.find((x: Row) => x.standardSku === sku);
+    check(
+      quotationOnly(e) &&
+        !data.tem_mais &&
+        hit?.available &&
+        connection.pagamento === "aguardar",
+    );
+    const result = await request("/fretes/cotacoes", freight(region));
+    check(quotationOnly(e) && result.status === 201);
+    const q = quoteView(result.data, region, hit.boundSku, Date.now());
+    check(q.service !== "outro" && q.days > 0);
+    analysis.until = Math.min(analysis.until, q.expires);
+    quote = {
+      ...q,
+      region,
+      sku,
+      status: "Consulta regional em ambiente de teste",
+      options: result.data.opcoes.length,
+      currency: "BRL",
+      units: 1,
+      commercialEvidence: false,
+      returns: null,
+      deliveredCost: null,
+    };
+  }
   if (scenario === "freight_unavailable") {
     const v = entries.find((x: Row) => x.available);
     if (!v)
@@ -282,11 +355,28 @@ async function run(
       }
     }
   }
+  if (analysis) {
+    await guard("TRIAGE");
+    const mappings = await matchDrafts(e, entries);
+    for (const [i, row] of analysis.variants.entries()) {
+      const mapped = mappings[i];
+      Object.assign(row, {
+        shop: mapped,
+        exchangePolicy: null,
+        shortlisted: false,
+      });
+      if ("until" in mapped)
+        analysis.until = Math.min(analysis.until, mapped.until);
+    }
+    await enabledReaders(e.DB);
+  }
   await guard();
+  if (region) check(quotationOnly(e));
   return {
     mode: "Sandbox Gubo",
     source: "Gubo API v1 · consulta pontual em modo teste",
-    observedAt: Date.now(),
+    observedAt: triage ? observedAt : Date.now(),
+    ...(analysis ? { analysis } : {}),
     connected: true,
     verifiedTestMode: true,
     catalog: {
@@ -331,16 +421,35 @@ export async function guboRead(
   const { guard, failure } = manualGuard(get, () => guboConfigured(e));
   try {
     exact(b, ["op", "id", "confirmation", "scenario"]);
+    const regional =
+      typeof b.scenario === "string" && Object.hasOwn(regions, b.scenario);
+    if (regional)
+      check(quotationOnly(e) && b.confirmation === "GUBO_REGIONAL_TEST_ONCE");
+    const triage =
+      regional ||
+      (b.confirmation === researchConfirmation && b.scenario === "catalog");
     check(
       b.op === "guboRead" &&
         uuid.test(b.id) &&
         typeof b.id === "string" &&
-        b.confirmation === "GUBO_SANDBOX_READ_ONCE" &&
-        ["catalog", "freight_unavailable"].includes(b.scenario),
+        (triage || b.confirmation === "GUBO_SANDBOX_READ_ONCE") &&
+        (regional || ["catalog", "freight_unavailable"].includes(b.scenario)),
     );
+    if (triage) {
+      await guard("TRIAGE");
+      await enabledReaders(e.DB);
+    }
     await guard("QUOTA");
     const now = Date.now(),
       day = new Date(now).toISOString().slice(0, 10);
+    if (
+      triage &&
+      (await stmt(
+        "SELECT 1 FROM quota WHERE k=?",
+        "gubo-test/triage/" + day,
+      ).first())
+    )
+      return reply(readFailure("QUOTA"), 429);
     const lease = await stmt(
       "INSERT INTO quota(k,n) VALUES('gubo-test/lease',?) ON CONFLICT(k) DO UPDATE SET n=excluded.n WHERE n<=? RETURNING n",
       now,
@@ -350,7 +459,21 @@ export async function guboRead(
       return reply(readFailure("QUOTA"), 429);
     if (!(await limit("gubo-test/intent/" + day + "/" + b.id, 1)))
       return reply(readFailure("INTENT"), 409);
-    return reply(await run(e, b.scenario, guard, send));
+    if (triage && !(await limit("gubo-test/triage/" + day, 1)))
+      return reply(readFailure("QUOTA"), 429);
+    const out = await run(
+      e,
+      b.scenario,
+      guard,
+      send,
+      triage,
+      regional ? b.scenario : undefined,
+    );
+    if (triage) {
+      await guard("TRIAGE");
+      check(out.analysis && out.analysis.until > Date.now());
+    }
+    return reply(out);
   } catch {
     return reply(failure(), 409);
   }

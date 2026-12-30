@@ -1,0 +1,196 @@
+// React rendered locally. Public CI also exercises confirmation and pause in
+// Chrome, inside isolated frames with networking disabled and an API spy.
+import { build } from "esbuild";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { launchProjection } from "../src/editorial/launch.ts";
+import { screenVariants } from "../src/operations/variant-research.ts";
+test("Triagem e agenda • confirmação, fluxo local e expiração", async () => {
+  const result = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: "tsx",
+      contents: `
+    import {createRoot} from "react-dom/client";
+    import {flushSync} from "react-dom";
+    import {GuboPanel} from "./src/operations/GuboPanel.tsx";
+    import {Pilot} from "./src/agents/Pilot.tsx";
+    import {LaunchPanel} from "./src/editorial/LaunchPanel.tsx";
+    const root=createRoot(document.querySelector("main")), calls=[];
+    const base=JSON.parse(document.querySelector("#fixture").textContent),status={configured:true,quotationOnly:true};
+    const attempts=[];
+    async function api(path,b){
+      if(path!=="procedures")throw Error("denied");
+      calls.push(b);
+      return base.catalog;
+    }
+    const render=(paused=false,now=1)=>flushSync(()=>root.render(<>
+      <GuboPanel api={api} status={status} paused={paused} read={false}/>
+      <Pilot status={{enabled:true,phase:"PRONTO"}} locked={paused} act={async(op,b)=>{attempts.push({op,...b})}}/>
+      <div className="ed"><LaunchPanel value={base.launch} now={now}/></div></>));
+    const find=(s)=>Array.from(document.querySelectorAll("button")).find(x=>x.innerText.includes(s));
+    const fits=()=>document.documentElement.scrollWidth<=window.innerWidth;
+    const tick=()=>new Promise(r=>setTimeout(r,70));
+    async function exercise(){
+      render(true);await tick();
+      const opt=document.querySelector("input[type=checkbox]");
+      if(!opt.disabled||find("Consultar catálogo").disabled!==true)return;
+      if(!find("Autorizar uma busca").disabled||!find("Triar e cotar").disabled)return;
+      render();await tick();
+      opt.focus();if(document.activeElement!==opt)return;
+      opt.click();await tick();
+      if(!opt.checked||!find("Testar frete").disabled)return;
+      window.confirm=()=>false;
+      find("Consultar catálogo").click();
+      if(calls.length!==0)return;
+      find("Autorizar uma busca").click();
+      if(attempts.length)return;
+      window.confirm=()=>true;
+      const pilot=find("Autorizar uma busca");pilot.click();pilot.click();
+      await tick();
+      if(attempts.length!==1||attempts[0].op!=="tavilyBasic"||attempts[0].confirmation!=="ONE_BASIC_FREE_ONLY")return;
+      const btn=find("Consultar catálogo");btn.click();btn.click();
+      await tick();
+      if(calls.length!==1||calls[0].confirmation!=="GUBO_CATALOG_TRIAGE_ONCE"||calls[0].scenario!=="catalog")return;
+      const summary=document.querySelector(".orderPreview summary");
+      summary.click();await tick();
+      if(!fits()||!document.body.innerText.includes("TITAN ·")||!document.body.innerText.includes("MERCURY ·"))return;
+      find("Ocultar consulta").click();await tick();
+      if(document.querySelector(".orderPreview"))return;
+      document.querySelector(".launch46 summary").click();await tick();
+      const choice=document.querySelector(".launch46 select");choice.value="0";
+      choice.dispatchEvent(new Event("change",{bubbles:true}));await tick();
+      if(!document.body.innerText.includes("VISION")||!document.body.innerText.includes("FIXTURE-MKT")||!fits()||document.querySelector(".launch46 button"))return;
+      render(true,201);await tick();
+      if(document.body.innerText.includes("FIXTURE-MKT")||calls.length!==1||!fits())return;
+      render();await tick();
+      const region=document.querySelector("select");region.value="NE";
+      region.dispatchEvent(new Event("change",{bubbles:true}));await tick();
+      window.confirm=()=>false;find("Triar e cotar").click();if(calls.length!==1)return;
+      window.confirm=()=>true;find("Triar e cotar").click();await tick();
+      if(calls.length!==2||calls[1].confirmation!=="GUBO_REGIONAL_TEST_ONCE"||calls[1].scenario!=="NE"||!fits())return;
+      document.body.dataset.pass=String(window.innerWidth);
+    }
+    exercise();
+  `,
+    },
+    jsx: "automatic",
+    bundle: true,
+    minify: true,
+    platform: "browser",
+    write: false,
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const js = result.outputFiles[0].text;
+  assert.doesNotMatch(
+    js,
+    /GUBO_TEST_API_KEY|gubo_test_|api\.gubo\.com|OPENAI_API_KEY/,
+  );
+  const chrome =
+    process.env.CHROMIUM ||
+    (process.env.GITHUB_ACTIONS === "true" && "google-chrome");
+  if (!chrome) return;
+  const dir = mkdtempSync(join(tmpdir(), "qa-triage-"));
+  try {
+    const now = Date.now(),
+      row = {
+        standardSku: "LAB-PT-M",
+        boundSku: "PRIVATE",
+        product: "LAB",
+        color: "PT",
+        size: "M",
+        available: true,
+        referenceCents: 1200,
+      };
+    const analysis = screenVariants([row], false, [], now, true);
+    const launch = launchProjection([], null, true, 1);
+    // Synthetic UI-only sample, never sent to the Worker.
+    const fixture = {
+      catalog: {
+        source: "fixture",
+        observedAt: now,
+        catalog: { rows: analysis.variants, more: false },
+        analysis,
+      },
+      launch: {
+        ...launch,
+        cards: [
+          {
+            name: "FIXTURE-MKT",
+            supplier: "LAB",
+            sku: null,
+            at: 1,
+            until: 200,
+            agent: "MERCURY",
+            ref: "LAB",
+            gaps: ["SKU ausente"],
+            preparation: ["ORION", "PIXEL", "VISION"].map((actor) => ({
+              actor,
+              text: "Laboratório",
+            })),
+          },
+        ],
+      },
+    };
+    const frame =
+      "<style>" +
+      readFileSync("src/style.css", "utf8") +
+      readFileSync("src/operations/ops.css", "utf8") +
+      readFileSync("src/editorial/editor.css", "utf8") +
+      '</style><body><main class="procedures"></main><script id="fixture" type="application/json">' +
+      JSON.stringify(fixture).replaceAll("<", "\\u003c") +
+      "</script><script>" +
+      js.replaceAll("</script", "<\\/script") +
+      "</script>";
+    const page = join(dir, "panel.html");
+    writeFileSync(
+      page,
+      `<!doctype html><meta charset="utf-8">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
+ <body><script>
+ for(const width of [390,1440]){
+   const f=document.createElement("iframe");f.width=width;f.height=1100;
+   f.onload=()=>{const done=()=>{if(f.contentDocument.body.dataset.pass)f.dataset.result=f.contentDocument.body.dataset.pass};
+   new MutationObserver(done).observe(f.contentDocument.body,{attributes:true});done()};
+   f.srcdoc=${JSON.stringify(frame).replaceAll("<", "\\u003c")};
+   document.body.appendChild(f);
+ }
+ </script>`,
+    );
+    const out = execFileSync(
+      chrome,
+      [
+        "--headless",
+        "--disable-gpu",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-sync",
+        "--no-first-run",
+        "--host-resolver-rules=MAP * ~NOTFOUND",
+        "--user-data-dir=" + join(dir, "profile"),
+        "--virtual-time-budget=2500",
+        "--dump-dom",
+        pathToFileURL(page).href,
+      ],
+      {
+        timeout: 30000,
+        encoding: "utf8",
+        maxBuffer: 6000000,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    for (const w of [390, 1440])
+      assert.ok(out.includes('data-result="' + w + '"'), "Triagem QA " + w);
+    console.log(
+      "Triagem QA • Chrome 390/1440 • confirmação, clique duplo, agenda e expiração",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

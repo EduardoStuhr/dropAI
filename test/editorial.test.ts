@@ -6,6 +6,7 @@ import { editorial } from "../src/editorial/api.ts";
 import { outline, validPlan, brDay, deadline } from "../src/editorial/plan.ts";
 import { atelier } from "../src/atelier/api.ts";
 import { handle } from "../src/agents/tools.ts";
+import { gapAnswers, supported } from "../src/agents/answer.ts";
 globalThis.fetch = async () => {
   throw Error("no network");
 };
@@ -238,4 +239,74 @@ test("08B • intervalos contínuos, data BRT e uma variável por plano", () => 
   assert.deepEqual(outline(p).pair, ["Dissolver", "Corte direto"]);
   assert.ok(!validPlan({ ...p, format: "story" }));
   assert.equal(outline({ ...p, experiment: "none" }).pair, null);
+});
+
+test("11.10 • direção privada aprovada ou vencida nunca comprova demanda para ORION", async (t) => {
+  const { style, send, save, decide, tool, expire } = lab(t);
+  await style();
+  const brief = save();
+  assert.ok((await send(brief)).ok);
+  assert.ok((await send(decide(brief.id))).ok);
+  for (const current of [true, false]) {
+    if (!current) expire();
+    const evidence = await tool("ORION");
+    assert.equal(!!evidence.styleDraft?.proposal, current);
+    assert.equal(evidence.eligible, false);
+    const task = {
+      actor: "ORION",
+      mode: "Assistida",
+      kind: "evidence:cabos",
+      input_policy: "live-v1",
+      evidence,
+    };
+    const answers = gapAnswers(task, evidence)!;
+    assert.equal(answers.length, 1);
+    assert.match(answers[0], /hipótese privada/);
+    assert.ok(supported(task, answers[0], "sem_prova"));
+    assert.ok(!supported(task, answers[0], "referencia"));
+    assert.ok(!supported(task, "Demanda confirmada.", "sem_prova"));
+    assert.ok(
+      !supported(
+        { ...task, evidence: { ...evidence, validation: { blocked: true } } },
+        answers[0],
+        "sem_prova",
+      ),
+    );
+  }
+});
+
+test("46 · lançamento relativo sem âncora, revogação de estrutura e nenhuma coleta", async (t) => {
+  const { style, send, save, decide, expire } = lab(t);
+  const get = async () => ((await (await send()).json()) as any).launch;
+  const first = await get();
+  assert.equal(first.verdict, "NO-GO");
+  assert.deepEqual(first.cards, []);
+  assert.ok(first.calendar.every((x: any) => x.day === null));
+  assert.deepEqual(
+    first.calendar.map((x: any) => x.offset),
+    [-14, -10, -7, -3, 0, 1, 7],
+  );
+  assert.equal(first.social || first.tracking || first.render, false);
+  assert.ok(first.events.every((x: any) => x.count === null && !x.send));
+  assert.ok((await style()).ok);
+  const b = save();
+  for (const patch of [
+    { releaseDate: "2026-12-30" },
+    { social: true },
+    { approved: true },
+    { event: "purchase" },
+    { product: "x" },
+    { assetRights: true },
+  ]) {
+    assert.equal((await send({ ...b, ...patch })).status, 409);
+  }
+  assert.ok((await send(b)).ok);
+  assert.equal((await get()).outline, null);
+  assert.ok((await send(decide(b.id))).ok);
+  assert.equal((await get()).outline.version, 1);
+  assert.equal((await get()).releaseDate, null);
+  assert.ok((await send(decide(b.id, 1, "revoke"))).ok);
+  assert.equal((await get()).outline, null);
+  expire();
+  assert.equal((await get()).releaseDate, null);
 });

@@ -1,8 +1,11 @@
+import { pilot, pilotStatus, type PilotEnv } from "./agents/tavily.ts";
+import { service } from "./operations/service.ts";
+import { board } from "./readiness/board.ts";
 import { updateControl } from "./control.ts";
 import { desk } from "./desk/registry.ts";
 import { readiness } from "./readiness/api.ts";
 import { operations } from "./operations/api.ts";
-import type { GuboBindings } from "./operations/gubo.ts";
+import type { FlowBindings } from "./operations/gubo-flow.ts";
 import type { OrderBindings } from "./operations/orders-read.ts";
 import { editorial } from "./editorial/api.ts";
 import { atelier } from "./atelier/api.ts";
@@ -20,7 +23,7 @@ import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
 interface Env
-  extends Runtime, IdentityBindings, CJBindings, OrderBindings, GuboBindings {
+  extends Runtime, PilotEnv, IdentityBindings, CJBindings, OrderBindings, FlowBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
@@ -189,6 +192,9 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   const lab = laboratory(e);
+  if (path === "/api/service-plan")
+    return u.search ? fail("Consulta indisponível", 400) : service(e, post ? b : null, access && titular);
+  if(path==="/api/plan")return u.search?fail("Consulta indisponível",400):board(e,post?b:null,access && titular);
   if (path === "/api/desk")
     return u.search
       ? fail("Consulta indisponível", 400)
@@ -341,6 +347,10 @@ async function route(r: Request, e: Env) {
   if (path === "/api/engine" && (!post || role === "Admin")) {
     if (post && !(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
+    if (post && b.op==="tavilyBasic") {
+      if(u.search) return fail("Consulta indisponível",400);
+      return pilot(e,b,access && titular);
+    }
     const legacyLocked = !(
       titular &&
       qa(e) &&
@@ -349,6 +359,7 @@ async function route(r: Request, e: Env) {
       e.AI_SPEND_CONFIRMED === "true"
     );
     const {
+      TAVILY_API_KEY,
       CJ_API_KEY,
       CJ_VAULT_KEY,
       SHOP_ORDERS_CLIENT_ID,
@@ -361,7 +372,8 @@ async function route(r: Request, e: Env) {
       ? { status: vault.status, change: vault.change, variant: vault.variant }
       : undefined;
     return engine(
-      { ...rest, viewer: role !== "Admin", legacyLocked, cjVault },
+      { ...rest, viewer: role !== "Admin", legacyLocked, cjVault,
+        pilotView: !post && access && titular && e.AGENT_ENV==="qa" ? await pilotStatus(e) : undefined },
       post ? b : null,
       u.searchParams,
       titular,
