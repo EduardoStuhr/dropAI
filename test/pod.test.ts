@@ -3,11 +3,17 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { sandbox } from "./agent-db.ts";
 import { seedDraft, domain } from "./desk-fixture.ts";
-import { alias, legacy, command, transport } from "./pod-fixture.ts";
+import {
+  alias,
+  legacy,
+  command,
+  transport,
+  sevenOptions,
+} from "./pod-fixture.ts";
 import { productionPin } from "../src/agents/tavily.ts";
 import { manualGubo, podStatus } from "../src/operations/official-pod.ts";
 import { slot } from "../src/operations/official-catalog.ts";
-import { sku } from "../src/operations/gubo-contract.ts";
+import { item, sku } from "../src/operations/gubo-contract.ts";
 globalThis.fetch = async () => {
   throw Error("external egress disabled");
 };
@@ -412,4 +418,127 @@ test("54 • ESCOPO preservado, sem reabrir a revisão ou encurtar a janela", as
   assert.equal((await invoke(cat, 1)).status, 200);
   assert.equal((await view()).revision, 2);
   assert.deepEqual(receipt.get(), original);
+});
+
+test("57 • cotação aceita somente ALG literal ou código ALG, pedido exige objeto", () => {
+  const data = (cor: unknown) => ({
+    itens: [
+      {
+        produto: "DROPAI-ECO-ESS01",
+        cor,
+        tamanho: "ÚNICO",
+        sku: alias,
+        quantidade: 1,
+      },
+    ],
+  });
+  item(data("ALG"), alias, false);
+  assert.throws(() => item(data("ALG"), alias, true));
+  for (const order of [false, true]) {
+    item(data({ codigo: "ALG" }), alias, order);
+    item(data({ codigo: "ALG", nome: "Algodão Cru" }), alias, order);
+    for (const color of [
+      null,
+      undefined,
+      "alg",
+      "ALG ",
+      "CRU",
+      1,
+      ["ALG"],
+      {},
+      { nome: "ALG" },
+      { codigo: "ALG " },
+      { codigo: "CRU", nome: "Algodão Cru" },
+      { codigo: ["ALG"] },
+    ])
+      assert.throws(() => item(data(color), alias, order));
+  }
+  assert.throws(() =>
+    item(data(Object.create({ codigo: "ALG" })), alias, false),
+  );
+});
+
+test("57 • sete opções, sem nome na projeção ou no registro, vigência limitada", async (t) => {
+  const advance = clock(t);
+  const { db, view, invoke, count } = setup(t, {
+    modify(q: any) {
+      sevenOptions(q);
+      q.itens[0].cor.nome = "PRIVATE_COLOR";
+      q.opcoes.reverse();
+    },
+  });
+  assert.ok((await invoke(cat, 0)).ok);
+  assert.ok((await invoke(quote, 1)).ok);
+  const v = await view();
+  assert.equal(v.freight.phase, "PRONTA");
+  assert.deepEqual(v.freight.result, {
+    service: "pax",
+    cents: 1282,
+    productionDays: 7,
+    transitDays: 2,
+    days: 9,
+    expires: Date.now() + 1800000,
+  });
+  assert.equal(v.APOLLO.landed, null);
+  assert.doesNotMatch(
+    JSON.stringify([
+      v,
+      db.prepare("SELECT * FROM records").all(),
+      db.prepare("SELECT * FROM activity").all(),
+    ]),
+    /PRIVATE_COLOR/,
+  );
+  advance(1800001);
+  assert.equal((await view()).freight.result, null);
+  assert.equal(count(), 1);
+});
+
+test("57 • CONTRATO após 201 mantém bloqueio e vínculo original mesmo após novo catálogo", async (t) => {
+  const advance = clock(t);
+  for (const change of [
+    (q: any) => {
+      q.itens[0].cor.codigo = "CRU";
+    },
+    (q: any) => {
+      q.opcoes[1].preco_centavos = 1281;
+    },
+    (q: any) => {
+      q.opcoes[4].prazo_total_dias_uteis++;
+    },
+    (q: any) => {
+      q.itens[0].sku = "OTHER";
+    },
+  ]) {
+    const { db, invoke, view, calls, count } = setup(t, {
+      modify(q: any) {
+        sevenOptions(q);
+        change(q);
+      },
+    });
+    assert.ok((await invoke(cat, 0)).ok);
+    assert.equal((await invoke(quote, 1)).status, 409);
+    const original = () =>
+      db
+        .prepare(
+          "SELECT value FROM records WHERE name GLOB 'production/gubo/manual-v2/*' AND json_extract(value,'$.op')='quoteFreight'",
+        )
+        .get()?.value;
+    const raw = original();
+    const row = JSON.parse(String(raw));
+    assert.equal(row.phase, "CONTRATO");
+    assert.equal(row.postPossible, true);
+    assert.equal(row.remote, undefined);
+    advance(1800001);
+    assert.ok((await invoke(cat, 2)).ok);
+    const v = await view();
+    assert.equal(v.freight.reconcile, true);
+    assert.equal(v.freight.sameCatalog, false);
+    assert.equal(v.freight.result, null);
+    const before = calls.length;
+    for (const op of [poll, quote])
+      assert.equal((await invoke(op, 3)).status, 409);
+    assert.equal(calls.length, before);
+    assert.equal(count(), 1);
+    assert.equal(original(), raw);
+  }
 });

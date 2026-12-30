@@ -10,6 +10,7 @@ import { pair, settings } from "./access-fixtures.mjs";
 import test from "node:test";
 import {
   transport,
+  sevenOptions,
   legacy as firstCatalog,
   command as podCommand,
 } from "./pod-fixture.ts";
@@ -46,6 +47,7 @@ async function exercise(
 ) {
   const connectionId = randomUUID(),
     lab = transport({
+      modify: sevenOptions,
       connect(c) {
         c.id = connectionId;
       },
@@ -495,10 +497,15 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
       assert.deepEqual(pair.map((x) => x.status).sort(), [200, 409]);
       const x = await view();
       assert.equal(x.revision, 2);
+      assert.equal(x.freight.result.service, "pax");
+      assert.equal(x.freight.result.cents, 1282);
+      assert.equal(x.freight.result.productionDays, 7);
+      assert.equal(x.freight.result.transitDays, 2);
       assert.equal(x.freight.result.days, 9);
       const review = async () =>
         (await (await call(path + "?actor=NEXUS")).json()).review;
       const report = await review();
+      assert.doesNotMatch(JSON.stringify([report, x]), /Algodão Cru/);
       assert.ok(!JSON.stringify([report, x]).includes(connectionId));
       assert.equal(report.status, "NO-GO");
       assert.equal(

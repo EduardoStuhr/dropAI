@@ -50,12 +50,20 @@ const service = (s: unknown) =>
   !/[0-9]{5}|sk-|gubo-live|gubo-test-.*[0-9]/.test(s);
 const sameCEP = (x: unknown, y: string) =>
   typeof x === "string" && (x === y || x === y.replace("-", ""));
+// Only quotes have two wire formats. Never use the display name as identity.
+const quoteColor = (color: unknown) =>
+  color === "ALG" ||
+  (typeof color === "object" &&
+    color !== null &&
+    !Array.isArray(color) &&
+    Object.hasOwn(color, "codigo") &&
+    (color as Row).codigo === "ALG");
 export function item(v: Row, alias: string, order: boolean) {
   check(Array.isArray(v.itens) && v.itens.length === 1);
   const i = v.itens[0];
   check(
     i?.produto === "DROPAI-ECO-ESS01" &&
-      (order ? i.cor?.codigo : i.cor) === "ALG" &&
+      (order ? i.cor?.codigo === "ALG" : quoteColor(i.cor)) &&
       i.tamanho === "ÚNICO" &&
       i.quantidade === 1 &&
       [sku, alias].includes(i.sku),
