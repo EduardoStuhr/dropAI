@@ -161,6 +161,8 @@ export function checkedBatch(
 
 export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
   const index = new Map<string, Row>();
+  const recent: Record<string, { run: string; accepted: number; at: number }> =
+    {};
   let held = 0;
   for (const task of tasks) {
     let rows: Row[];
@@ -170,6 +172,13 @@ export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
       held++;
       continue;
     }
+    const subject = task.kind.slice(4);
+    if (!recent[subject] || task.updated > recent[subject].at)
+      recent[subject] = {
+        run: task.run.slice(0, 8),
+        accepted: rows.length,
+        at: task.updated,
+      };
     for (const r of rows) {
       const key = identity(r);
       if (!index.has(key))
@@ -232,6 +241,7 @@ export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
   }
   return {
     version: 1,
+    recent,
     held,
     offline,
     total: cards.length,

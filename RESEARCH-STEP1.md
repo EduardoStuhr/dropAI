@@ -51,3 +51,35 @@ Entrega separada sobre o PR #38. Em **Equipe → Pesquisa → Fichas de triagem*
 **Limite de 1.2–1.10.** Este incremento entrega ingestão por leitura, integridade, revisão de indícios, divergências e lacunas. Faltam observações reais aceitas, validação independente das fontes, mapeamento inequívoco, capacidade, cotação, prazos, devoluções, tributos e demais custos para decisões comerciais. Nenhuma classificação de finalistas, pesquisa externa, monitoramento programado ou autorização de venda. As responsabilidades exibidas são sugestões e não disparam agentes.
 
 **Reprodução e rollback.** Mesmos comandos do PR #38. Exercícios sintéticos em test/research-step1.test.ts, com alteração de resultado, lote vencido, laboratório isolado, vínculo de ledger, ator, colisão de SKU e conflito por modalidade de preço. A CI usa Chrome em 390 e 1440 com a interface e dados de teste. Para retirar apenas o incremento, restaurar após autorização os assets e Worker do #38, conservando o D1. Não há alteração de chaves, orçamento ou flags.
+
+## Correção de contrato após a medição em QA
+
+Este PR de consolidação parte do head do #39 `b1b2a5d4d3a62cc3ebd4c6fc2fae4bce372bb5b2` e aponta para main. Inclui o #38 e mantém ORION, Gubo, revisão local e fichas. Sem nova migração, credencial ou autorização.
+
+Dot relatou uma execução com uma busca, uma busca faturável, 13.268 tokens de entrada e 442 de saída. A estimativa conservadora do medidor foi 12.986 micros USD. Não houve corpo disponível. O diagnóstico genérico anterior não identifica qual validação recusou a resposta. As fixtures reproduzem a forma do contrato e os agregados, nunca a saída real. O registro histórico não é reprocessado.
+
+### Coleta pelos agentes
+
+- ATLAS e TITAN solicitam três campos, supplier, origin e evidence. O servidor copia o nome comercial, define SKU e preço nulos e disponibilidade sem_prova. MERCURY mantém o contrato fechado de produto. Não se solicitam observações de produto para preencher um fornecedor.
+- Anotações obrigatórias em cada trecho aceito. O intervalo no texto original deve estar dentro do valor de evidence. Aceita-se texto citado diretamente ou marcador correspondente ao domínio e URL da anotação. O nome comercial deve constar no trecho, assim como o item nas linhas de produto. Não se usa nome inferido do domínio. Não há fetch de URL.
+- A origem ou disponibilidade apenas sugerida perde a classificação e fica sem_prova. Envio nacional não valida origem. Disponibilidade contraditória, nome ausente, SKU e preço sem literal, ausência de citação na linha ou duplicação descartam a linha. Apenas fontes de linhas aceitas entram no resultado. Valores desconhecidos continuam nulos. A validação interna verifica forma e consistência, sem garantir a veracidade da página ou detectar toda PII possível.
+- O lote inteiro falha com JSON ou esquema ambíguo, chave repetida, excesso de linhas ou anotações, faixa inválida ou sobreposta, marcador divergente, fonte insegura, sinal de dado sensível ou instrução. Filtro aplicado também a linhas sem fonte. Uma resposta com linhas recusadas e nenhuma aceita falha. Uma lista vazia legítima continua sem_prova, sem candidato.
+- Em Equipe, conferir a primeira rodada e o recibo do ledger. O campo audit inclui quantidades recebidas e aceitas, descartes e rebaixamentos por códigos fixos. O recibo conserva o prefixo do medidor exigido pelas fichas. Erros globais não registram conteúdo do provedor. A contagem aceita é de observações atribuídas, nunca de fornecedores homologados.
+
+| Código | Conferência |
+|---|---|
+| JSON, SCHEMA, SCHEMA_KEYS, SCHEMA_TYPE, SCHEMA_EVIDENCE, COUNT | Estrutura global, chaves, tipos, limites |
+| OFFSETS, OFFSETS_OVERLAP, OFFSETS_UNASSIGNED | Intervalo no texto original |
+| CITATION_URL, CITATION_MARKER, CITATION_RANGE, CITATION_ENCODING | Origem e atribuição não seguras |
+| TEXT_SECURITY | Bloqueio global por política de texto |
+| CITATION_MISSING, TEXT_FILTER, NAME, NAME_UNCITED | Linha sem fonte própria, texto impróprio, identidade ausente ou divergente |
+| ORIGIN, AVAILABILITY | Ver coluna de descarte ou rebaixamento a N/D |
+| SKU, SKU_UNCITED, PRICE, PRICE_UNCITED, DUPLICATE | Identificador, preço, identidade repetida |
+
+### Economia e aceite
+
+A interface mostra o último lote íntegro do tema nas últimas 24 horas e alerta antes de repetir. Primeiro reutilizar a ficha e a revisão local de APOLLO. A instrução prioriza uma busca. Só a segunda ação necessária para atribuição cabe na mesma resposta. Mantida a reserva de até duas ações. Não há retry, agenda nova ou redução de garantias. Sem medição remota não há economia observada a declarar.
+
+Capacidade financeira instantânea em lotes inteiros = mínimo entre chamadas restantes e a parte inteira do menor saldo diário e mensal dividido pela reserva por lote, nunca abaixo de zero. Não constitui autorização. As condições de execução são revalidadas no servidor. Exemplo do relato de 29/12, sujeito a alterações. Com 34 de 40 chamadas, gasto de US$ 0,040420, cap total de US$ 1 e US$ 0,230600 por reserva, há seis chamadas e cabem quatro reservas integrais se o mês permitir. Recalcular após cada liquidação. Mesmo seis respostas de quatro produtos distintos dariam apenas 24 indicações. Com o dia temporário expirado ou teto padrão de US$ 0,15 não há lote autorizado.
+
+Verificação offline com Node 24, `node --experimental-strip-types --test test/atlas-output.test.ts test/research-step1.test.ts` e `npm run check`. O aceite remoto pelo Dot requer autorização vigente e uma nova confirmação manual. Conferir ações, cobrança, aceitas, motivos e fonte própria. Se houver falha, interromper e reconciliar, sem repetição automática. Para reversão, manter pausa, agenda e web desligadas e restaurar o Worker e os assets da versão QA anterior autorizada, com os tipos MIME indicados acima. Não restaurar ledger antigo nem eliminar tarefas.

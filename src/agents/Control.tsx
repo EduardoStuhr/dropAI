@@ -376,6 +376,11 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
   const subject = choice || list[0] || "";
   const { model, cap, reason } = estimate(s, actor, mode, subject);
   const fixed = ["Pesquisa", "Sonda"].includes(mode);
+  const recent = mode === "Pesquisa" && c.dossiers?.recent?.[subject];
+  const slots =
+    mode === "Pesquisa" &&
+    c.researchSubjects?.[subject] &&
+    c.researchSession?.capacity;
   return (
     <div className="ac-prepare">
       <small>
@@ -446,6 +451,20 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
               usd(c.researchSession.spent) +
               " contabilizados, incluindo reservas."
             : "Sessão temporária inativa."}
+        </small>
+      )}
+      {slots && (
+        <small>
+          {slots.remaining} chamadas restantes pelo limite diário. Orçamento
+          disponível para {slots.fullReservations} reservas integrais no
+          momento, antes dos demais bloqueios. Não há garantia de resultados.
+        </small>
+      )}
+      {recent && (
+        <small className="ac-amber">
+          Tema já consultado em {date(recent.at)} · fluxo {recent.run} ·{" "}
+          {recent.accepted} observações. Confira o lote e as fichas antes de
+          consumir outra chamada.
         </small>
       )}
       {fixed ? (
@@ -595,7 +614,10 @@ export function Step({ s, t, act, off }: Row) {
             disabled={locked || !!reason || waiting}
             onClick={() =>
               confirm(
-                "Autorizar esta etapa de leitura com reserva máxima de " +
+                (t.mode === "Pesquisa" && c.dossiers?.recent?.[t.kind.slice(4)]
+                  ? "Já existe um lote recente para este tema. Repetir consome uma nova chamada. "
+                  : "") +
+                  "Autorizar esta etapa de leitura com reserva máxima de " +
                   usd(cap) +
                   "?",
               ) && act("execute", { id: t.id, model, cap })

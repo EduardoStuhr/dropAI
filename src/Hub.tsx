@@ -147,6 +147,13 @@ export const show = (s: string) => {
         <section className="grounded" aria-label="Observações públicas">
           <h4>
             Observações públicas · {r.research.observations.length} no lote
+            {r.research.audit && (
+              <small>
+                {" "}
+                · {r.research.audit.received - r.research.audit.accepted}{" "}
+                descartadas · motivos na rodada
+              </small>
+            )}
           </h4>
           <p>
             Citações atribuídas pelo modelo, ainda não verificadas

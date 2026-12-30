@@ -5,6 +5,7 @@ import {
   researchTopic,
   isResearch,
   researchSession,
+  capacity,
   analyzeResearch,
   summarizeResearch,
 } from "./research.ts";
@@ -142,6 +143,15 @@ export async function readiness(e: Runtime, authorized: boolean) {
   const cj = cjPolicy(e);
   const secure =
     authorized && e.cjVault ? await e.cjVault.status().catch(() => null) : null;
+  const quota =
+    session && tally
+      ? await stmt(
+          "SELECT min(calls,?) cap, max(0,min(monthly,?)-(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE month=?)) monthLeft FROM engine_config LIMIT 1",
+          l.calls,
+          l.monthly,
+          session.day.slice(0, 7),
+        ).first<Row>()
+      : null;
   const rates = Object.fromEntries(
     models.map((m) => [
       m,
@@ -165,7 +175,21 @@ export async function readiness(e: Runtime, authorized: boolean) {
       authorized && qa(e)
         ? dossiers(researchTasks.results, !!e.testTransport)
         : null,
-    researchSession: session && tally ? { ...session, ...tally } : null,
+    researchSession:
+      session && tally && quota
+        ? {
+            ...session,
+            ...tally,
+            capacity: capacity(
+              tally.calls,
+              tally.spent,
+              session.cap,
+              quota.cap,
+              quota.monthLeft,
+              quote("Pesquisa", models[0], l.output, true).total,
+            ),
+          }
+        : null,
     rounds: rounds.results,
     checks: checks.results.filter(
       (x) => laboratory(e) || x.origin === "Externo • QA",

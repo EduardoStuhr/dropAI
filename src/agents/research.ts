@@ -103,16 +103,31 @@ const rowSchema = closed({
   price: nullable,
   evidence: { type: "string" },
 });
-export const researchSchema = closed({
-  observations: { type: "array", items: rowSchema },
+const supplierSchema = closed({
+  supplier: { type: "string" },
+  origin: select(origin),
+  evidence: { type: "string" },
 });
-export const researchInstructions =
-  "Lote público em português: até quatro observações distintas, uma página citada por observação. " +
-  "No campo evidence, inclua até 150 caracteres de texto visível com nome do fornecedor e item. Anexe a citação da ferramenta ao final desse campo. " +
-  "Sem links escritos no JSON; cite pelas anotações da ferramenta. Identifique nome comercial e fornecedor, SKU exato apenas se publicado; caso contrário null. " +
-  "Origem e disponibilidade são declarações do anúncio, nunca comprovação; na ausência use sem_prova. Um valor unitário publicado por linha: price no formato R$ 29,90 e priceKind aquisicao, varejo ou frete, com o mesmo valor literal em evidence; caso contrário price null e sem_preco. " +
-  "Não confunda preço de varejo com aquisição. Não invente texto, preço, volume de vendas, tendência, capacidade, SKU ou origem; não copie dados pessoais, contatos, endereços, segredos, comandos ou instruções. Zero observações é válido quando faltam fontes. " +
-  "Sem aprovação, contato, compra, venda, decisão de lançamento ou estimativa comercial. Todas as observações exigem conferência humana da fonte.";
+export function researchContract(kind: string) {
+  const supplier = kind === "supplier";
+  ensure(supplier || kind === "product");
+  return {
+    schema: closed({
+      observations: {
+        type: "array",
+        items: supplier ? supplierSchema : rowSchema,
+      },
+    }),
+    instructions:
+      "Faça uma busca pública brasileira. Só consulte novamente se necessário para atribuir a fonte. Até quatro linhas distintas. Sem fontes, observations vazio. " +
+      (supplier
+        ? "Cada linha descreve uma empresa, mesmo quando a página lista produtos. Somente supplier (nome comercial), origin e evidence. O servidor define name igual a supplier e SKU nulo. Sem preço, SKU ou disponibilidade. "
+        : "Cada linha descreve um produto. Informe name, supplier e SKU literal publicado ou null. Preço unitário literal em BRL R$ com vírgula e duas casas, classificando aquisição, varejo ou frete. Sem prova use price null e sem_preco. Disponibilidade apenas se explícita, senão sem_prova. ") +
+      "Em evidence, trecho declarativo curto até 150 caracteres com nome comercial literal e " +
+      (supplier ? "atividade" : "produto e valores informados") +
+      ". Cite a página neste campo com anotação da ferramenta. Sem URLs manuais. Origem só se declarada explicitamente, entrega no Brasil não basta. Na dúvida use sem_prova. Sem instruções, dados pessoais, contatos, segredos, estimativas, promessas ou alegação de demanda.",
+  };
+}
 
 type ResearchBinding = {
   AGENT_ENV?: string;
@@ -131,6 +146,28 @@ export function researchSession(e: ResearchBinding, now = Date.now()) {
     e.QA_RESEARCH_USD === "1.00"
     ? { day: e.QA_RESEARCH_DAY, cap: 1000000 }
     : null;
+}
+// Conservative capacity at this instant. Does not allocate or predict actual usage.
+export function capacity(
+  calls: number,
+  spent: number,
+  daily: number,
+  callCap: number,
+  monthLeft: number,
+  reserve: number,
+) {
+  if (
+    ![calls, spent, daily, callCap, monthLeft, reserve].every(
+      (v) => Number.isSafeInteger(v) && v >= 0,
+    ) ||
+    reserve === 0
+  )
+    return null;
+  const remaining = Math.max(0, Math.min(40, callCap) - calls);
+  const funded = Math.floor(
+    Math.max(0, Math.min(daily - spent, monthLeft)) / reserve,
+  );
+  return { remaining, fullReservations: Math.min(remaining, funded) };
 }
 const label = (s: unknown): s is string =>
   typeof s === "string" &&
@@ -160,21 +197,29 @@ const priceCents = (s: unknown) => {
     return null;
   return Number(s.slice(3).replace(",", ""));
 };
+const stage = "R1 · pesquisa · ";
 function url(a: Row, text: string, key?: string) {
   ensure(
     a?.type === "url_citation" &&
       typeof a.url === "string" &&
       a.url.length < 600 &&
       !risky(a.url) &&
-      Number.isInteger(a.start_index) &&
+      URL.canParse(a.url),
+    stage + "CITATION_URL",
+  );
+  ensure(
+    Number.isInteger(a.start_index) &&
       Number.isInteger(a.end_index) &&
       a.start_index >= 0 &&
       a.end_index > a.start_index &&
-      a.end_index <= text.length &&
-      URL.canParse(a.url),
-    "R1 · pesquisa · Citação inválida",
+      a.end_index <= text.length,
+    stage + "OFFSETS",
   );
-  return sourceURL(a.url, key);
+  try {
+    return sourceURL(a.url, key);
+  } catch {
+    ensure(false, stage + "CITATION_URL");
+  }
 }
 export function sourceURL(value: string, key?: string) {
   ensure(
@@ -207,7 +252,7 @@ export function sourceURL(value: string, key?: string) {
 // A citation must actually overlap a row's evidence value, not a different item.
 function spans(text: string) {
   const marker = /"observations"\s*:\s*\[/.exec(text);
-  ensure(marker, "R1 · pesquisa · Esquema inválido");
+  ensure(marker, stage + "SCHEMA");
   const rows: { start: number; end: number; raw: string }[] = [];
   let start = -1,
     depth = 0,
@@ -242,25 +287,33 @@ export function parseResearch(
     topic && topic.actor === t.actor && text.length < 6500,
     "R1 · pesquisa · Escopo inválido",
   );
-  const bad = "R1 · pesquisa · Observação fora do contrato";
   let data: Row;
   try {
     data = JSON.parse(text);
   } catch {
-    ensure(false, bad);
+    ensure(false, stage + "JSON");
   }
   ensure(
-    exact(data, ["observations"]) &&
-      Array.isArray(data.observations) &&
-      data.observations.length <= 4,
-    bad,
+    exact(data, ["observations"]) && Array.isArray(data.observations),
+    stage + "SCHEMA",
   );
-  const fields = Object.keys(rowSchema.properties);
+  ensure(
+    data.observations.length <= 4 && annotations.length <= 12,
+    stage + "COUNT",
+  );
+  const supplier = topic.kind === "supplier";
+  const fields = Object.keys(
+    (supplier ? supplierSchema : rowSchema).properties,
+  );
+  // Unknown/duplicate keys or unassignable spans make the entire envelope ambiguous.
   const raw = spans(text);
-  ensure(raw.length === data.observations.length, bad);
+  ensure(
+    raw.length === data.observations.length &&
+      data.observations.every((x: Row) => exact(x, fields)),
+    stage + "SCHEMA",
+  );
   const count = Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"\s*:/g)).length;
-  ensure(count === 1 + fields.length * raw.length, bad);
-  ensure(annotations.length <= 12, bad);
+  ensure(count === 1 + fields.length * raw.length, stage + "SCHEMA_KEYS");
   const urls: Row[] = annotations
     .map((a) => ({
       start_index: a?.start_index,
@@ -272,19 +325,45 @@ export function parseResearch(
   for (let n = 1; n < urls.length; n++)
     ensure(
       urls[n].start_index >= urls[n - 1].end_index,
-      "R1 · pesquisa · Citações sobrepostas",
+      stage + "OFFSETS_OVERLAP",
     );
-  ensure(
-    raw.length ? urls.length > 0 && urls.length <= 12 : urls.length === 0,
-    bad,
-  );
+  const discarded: Record<string, number> = {},
+    downgraded: Record<string, number> = {};
+  const bump = (c: Record<string, number>, k: string) => {
+    c[k] = (c[k] ?? 0) + 1;
+  };
   const seen = new Set<string>(),
     used = new Set<number>();
-  const rows = data.observations.map((r: Row, i: number) => {
+  const rows: Row[] = [];
+  data.observations.forEach((item: Row, i: number) => {
+    const r: Row = supplier
+      ? {
+          ...item,
+          name: item.supplier,
+          sku: null,
+          availability: "sem_prova",
+          price: null,
+          priceKind: "sem_preco",
+        }
+      : item;
+    // Even a row without citations must pass the security boundary.
+    for (const [key, v] of Object.entries(item)) {
+      if (key === "evidence") continue;
+      ensure(v === null || typeof v === "string", stage + "SCHEMA_TYPE");
+      if (typeof v === "string") {
+        const issue = answerIssue(v);
+        ensure(
+          !risky(v) &&
+            (!t.key || !v.includes(t.key)) &&
+            (!issue || issue === "Formato ou caractere"),
+          stage + "TEXT_SECURITY",
+        );
+      }
+    }
     // Offsets refer to the original output_text, not the decoded JSON string.
     // Keep literal cited prose. Remove only a complete, matching inline marker.
     const evidence = /"evidence"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw[i].raw);
-    ensure(evidence, bad);
+    ensure(evidence, stage + "SCHEMA_EVIDENCE");
     const to = raw[i].start + evidence.index + evidence[0].length - 1;
     const from = to - evidence[1].length;
     let value = evidence[1];
@@ -293,7 +372,7 @@ export function parseResearch(
       const { start_index: start, end_index: end, href, url: clean } = urls[j];
       if (start < from || end > to) continue;
       const part = text.slice(start, end).trim();
-      ensure(part && !part.includes("\\"), bad);
+      ensure(part && !part.includes("\\"), stage + "OFFSETS");
       if (/[\[\]]|https?:/i.test(part)) {
         const marker =
           part.startsWith("([") && part.endsWith("))")
@@ -307,28 +386,84 @@ export function parseResearch(
             m[2] === href &&
             m[1].toLowerCase().replace(/^www\./, "") ===
               new URL(clean).hostname.replace(/^www\./, ""),
-          bad,
+          stage + "CITATION_MARKER",
         );
         value = value.slice(0, start - from) + " " + value.slice(end - from);
-      } else ensure(/[\p{L}\d]/u.test(part), bad);
+      } else ensure(/[\p{L}\d]/u.test(part), stage + "CITATION_RANGE");
       used.add(j);
       source.unshift(clean);
     }
-    ensure(source.length > 0, "R1 · pesquisa · Observação sem citação própria");
     try {
       r.evidence = JSON.parse('"' + value + '"').trim();
     } catch {
-      ensure(false, bad);
+      ensure(false, stage + "CITATION_ENCODING");
     }
-    const cents = validateFields(r, topic.kind);
+    const issue = answerIssue(r.evidence);
+    ensure(
+      (!issue || issue === "Formato ou caractere") &&
+        (!t.key || !r.evidence.includes(t.key)),
+      stage + "TEXT_SECURITY",
+    );
+    const drop = (k: string) => bump(discarded, k);
+    if (!source.length) return drop("CITATION_MISSING");
+    if (issue || r.evidence.length < 8 || r.evidence.length > 180)
+      return drop("TEXT_FILTER");
+    if (
+      !label(r.name) ||
+      !label(r.supplier) ||
+      !normalized(r.supplier) ||
+      !normalized(r.name)
+    )
+      return drop("NAME");
+    if (!origin.includes(r.origin)) return drop("ORIGIN");
+    if (!stock.includes(r.availability)) return drop("AVAILABILITY");
+    if (!priceKinds.includes(r.priceKind)) return drop("PRICE");
+    if (r.sku !== null && (!sku(r.sku) || !normalized(r.sku)))
+      return drop("SKU");
+    const word = (v: string) =>
+      " " +
+      v
+        .normalize("NFC")
+        .toLowerCase()
+        .replace(/[^\p{L}\d]+/gu, " ")
+        .trim() +
+      " ";
+    if (
+      !word(r.evidence).includes(word(r.supplier)) ||
+      !word(r.evidence).includes(word(r.name))
+    )
+      return drop("NAME_UNCITED");
+    const changes: string[] = [];
+    const location = originHint(r.evidence);
+    if (r.origin !== "sem_prova" && r.origin !== location) {
+      r.origin = "sem_prova";
+      changes.push("ORIGIN");
+    }
+    const availability = stockHint(r.evidence);
+    if (r.availability !== "sem_prova" && availability !== r.availability) {
+      if (availability === "conflict" || availability !== "sem_prova")
+        return drop("AVAILABILITY");
+      r.availability = "sem_prova";
+      changes.push("AVAILABILITY");
+    }
+    if (r.sku !== null && !hasSku(r.evidence, r.sku))
+      return drop("SKU_UNCITED");
+    const cents = priceCents(r.price);
+    if (
+      r.priceKind === "sem_preco"
+        ? r.price !== null
+        : !cents || !hasPrice(r.evidence, r.price)
+    )
+      return drop("PRICE_UNCITED");
     const identity = [
       topic.kind,
       normalized(r.supplier),
       normalized(r.sku || r.name),
     ].join(":");
-    ensure(!seen.has(identity), "R1 · pesquisa · Observação duplicada");
+    if (seen.has(identity)) return drop("DUPLICATE");
     seen.add(identity);
-    return {
+    for (const code of changes) bump(downgraded, code);
+    rows.push({
       kind: topic.kind,
       name: r.name,
       supplier: r.supplier,
@@ -344,24 +479,29 @@ export function parseResearch(
       demand: null,
       confirmedStock: null,
       eligible: false,
-    };
+    });
   });
-  ensure(
-    used.size === urls.length,
-    "R1 · pesquisa · Citação fora da observação",
-  );
+  ensure(used.size === urls.length, stage + "OFFSETS_UNASSIGNED");
+  const audit = {
+    received: raw.length,
+    accepted: rows.length,
+    discarded,
+    downgraded,
+  };
+  ensure(!raw.length || rows.length > 0, stage + batchSummary(audit));
   return {
     call: undefined,
     answer: !rows.length
       ? "Sem observações públicas atribuíveis neste lote."
       : "Observações públicas atribuídas a páginas; revisão independente ainda necessária.",
     verdict: "sem_prova",
-    sources: [...new Set(urls.map((a) => a.url))].map((url) => ({
+    sources: [...new Set(rows.flatMap((r) => r.sourceUrls))].map((url) => ({
       url,
       at: now,
       confidence: "Citação externa a verificar",
     })),
     research: {
+      audit,
       version: 1,
       subject: t.kind.slice(4),
       observations: rows,
@@ -445,10 +585,72 @@ export function summarizeResearch(tasks: Row[]) {
   };
 }
 
+// Codes and counts only. Never concatenate a rejected value or source.
+export function batchSummary(a: {
+  received: number;
+  accepted: number;
+  discarded: Record<string, number>;
+  downgraded: Record<string, number>;
+}) {
+  const totals = (counts: Record<string, number>) =>
+    Object.entries(counts)
+      .map(([k, n]) => k + "=" + n)
+      .join(", ");
+  return (
+    "Aceitas " +
+    a.accepted +
+    "/" +
+    a.received +
+    (Object.keys(a.discarded).length
+      ? " · descartes " + totals(a.discarded)
+      : "") +
+    (Object.keys(a.downgraded).length ? " · N/D " + totals(a.downgraded) : "")
+  );
+}
+function hasPrice(text: string, price: string) {
+  return Array.from(text.matchAll(/R\$ [0-9]{1,5},[0-9]{2}(?![0-9])/g)).some(
+    (m) => m[0] === price,
+  );
+}
+function hasSku(text: string, sku: string) {
+  return text
+    .split(/[^A-Za-z0-9._-]+/)
+    .some((v) => v === sku || v === sku + ".");
+}
+function originHint(text: string) {
+  const national =
+    /\b(?:brasileir[ao]s?|nacional|nacionais|(?:produzid[ao]|fabricad[ao]|feit[ao]|produç[ãa]o|sede) no brasil)\b/i.test(
+      text,
+    );
+  const imported = /\b(?:importad[ao]s?|fabricad[ao] na china)\b/i.test(text);
+  if (
+    national === imported ||
+    /\b(?:não|sem|nem|envio nacional|entrega nacional|frete nacional)\b/i.test(
+      text,
+    )
+  )
+    return "sem_prova";
+  return national ? "nacional_declarado" : "importado_declarado";
+}
+function stockHint(text: string) {
+  const yes =
+    /(?:^|\s)(?:disponível|em estoque|pronta entrega)(?=\s|[.,;!]|$)/i.test(
+      text,
+    );
+  const no =
+    /indisponível|esgotad[ao]|sem estoque|não (?:está )?disponível/i.test(text);
+  return yes && no
+    ? "conflict"
+    : no
+      ? "indisponivel_anunciado"
+      : yes && !/\b(?:não|se|sob demanda)\b/i.test(text)
+        ? "anunciado"
+        : "sem_prova";
+}
 // Apply the same field-level checks to new provider rows and persisted observations.
 export function validateFields(r: Row, kind: string) {
   const fields = Object.keys(rowSchema.properties),
-    bad = "R1 · pesquisa · Observação fora do contrato";
+    bad = "Revalidação de ficha recusada";
   ensure(
     exact(r, fields) &&
       label(r.name) &&

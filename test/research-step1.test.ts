@@ -24,7 +24,7 @@ const observation = {
   price: "R$ 19,90",
   evidence: "Organizador Flex FX-2 Marca Exemplo Brasil em estoque R$ 19,90.",
 };
-function response(rows = [observation]) {
+function response(rows: any[] = [observation]) {
   const text = JSON.stringify({ observations: rows });
   const annotations = rows.map((r) => {
     const at = text.indexOf(JSON.stringify(r.evidence));
@@ -308,13 +308,8 @@ test("Etapa 1 · sessão contabiliza consumo prévio e mantém limite de quarent
 const atlas = { actor: "ATLAS", mode: "Pesquisa", kind: "web:nacionais-pod" };
 function batch(action = "search", bills = 2) {
   const supplier = {
-    ...observation,
-    name: "Fornecedor Exemplo",
     supplier: "Fornecedor Exemplo",
-    sku: null,
-    availability: "sem_prova",
-    price: null,
-    priceKind: "sem_preco",
+    origin:"nacional_declarado",
     evidence: "Fornecedor Exemplo oferece produção sob demanda no Brasil.",
   };
   const v: any = response([supplier]);
