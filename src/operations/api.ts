@@ -1,4 +1,5 @@
-import { guboRead, guboStatus, type GuboBindings } from "./gubo.ts";
+import { guboRead, guboStatus } from "./gubo.ts";
+import { flowStatus, guboFlow, type FlowBindings } from "./gubo-flow.ts";
 import { exercise } from "./exercise.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
@@ -10,7 +11,7 @@ import {
   ordersConfigured,
   type OrderBindings,
 } from "./orders-read.ts";
-type Env = Store & OrderBindings & GuboBindings;
+type Env = Store & OrderBindings & FlowBindings;
 const reply = (v: Row, status = 200) =>
   Response.json(v, {
     status,
@@ -24,6 +25,7 @@ export async function operations(
 ) {
   if (!owner || e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true")
     return reply({ error: "Checklist exclusivo do titular no QA." }, 403);
+  if (b?.op === "guboFlow") return guboFlow(e, b, owner, send);
   if (b?.op === "guboRead") return guboRead(e, b, owner, send);
   if (b?.op === "readOrders") return orderRead(e, b, owner, send);
   const { stmt, limit } = repo(e);
@@ -45,6 +47,7 @@ export async function operations(
         transaction: false,
         training: exercise(),
         gubo: guboStatus(e),
+        flow: await flowStatus(e),
         orderRead: {
           configured: ordersConfigured(e),
           current: null,

@@ -96,3 +96,8 @@
 
 .guboPanel {display:grid; gap:10px; min-width:0; overflow-wrap:anywhere;}
 .guboPanel p {margin:0;}
+.rehearsal {border: 1px solid #316254;}
+.rehearsal h3 {margin: 12px 0 0;}
+.rehearsal button {height: auto; min-height: 42px; white-space: normal; max-width: 100%; justify-self: start;}
+.guboRegions {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); gap: 10px;}
+.guboRegions > div {display: grid; gap: 8px; align-content: space-between; background: #101e28; border: 1px solid var(--edge); padding: 14px; border-radius: 12px;}

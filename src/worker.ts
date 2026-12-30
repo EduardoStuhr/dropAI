@@ -2,7 +2,7 @@ import { updateControl } from "./control.ts";
 import { desk } from "./desk/registry.ts";
 import { readiness } from "./readiness/api.ts";
 import { operations } from "./operations/api.ts";
-import type { GuboBindings } from "./operations/gubo.ts";
+import type { FlowBindings } from "./operations/gubo-flow.ts";
 import type { OrderBindings } from "./operations/orders-read.ts";
 import { editorial } from "./editorial/api.ts";
 import { atelier } from "./atelier/api.ts";
@@ -20,7 +20,7 @@ import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
 interface Env
-  extends Runtime, IdentityBindings, CJBindings, OrderBindings, GuboBindings {
+  extends Runtime, IdentityBindings, CJBindings, OrderBindings, FlowBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;

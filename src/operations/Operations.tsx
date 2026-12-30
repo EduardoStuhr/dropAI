@@ -1,4 +1,5 @@
 import { readNotice, readFailure } from "./read-stage";
+import { GuboFlowPanel } from "./GuboFlowPanel";
 import { GuboPanel } from "./GuboPanel";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -241,6 +242,14 @@ export function Operations({
       </section>
       {state?.gubo && (
         <GuboPanel status={state.gubo} api={api} paused={blocked} read={read} />
+      )}
+      {state?.flow && (
+        <GuboFlowPanel
+          flow={state.flow}
+          api={api}
+          blocked={blocked || read || busy}
+          refresh={load}
+        />
       )}
       {state?.training && (
         <section className="proc-training">

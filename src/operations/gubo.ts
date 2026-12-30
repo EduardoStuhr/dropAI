@@ -69,7 +69,7 @@ function safeStandardSku(v: Row) {
 }
 const cents = (x: unknown): x is number =>
   typeof x === "number" && Number.isSafeInteger(x) && x > 0 && x <= 100000000;
-async function body(res: Response) {
+export async function body(res: Response) {
   check(
     !res.redirected &&
       res.headers.get("Gubo-Modo") === "teste" &&
@@ -102,7 +102,7 @@ async function body(res: Response) {
 // Only fields required for test-mode verification and fixed catalog/freight
 // contract are parsed. Never return connection name, key suffix, raw body,
 // errors, IDs, custom bound SKU, links, arbitrary text, address or customer.
-function catalog(data: Row) {
+export function catalog(data: Row) {
   check(
     data.objeto === "lista" &&
       Array.isArray(data.dados) &&

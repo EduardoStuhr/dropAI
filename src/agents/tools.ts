@@ -1,3 +1,4 @@
+import { flowSignal, type SignalBindings } from "../operations/gubo-signal.ts";
 import { comparison } from "../desk/registry.ts";
 import { operationalBoundary } from "../operations/protocol.ts";
 import { creativeContext } from "../editorial/api.ts";
@@ -246,7 +247,7 @@ export function argumentsFor(call: Row, t: Row) {
   return { name, subject };
 }
 export async function handle(
-  e: Shop & Lab & { DB: D1Database },
+  e: Shop & Lab & SignalBindings,
   t: Row,
   call: Row,
 ) {
@@ -255,7 +256,19 @@ export async function handle(
   const operational =
     e.AGENT_ENV === "qa" && !laboratory(e) && t.input_policy === "live-v1";
   const operations = operational ? operationalBoundary(t.actor) : undefined;
-  const source = { tool: name, subject, ...(operations ? { operations } : {}) };
+  const signal =
+    operational &&
+    t.mode === "Assistida" &&
+    ["NEXUS", "TITAN", "APOLLO", "SENTINEL"].includes(t.actor) &&
+    /\bgubo\b/i.test(t.goal)
+      ? await flowSignal(e)
+      : null;
+  const source = {
+    tool: name,
+    subject,
+    ...(operations ? { operations } : {}),
+    ...(signal ? { sandboxCheck: signal } : {}),
+  };
   if (name === "bench") {
     const market =
       operational && t.mode === "Assistida" ? await comparison(e) : null;

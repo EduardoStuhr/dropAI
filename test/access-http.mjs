@@ -11,6 +11,7 @@ import { calendar } from "../src/marketing/plan.ts";
 import { pair, settings } from "./access-fixtures.mjs";
 import { fixture as orderFixture, graphql as orderGraphql } from "./order-read-fixture.ts";
 import { key as guboKey, guboTransport, command as guboCommand } from "./gubo-fixture.ts";
+import { command as flowCommand, flowFlags, labFlow } from "./gubo-flow-fixture.ts";
 import { recentOrders } from "../src/operations/orders-read.ts";
 import { nationalFixture } from "./desk-fixture.ts";
 
@@ -52,6 +53,7 @@ export async function accessHTTP(migrations) {
     reads = 0;
   const orderId=randomUUID(), orderSecret=randomUUID(), orderToken=randomUUID();
   let orderCalls=0;
+  const flowSecret=guboKey(), flow=labFlow(flowSecret);
   const guboSecret=guboKey(), gubo=guboTransport(guboSecret,{accented:true});
   const clean = (text) => {
     for (const s of [
@@ -60,7 +62,7 @@ export async function accessHTTP(migrations) {
       accessToken,
       refreshToken,
       extra,
-      env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret,
+      env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret, flowSecret,
     ])
       assert.ok(!text.includes(s));
   };
@@ -102,6 +104,7 @@ export async function accessHTTP(migrations) {
         SHOP_CLIENT_ID: randomUUID(),
         SHOP_SECRET: randomUUID(),
         SHOP_READ_ENABLED: "false",
+        ...flowFlags,GUBO_FLOW_TEST_KEY:flowSecret,
         GUBO_SANDBOX_ENABLED:"true",GUBO_SCOPE_CONFIRMED:"true",GUBO_TEST_API_KEY:guboSecret,
         SHOP_ORDERS_READ_ENABLED: "true",
         SHOP_ORDERS_PROTECTED_APPROVED: "true",
@@ -110,7 +113,7 @@ export async function accessHTTP(migrations) {
         SHOP_SCOPE_CONFIRMED: "true",
       },
       outboundService: async (req) => {
-        if(req.url.startsWith("https://api.gubo.com.br/v1/")) return gubo.mock(req);
+        if(req.url.startsWith("https://api.gubo.com.br/v1/")) return req.headers.get("authorization")==="Bearer "+flowSecret?flow.mock(req):gubo.mock(req);
         if(req.url === "https://isolated.myshopify.com/admin/oauth/access_token" && req.method==="POST"){
           const form=new URLSearchParams(await req.text());
           assert.equal(form.get("client_id"),orderId);
@@ -296,7 +299,7 @@ export async function accessHTTP(migrations) {
         for (const v of [
           jwt,
           env.ACCESS_OWNER_SUB,
-          env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret,
+          env.ACCESS_OWNER_EMAIL, orderId, orderSecret, orderToken, guboSecret, flowSecret,
           env.ACCESS_AUD,
           env.ACCESS_TEAM_DOMAIN,
         ])
@@ -1004,6 +1007,39 @@ export async function accessHTTP(migrations) {
       await blocked({...readOrders,id:randomUUID()});
       assert.equal(orderCalls,3);
       assert.equal(gubo.calls.length,3);
+      assert.equal(outbound,0);
+    });
+    await test("1.1 • Access + Admin + CSRF, duas chaves e ciclo de teste isolado HTTP/D1", async()=>{
+      const proc="/api/procedures", preview=flowCommand("preview",0);
+      assert.equal((await request(proc,"",session,preview)).status,403);
+      assert.equal((await request(proc,jwt,"",preview)).status,401);
+      assert.equal((await request(proc,jwt,session,preview,"https://example.invalid")).status,403);
+      assert.equal((await request(proc,jwt,session,preview)).status,409);
+      assert.equal(flow.calls.length,0);
+      const pause=value=>request("/api/control",jwt,session,{key:"paused",value});
+      assert.ok((await pause(false)).ok);
+      // Advance only the test throttle in this disposable D1. Keep revisions, reservations and ledger intact.
+      const once=async(body,status)=>{
+        await db.prepare("UPDATE records SET value=json_set(value,'$.next',0) WHERE name='qa/gubo/flow-v1'").run();
+        const r=await request(proc,jwt,session,body);
+        const text=await r.text();clean(text);assert.equal(r.status,status,JSON.parse(text).stage);
+        assert.doesNotMatch(text,/CANARY|ped_Synthetic|TESTE123|00000-400|12345678909/);
+        return JSON.parse(text);
+      };
+      assert.equal((await once(preview,200)).flow.price,3347);
+      await once(preview,409);
+      await once(flowCommand("quote",1,"N"),200);
+      const created=await once(flowCommand("create",2,null,3347),200);
+      assert.equal(created.flow.order.total,6337);
+      assert.equal((await once(flowCommand("pay",3,null,6337),409)).stage,"PENDING_202");
+      await once(flowCommand("pay",4,null,6337),409);
+      const polled=await once(flowCommand("poll",4),200);
+      assert.equal(polled.flow.order.state,"confirmado");
+      assert.equal(polled.flow.commercialEvidence,false);
+      assert.equal(flow.keys.length,2);
+      assert.equal(gubo.calls.length,3);
+      assert.ok((await pause(true)).ok);
+      await once(flowCommand("poll",5),409);
       assert.equal(outbound,0);
     });
     await test("11.8 • inteiros legados lidos sem escrita e convertidos pelo próximo controle",async()=>{

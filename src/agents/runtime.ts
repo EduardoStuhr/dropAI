@@ -41,6 +41,7 @@ export type Runtime = Lab &
   CJ & {
     cjVault?: Pick<ReturnType<typeof ownerCJ>, "status" | "change" | "variant">;
     DB: D1Database;
+    GUBO_FLOW_SHARE_ENABLED?: string;
     AI_ASSISTED_ENABLED?: string;
     AI_ROTATED?: string;
     AI_SPEND_CONFIRMED?: string;
@@ -549,6 +550,7 @@ export async function manual(
             {
               DB: e.DB,
               SHOP_DOMAIN: e.SHOP_DOMAIN,
+              GUBO_FLOW_SHARE_ENABLED: e.GUBO_FLOW_SHARE_ENABLED,
               AGENT_ENV: e.AGENT_ENV,
               testTransport: e.testTransport,
             },
@@ -557,6 +559,12 @@ export async function manual(
           );
         const output = await reread();
         const current = async () => {
+          if ("sandboxCheck" in output)
+            ensure(
+              JSON.stringify(output.sandboxCheck) ===
+                JSON.stringify((await reread()).sandboxCheck),
+              "Ensaio técnico alterado ou vencido",
+            );
           if (
             "validUntil" in output ||
             "exactSkuMatches" in output ||
