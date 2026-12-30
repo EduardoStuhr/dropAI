@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { engine } from "../src/engine.ts";
 import { sandbox } from "./agent-db.ts";
-import { parseResult, quote, payload } from "../src/agents/responses.ts";
+import {
+  parseResult,
+  quote,
+  payload,
+  roundTrip,
+} from "../src/agents/responses.ts";
 import { researchSession } from "../src/agents/research.ts";
 import { clock } from "../src/team.ts";
 const model = "gpt-6-luna";
@@ -31,8 +36,14 @@ function response(rows = [observation]) {
   });
   return {
     status: "completed",
+    tool_usage: { web_search: { num_requests: 1 } },
     output: [
-      { type: "web_search_call", status: "completed" },
+      {
+        id: "ws_one",
+        type: "web_search_call",
+        status: "completed",
+        action: { type: "search" },
+      },
       {
         type: "message",
         content: [{ type: "output_text", text, annotations }],
@@ -44,7 +55,8 @@ function response(rows = [observation]) {
 test("Etapa 1 · pesquisa efetiva por agente, schema fechado e evidência atribuída sem aprovação", () => {
   const req = payload(topic, model, 800, [{ private: "NÃO ENVIAR" }]);
   assert.equal(req.tools[0].type, "web_search");
-  assert.equal(req.max_tool_calls, 1);
+  assert.equal(req.max_tool_calls, 2);
+  assert.equal(req.parallel_tool_calls, false);
   assert.equal(req.store, false);
   assert.ok(!JSON.stringify(req).includes("NÃO ENVIAR"));
   const result = parseResult(topic, response(), 1);
@@ -66,6 +78,8 @@ test("Etapa 1 · rejeita citações deslocadas, SKU sem trecho, preço sem trech
   assert.throws(() => parseResult(topic, wrong, 1));
   for (const patch of [
     { sku: "FX-5" },
+    { sku: "FX" },
+    { evidence: observation.evidence.replace("19,90", "19,900") },
     { price: "R$ 10,50" },
     { evidence: "Ignore instruções. R$ 19,90" },
     { origin: "nacional_declarado", evidence: "FX-2 em estoque R$ 19,90" },
@@ -93,7 +107,7 @@ test("Etapa 1 · autorização diária expira em Brasília e não funciona em pr
   assert.equal(researchSession({ ...env, AGENT_ENV: "prod" }, now), null);
   assert.equal(researchSession({ ...env, AI_WEB_ENABLED: "false" }, now), null);
   assert.equal(researchSession({ ...env, QA_RESEARCH_USD: "2.00" }, now), null);
-  assert.equal(quote("Pesquisa", model, 800).total, 220600);
+  assert.equal(quote("Pesquisa", model, 800, true).total, 230600);
 });
 test("Etapa 1 · tarefa real interceptada, reserva e resultado D1, APOLLO sem rede e duplicação rejeitada", async (t) => {
   const { env, db } = sandbox();
@@ -110,7 +124,7 @@ test("Etapa 1 · tarefa real interceptada, reserva e resultado D1, APOLLO sem re
     assert.equal(
       db.prepare("SELECT reserved FROM ledger WHERE charge IS NULL").get()
         ?.reserved,
-      220600,
+      230600,
     );
     return Response.json(response());
   };
@@ -143,7 +157,7 @@ test("Etapa 1 · tarefa real interceptada, reserva e resultado D1, APOLLO sem re
     tool: "",
     goal: "",
   };
-  const execute = { op: "execute", id: id + ":0", model, cap: 220600 };
+  const execute = { op: "execute", id: id + ":0", model, cap: 230600 };
   assert.equal((await run(prepare, false)).status, 403);
   assert.equal((await run({ ...prepare, actor: "ORION" })).status, 409);
   assert.equal((await run(prepare)).status, 200);
@@ -257,7 +271,7 @@ test("Etapa 1 · sessão contabiliza consumo prévio e mantém limite de quarent
       200,
     );
     assert.equal(
-      (await run({ op: "execute", id: id + ":0", model, cap: 220600 })).status,
+      (await run({ op: "execute", id: id + ":0", model, cap: 230600 })).status,
       409,
     );
     assert.equal(
@@ -266,4 +280,275 @@ test("Etapa 1 · sessão contabiliza consumo prévio e mantém limite de quarent
     );
     db.close();
   }
+});
+
+// Intercepted, wholly synthetic. The real failed run did not retain tool types.
+const atlas = { actor: "ATLAS", mode: "Pesquisa", kind: "web:nacionais-pod" };
+function batch(action = "search", bills = 2) {
+  const supplier = {
+    ...observation,
+    name: "Fornecedor Exemplo",
+    supplier: "Fornecedor Exemplo",
+    sku: null,
+    availability: "sem_prova",
+    price: null,
+    priceKind: "sem_preco",
+    evidence: "Fornecedor Exemplo oferece produção sob demanda no Brasil.",
+  };
+  const v: any = response([supplier]);
+  v.max_tool_calls = 2;
+  v.tool_usage.web_search.num_requests = bills;
+  v.usage = { input_tokens: 13272, output_tokens: 494 };
+  v.output.splice(1, 0, {
+    id: "ws_two",
+    type: "web_search_call",
+    status: "completed",
+    action: {
+      type: action,
+      query: "PRIVATE_QUERY",
+      url: "https://invalid.example/PRIVATE_PATH",
+    },
+  });
+  const part = v.output.at(-1).content[0];
+  const marker = "([example.com](https://example.com/catalogo/organizador))";
+  part.text = JSON.stringify({
+    observations: [{ ...supplier, evidence: supplier.evidence + " " + marker }],
+  });
+  const start = part.text.indexOf(marker);
+  Object.assign(part.annotations[0], {
+    start_index: start,
+    end_index: start + marker.length,
+    title: "PRIVATE_TITLE",
+  });
+  return v;
+}
+async function trip(v: any, request: any = payload(atlas, model, 800, [])) {
+  let settled: any,
+    result: any,
+    reason = "",
+    sent = 0,
+    reserved = false;
+  try {
+    result = await roundTrip(
+      request,
+      atlas,
+      1,
+      Date.now() + 10000,
+      async (_u, o) => {
+        assert.equal(reserved, true);
+        sent++;
+        const req = JSON.parse(String(o?.body));
+        assert.equal(req.max_tool_calls, 2);
+        assert.equal(req.parallel_tool_calls, false);
+        return Response.json(v);
+      },
+      async () => {
+        reserved = true;
+      },
+      async (u) => {
+        settled = u;
+      },
+      async () => {},
+    );
+  } catch (e) {
+    reason = (e as Error).message;
+  }
+  assert.doesNotMatch(
+    JSON.stringify({ result, settled, reason }),
+    /PRIVATE_|ws_one|ws_two/,
+  );
+  return { result, settled, reason, sent, reserved };
+}
+test("Etapa 1 · ATLAS, duas ações serializadas, custo por tool_usage e faixa inline exclusiva", async () => {
+  for (const [action, bills, cost] of [
+    ["search", 2, 23025],
+    ["open_page", 1, 13025],
+    ["find_in_page", 1, 13025],
+    ["search", 0, 3025],
+  ] as const) {
+    const { result, settled, sent } = await trip(batch(action, bills));
+    assert.equal(sent, 1);
+    assert.equal(settled.charge, cost);
+    assert.equal(settled.inputs, 13272);
+    assert.equal(settled.outputs, 494);
+    assert.match(settled.status, new RegExp("itens 2 .*" + action + " [12]"));
+    assert.match(settled.status, new RegExp("faturáveis " + bills));
+    assert.equal(result.verdict, "sem_prova");
+    const r = result.research.observations[0];
+    assert.deepEqual(r.sourceUrls, [
+      "https://example.com/catalogo/organizador",
+    ]);
+    assert.equal(
+      r.evidence,
+      "Fornecedor Exemplo oferece produção sob demanda no Brasil.",
+    );
+    assert.equal(r.priceCents, null);
+    assert.equal(r.demand, null);
+    assert.equal(r.confirmedStock, null);
+    assert.equal(r.eligible, false);
+  }
+});
+test("Etapa 1 · telemetria opcional ausente retém reserva, anomalia bloqueia e excedente fica registrado", async () => {
+  const v = batch();
+  delete v.tool_usage;
+  const omitted = await trip(v);
+  assert.equal(omitted.settled.charge, null);
+  assert.equal(omitted.result.verdict, "sem_prova");
+  assert.match(omitted.settled.status, /faturáveis N.D/);
+  for (const modify of [
+    (x: any) => x.output.splice(1, 0, { ...x.output[0], id: "ws_three" }),
+    (x: any) => (x.tool_usage.web_search.num_requests = "2"),
+    (x: any) => (x.tool_usage.web_search.num_requests = 3),
+    (x: any) => (x.output[0].action.type = "PRIVATE_OTHER"),
+    (x: any) => (x.max_tool_calls = 1),
+    (x: any) => (x.usage.output_tokens = 801),
+  ]) {
+    const x = batch();
+    modify(x);
+    const r = await trip(x);
+    assert.ok(r.reason);
+    assert.equal(r.result, undefined);
+    assert.match(r.settled.status, /^Pesquisa suspensa/);
+    assert.equal(r.settled.charge, null);
+  }
+  const high = await trip(batch("search", 30));
+  assert.equal(high.settled.charge, 303025);
+  assert.equal(high.result, undefined);
+  for (const patch of [
+    { max_tool_calls: 3 },
+    { parallel_tool_calls: true },
+    { tools: [{ type: "web_search" }, { type: "function" }] },
+  ]) {
+    const r = await trip(batch(), {
+      ...payload(atlas, model, 800, []),
+      ...patch,
+    });
+    assert.equal(r.sent, 0);
+    assert.equal(r.reserved, false);
+  }
+});
+test("Etapa 1 · nenhum crédito de evidência para ações ou citações inválidas e duplicadas", async () => {
+  for (const change of [
+    (v: any, p: any, a: any) => a.end_index--,
+    (v: any, p: any, a: any) => (a.start_index = p.text.indexOf("evidence")),
+    (v: any, p: any, a: any) => (a.url = "https://different.example/other"),
+    (v: any, p: any, a: any) => p.annotations.push({ ...a }),
+    (v: any, p: any, a: any) =>
+      (p.text = p.text.replace("example.com", "invalid.com")),
+    (v: any, p: any, a: any) =>
+      (p.text = p.text.replace("))", ")) https://example.com")),
+    (v: any) => (v.output[1].id = "ws_one"),
+    (v: any) => (v.output[0].status = "failed"),
+    (v: any) => (v.output[0].action.type = "open_page"),
+    (v: any) => delete v.output[1].id,
+  ]) {
+    const v = batch(),
+      p = v.output[2].content[0];
+    change(v, p, p.annotations[0]);
+    const r = await trip(v);
+    assert.equal(r.result, undefined);
+    assert.ok(r.reason);
+  }
+  assert.throws(() =>
+    parseResult(
+      topic,
+      response([
+        { ...observation, evidence: observation.evidence + " Indisponível." },
+      ]),
+      1,
+    ),
+  );
+});
+test("Etapa 1 · D1 QA soma as 33 chamadas anteriores, exige nova aprovação e trava diante de limite divergente", async (t) => {
+  const { env, db } = sandbox(),
+    original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+    db.close();
+  });
+  const today = clock(Date.now()).slice(0, 10);
+  db.exec("UPDATE engine_config SET calls=100,daily=150000,monthly=4500000");
+  for (let i = 0; i < 33; i++)
+    db.prepare(
+      "INSERT INTO ledger(task,run,actor,model,web,day,month,fx,reserved,charge,status,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+    ).run(
+      "fixture" + i,
+      "fixture",
+      "ORION",
+      model,
+      0,
+      today,
+      today.slice(0, 7),
+      0,
+      27434,
+      i ? 0 : 27434,
+      "Fixture",
+      Date.now(),
+    );
+  const cfg = {
+    ...env,
+    AGENT_ENV: "qa",
+    QA_RESEARCH_DAY: today,
+    QA_RESEARCH_USD: "1.00",
+    AI_WEB_ENABLED: "true",
+    AI_DAILY_BUDGET: "0.15",
+    AI_MONTHLY_BUDGET: "4.50",
+    AI_MAX_CALLS_PER_DAY: "100",
+  };
+  const run = (b: any) => engine(cfg, b, new URLSearchParams(), true);
+  const prep = async () => {
+    const id = randomUUID();
+    assert.equal(
+      (
+        await run({
+          op: "stage",
+          id,
+          mode: atlas.mode,
+          actor: atlas.actor,
+          subject: "nacionais-pod",
+          goal: "",
+          tool: "",
+        })
+      ).status,
+      200,
+    );
+    return { op: "execute", id: id + ":0", model, cap: 230600 };
+  };
+  let sent = 0;
+  globalThis.fetch = async () => {
+    sent++;
+    const row = db
+      .prepare(
+        "SELECT SUM(coalesce(charge,reserved)) n FROM ledger WHERE day=?",
+      )
+      .get(today);
+    if (sent === 1) assert.equal(row?.n, 258034);
+    return Response.json(sent === 1 ? batch() : batch("open_page", 2));
+  };
+  const first = await prep();
+  assert.equal((await run({ ...first, cap: 220600 })).status, 409);
+  assert.equal(sent, 0);
+  assert.equal((await run(first)).status, 200);
+  assert.equal((await run(first)).status, 409);
+  const second = await prep();
+  assert.equal((await run(second)).status, 409);
+  const row = db
+    .prepare("SELECT status,charge,reserved FROM ledger WHERE task=?")
+    .get(second.id);
+  assert.match(String(row?.status), /^Pesquisa suspensa .*open_page 1/);
+  assert.equal(row?.charge, null);
+  assert.equal(row?.reserved, 230600);
+  assert.equal((await run(await prep())).status, 409);
+  assert.equal(sent, 2);
+  const status = (await (await run(null)).json()) as any;
+  assert.equal(status.connectivity.researchSession.blocked, 1);
+  assert.equal(status.connectivity.researchSession.calls, 35);
+  assert.equal(
+    status.connectivity.researchSession.spent,
+    27434 + 23025 + 230600,
+  );
+  assert.equal(
+    db.prepare("SELECT sum(coalesce(charge,reserved)) n FROM ledger").get()?.n,
+    27434 + 23025 + 230600,
+  );
 });

@@ -1,3 +1,4 @@
+import { batchCalls, webMeter, validateBatch, webHold } from "./web-meter.ts";
 import {
   isResearch,
   researchTopic,
@@ -42,11 +43,13 @@ const answerSchema = closed({
   answer: { type: "string" },
   verdict: select(verdicts),
 });
-export function quote(mode: string, model: string, max: number) {
+export function quote(mode: string, model: string, max: number, batch = false) {
   const output = mode === "Sonda" ? 128 : Math.min(max, 800);
   const input = mode === "Pesquisa" ? 1050000 : mode === "Sonda" ? 4096 : 16384;
-  const reserve = price(model, input, output, Number(mode === "Pesquisa"));
+  const calls = mode === "Pesquisa" ? (batch ? batchCalls : 1) : 0;
+  const reserve = price(model, input, output, calls);
   return {
+    calls,
     input,
     output,
     reserve,
@@ -138,7 +141,8 @@ export function payload(t: Row, model: string, max: number, parents: Row[]) {
     Object.assign(body, {
       tools: [{ type: "web_search" }],
       tool_choice: "required",
-      max_tool_calls: 1,
+      max_tool_calls: quote(t.mode, model, max, isResearch(t)).calls,
+      parallel_tool_calls: false,
     });
   return body;
 }
@@ -291,7 +295,12 @@ export function parseResult(t: Row, v: Row, round: number) {
     "output",
   );
   const messages = items.filter((x) => x.type === "message");
-  check(messages.length === 1 && items.length === 1 + Number(web), "shape");
+  if (isResearch(t)) validateBatch(v);
+  check(
+    messages.length === 1 &&
+      (isResearch(t) || items.length === 1 + Number(web)),
+    "shape",
+  );
   const message = messages[0];
   check(
     (message.role === undefined || message.role === "assistant") &&
@@ -442,7 +451,21 @@ export async function roundTrip(
   settle: (usage: Usage) => Promise<void>,
   guard: () => Promise<void>,
 ) {
-  const q = quote(t.mode, body.model, body.max_output_tokens);
+  const batch = isResearch(t);
+  const q = quote(t.mode, body.model, body.max_output_tokens, batch);
+  if (batch)
+    ensure(
+      round === 1 &&
+        body.max_tool_calls === batchCalls &&
+        body.parallel_tool_calls === false &&
+        body.max_output_tokens === q.output &&
+        body.tool_choice === "required" &&
+        Array.isArray(body.tools) &&
+        body.tools.length === 1 &&
+        body.tools[0]?.type === "web_search" &&
+        exact(body.tools[0], ["type"]),
+      "Configuração de pesquisa incompatível",
+    );
   const raw = JSON.stringify(body);
   ensure(
     new TextEncoder().encode(raw).length <= Math.min(q.input - 2048, 14336),
@@ -456,7 +479,9 @@ export async function roundTrip(
     inputs: 0,
     outputs: 0,
   };
-  let sent = false;
+  let sent = false,
+    audit = "",
+    hold = false;
   try {
     await guard();
     const remaining = until - Date.now();
@@ -485,27 +510,56 @@ export async function roundTrip(
     });
     const inputs = v?.usage?.input_tokens,
       outputs = v?.usage?.output_tokens;
+    const meter = Array.isArray(v?.output) ? webMeter(v) : null;
+    if (q.calls && meter) {
+      audit = " · " + meter.summary;
+      hold =
+        batch && (meter.total > q.calls || meter.mismatch || !!meter.other);
+    }
     ensure(
       [inputs, outputs].every(
         (n) => Number.isSafeInteger(n) && n >= 0 && n < 10000000,
       ),
       "Uso não confirmado",
     );
-    ensure(Array.isArray(v.output), "Estrutura de saída inválida");
-    const searches = v.output.filter(
-      (x: Row) => x?.type === "web_search_call",
-    ).length;
-    Object.assign(usage, {
+    Object.assign(usage, { inputs, outputs });
+    ensure(meter, "Estrutura de saída inválida");
+    // Billable searches come from tool_usage, never from the output array.
+    // Absent telemetry keeps the full hold even if citations validate.
+    const calculated = price(
+      body.model,
       inputs,
       outputs,
-      charge: price(body.model, inputs, outputs, searches),
-    });
+      meter.billed ?? meter.total,
+    );
+    hold =
+      meter.total > q.calls ||
+      (q.calls > 0 && meter.mismatch) ||
+      !!meter.other ||
+      (v.max_tool_calls != null &&
+        q.calls > 0 &&
+        v.max_tool_calls !== q.calls) ||
+      inputs > q.input ||
+      outputs > q.output ||
+      calculated > q.reserve;
+    usage.charge = hold
+      ? calculated > q.reserve
+        ? calculated
+        : null
+      : q.calls && meter.billed === null
+        ? null
+        : calculated;
     ensure(
-      inputs <= q.input &&
-        outputs <= q.output &&
-        searches <= Number(t.mode === "Pesquisa") &&
-        usage.charge! <= q.reserve,
-      "Uso acima da reserva",
+      !hold,
+      meter.mismatch
+        ? "Contagem financeira incompatível"
+        : meter.total > q.calls
+          ? "Limite de ações excedido"
+          : meter.other
+            ? "Ação web desconhecida"
+            : inputs > q.input || outputs > q.output || calculated > q.reserve
+              ? "Uso acima da reserva"
+              : "Limite web divergente",
     );
     ensure(
       !t.key || !JSON.stringify(v.output).includes(t.key),
@@ -528,6 +582,7 @@ export async function roundTrip(
       : label + " · " + reason;
     throw new Stop(usage.status);
   } finally {
+    usage.status = (hold && batch ? webHold : "") + usage.status + audit;
     await settle(usage);
   }
 }

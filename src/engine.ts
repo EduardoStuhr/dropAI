@@ -1,3 +1,4 @@
+import { webHold } from "./agents/web-meter.ts";
 import { live } from "./control.ts";
 import { operationalBoundary } from "./operations/protocol.ts";
 import { archive, archiveTask, laboratory, policy } from "./policy.ts";
@@ -422,7 +423,7 @@ function reservation(guided: boolean, second = false, research = false) {
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE run=?2)<=?15
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND model=?4)<=?16
  AND (?5=0 OR ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6 AND web=1)<=?17)
- ${research ? "AND ?5=1 AND ?6=?20 AND ?19=1000000 AND t.mode='Pesquisa' AND t.kind LIKE 'web:%' AND t.actor IN ('ATLAS','MERCURY','TITAN')" : ""}
+ ${research ? `AND ?5=1 AND ?6=?20 AND ?19=1000000 AND json_extract(c.value,'$.scheduled')=0 AND NOT EXISTS (SELECT 1 FROM ledger WHERE day=?6 AND web=1 AND status LIKE '${webHold}%') AND t.mode='Pesquisa' AND t.kind LIKE 'web:%' AND t.actor IN ('ATLAS','MERCURY','TITAN')` : ""}
  ${guided ? `AND t.lease>?10 AND t.approval=1 AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE task IN (?1,?1||':2'))<=?18` : ""}`;
 }
 export const reserveSQL = reservation(false);

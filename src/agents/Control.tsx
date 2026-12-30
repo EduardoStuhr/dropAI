@@ -296,11 +296,10 @@ function estimate(s: Row, actor: string, mode: string, subject = "") {
     op = s.ops.find((v: Row) => v.name === actor),
     l = s.limits;
   const model = mode === "Sonda" ? "gpt-6-luna" : op.model || l.defaultModel;
-  const cap = c.rates[model]?.[mode];
-  const session =
-    mode === "Pesquisa" && c.researchSubjects?.[subject]?.actor === actor
-      ? c.researchSession
-      : null;
+  const batch =
+    mode === "Pesquisa" && c.researchSubjects?.[subject]?.actor === actor;
+  const cap = batch ? c.batchRates?.[model] : c.rates[model]?.[mode];
+  const session = batch ? c.researchSession : null;
   const effective = session
     ? {
         ...l,
@@ -311,40 +310,50 @@ function estimate(s: Row, actor: string, mode: string, subject = "") {
         task: session.cap,
       }
     : l;
-  const reason = !Number.isSafeInteger(cap)
-    ? "Modelo indisponível"
-    : !c.authorized
-      ? "Titular não confirmado"
-      : !c.qa
-        ? "QA não autorizado"
-        : !op.enabled
-          ? "Perfil desativado"
-          : s.control.paused
-            ? "Pausa ativa"
-            : !c.ai.present
-              ? "Binding ausente"
-              : mode !== "Sonda" && !c.ai.assisted
-                ? "Modo assistido desativado"
-                : !c.ai.ready || s.control.level < 2
-                  ? "Verifique rotação, nível e custeio"
-                  : mode === "Sonda" && !c.ai.probe
-                    ? "Sonda já reservada"
-                    : mode === "Pesquisa" && (!l.search || effective.web < cap)
-                      ? "Pesquisa bloqueada"
-                      : !cap ||
-                          !Math.min(l.calls, s.config.calls) ||
-                          Math.min(
-                            l.monthly,
-                            effective.daily,
-                            effective.model,
-                            effective.run,
-                            effective.task,
-                            session ? session.cap : s.config.daily,
-                            s.config.monthly,
-                            session ? session.cap : op.cap,
-                          ) < cap
-                        ? "Teto insuficiente"
-                        : "";
+  const reason = session?.blocked
+    ? "Pesquisa suspensa após divergência. Reconciliar o consumo antes de outro ensaio."
+    : session &&
+        (session.calls >= Math.min(40, l.calls, s.config.calls) ||
+          session.spent + cap > session.cap)
+      ? "Cota diária insuficiente para reservar outro lote"
+      : batch &&
+          (!session || model !== "gpt-6-luna" || s.control.scheduled !== false)
+        ? "Exige sessão QA Luna vigente e agenda desligada"
+        : !Number.isSafeInteger(cap)
+          ? "Modelo indisponível"
+          : !c.authorized
+            ? "Titular não confirmado"
+            : !c.qa
+              ? "QA não autorizado"
+              : !op.enabled
+                ? "Perfil desativado"
+                : s.control.paused
+                  ? "Pausa ativa"
+                  : !c.ai.present
+                    ? "Binding ausente"
+                    : mode !== "Sonda" && !c.ai.assisted
+                      ? "Modo assistido desativado"
+                      : !c.ai.ready || s.control.level < 2
+                        ? "Verifique rotação, nível e custeio"
+                        : mode === "Sonda" && !c.ai.probe
+                          ? "Sonda já reservada"
+                          : mode === "Pesquisa" &&
+                              (!l.search || effective.web < cap)
+                            ? "Pesquisa bloqueada"
+                            : !cap ||
+                                !Math.min(l.calls, s.config.calls) ||
+                                Math.min(
+                                  l.monthly,
+                                  effective.daily,
+                                  effective.model,
+                                  effective.run,
+                                  effective.task,
+                                  session ? session.cap : s.config.daily,
+                                  s.config.monthly,
+                                  session ? session.cap : op.cap,
+                                ) < cap
+                              ? "Teto insuficiente"
+                              : "";
   return { model, cap, reason };
 }
 export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
@@ -422,12 +431,19 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
       )}
       {mode === "Pesquisa" && c.researchSubjects?.[subject] && (
         <small>
-          Até quatro observações por lote, uma busca pública e citações por
-          observação. Dados extraídos são não verificados.{" "}
+          Até quatro observações por lote, uma resposta com até duas ações web e
+          citações por observação. Dados extraídos são não verificados.{" "}
           {c.researchSession
             ? "Sessão temporária QA · até US$ 1 no dia BRT " +
-              c.researchSession.day
-            : "Teto padrão vigente."}
+              c.researchSession.day +
+              " · " +
+              c.researchSession.calls +
+              " de " +
+              Math.min(40, s.config.calls, s.limits.calls) +
+              " respostas · " +
+              usd(c.researchSession.spent) +
+              " contabilizados, incluindo reservas."
+            : "Sessão temporária inativa."}
         </small>
       )}
       {fixed ? (
@@ -502,7 +518,7 @@ export function Step({ s, t, act, off }: Row) {
         <p>
           1ª rodada · {usd(t.charge ?? t.reserved)}{" "}
           {t.charge == null ? "reservado" : "estimado pelo uso"} ·{" "}
-          {t.charge == null
+          {t.charge == null && !t.inputs && !t.outputs
             ? "uso N/D"
             : t.inputs + " / " + t.outputs + " tokens"}
           <small>{diagnosis(t.status)}</small>

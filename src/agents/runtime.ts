@@ -1,3 +1,4 @@
+import { webHold } from "./web-meter.ts";
 import {
   researchSubjects,
   researchTopic,
@@ -102,6 +103,14 @@ async function record(
 }
 export async function readiness(e: Runtime, authorized: boolean) {
   const { stmt } = repo(e);
+  const session = authorized ? researchSession(e) : null;
+  const tally = session
+    ? await stmt(
+        "SELECT count(*) calls, coalesce(sum(coalesce(charge,reserved)),0) spent, count(CASE WHEN web=1 AND status LIKE ? THEN 1 END) blocked FROM ledger WHERE day=?",
+        webHold + "%",
+        session.day,
+      ).first<Row>()
+    : null;
   const [checks, shop, cjUsed, probe, latest, rounds, researchTasks] =
     await Promise.all([
       stmt("SELECT * FROM provider_checks").all<Row>(),
@@ -146,9 +155,12 @@ export async function readiness(e: Runtime, authorized: boolean) {
     choices,
     descriptions,
     rates,
+    batchRates: Object.fromEntries(
+      models.map((m) => [m, quote("Pesquisa", m, l.output, true).total]),
+    ),
     researchSubjects,
     researchProgress: summarizeResearch(researchTasks.results),
-    researchSession: authorized ? researchSession(e) : null,
+    researchSession: session && tally ? { ...session, ...tally } : null,
     rounds: rounds.results,
     checks: checks.results.filter(
       (x) => laboratory(e) || x.origin === "Externo • QA",
@@ -412,6 +424,7 @@ export async function manual(
     const l = session
       ? {
           ...baseline,
+          calls: Math.min(40, baseline.calls),
           daily: session.cap,
           model: session.cap,
           run: session.cap,
@@ -472,7 +485,7 @@ export async function manual(
     ensure(operator, "Agente desativado");
     const model =
       t.mode === "Sonda" ? models[0] : operator.model || l.defaultModel;
-    const budget = quote(t.mode, model, l.output);
+    const budget = quote(t.mode, model, l.output, isResearch(t));
     const web = t.mode === "Pesquisa";
     ensure(b.model === model && b.cap === budget.total, "Teto ou modelo mudou");
     ensure(
@@ -497,6 +510,14 @@ export async function manual(
         ) >= b.cap,
       "Teto ou ferramenta bloqueada",
     );
+    if (isResearch(t))
+      ensure(
+        session &&
+          model === models[0] &&
+          control.scheduled === false &&
+          researchSession(e, now + 20000)?.day === session.day,
+        "Lote exige sessão QA Luna vigente e agenda desligada",
+      );
     const focused = t.kind === "bench:mesa" && source === "live-v1";
     const benchmark = focused ? await comparison(e) : null;
     if (focused)
@@ -553,7 +574,13 @@ export async function manual(
     const guard = async () => {
       if (session)
         ensure(
-          researchSession(e)?.day === session.day,
+          (await repo(e).get("control"))?.scheduled === false,
+          "Agenda deve permanecer desligada",
+        );
+      if (session)
+        ensure(
+          researchSession(e)?.day === session.day &&
+            researchSession(e, Date.now() + 20000)?.day === session.day,
           "Sessão de pesquisa expirada",
         );
       if (focused)

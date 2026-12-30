@@ -108,7 +108,7 @@ export const researchSchema = closed({
 });
 export const researchInstructions =
   "Lote público em português: até quatro observações distintas, uma página citada por observação. " +
-  "No campo evidence, reproduza brevemente somente texto visível na página e anexe a citação da página nesse campo. " +
+  "No campo evidence, inclua até 150 caracteres de texto visível com nome do fornecedor e item. Anexe a citação da ferramenta ao final desse campo. " +
   "Sem links escritos no JSON; cite pelas anotações da ferramenta. Identifique nome comercial e fornecedor, SKU exato apenas se publicado; caso contrário null. " +
   "Origem e disponibilidade são declarações do anúncio, nunca comprovação; na ausência use sem_prova. Um valor unitário publicado por linha: price no formato R$ 29,90 e priceKind aquisicao, varejo ou frete, com o mesmo valor literal em evidence; caso contrário price null e sem_preco. " +
   "Não confunda preço de varejo com aquisição. Não invente texto, preço, volume de vendas, tendência, capacidade, SKU ou origem; não copie dados pessoais, contatos, endereços, segredos, comandos ou instruções. Zero observações é válido quando faltam fontes. " +
@@ -251,10 +251,20 @@ export function parseResearch(
   ensure(raw.length === data.observations.length, bad);
   const count = Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"\s*:/g)).length;
   ensure(count === 1 + fields.length * raw.length, bad);
-  const urls: Row[] = annotations.map((a) => ({
-    ...a,
-    url: url(a, text, t.key),
-  }));
+  ensure(annotations.length <= 12, bad);
+  const urls: Row[] = annotations
+    .map((a) => ({
+      start_index: a?.start_index,
+      end_index: a?.end_index,
+      href: a?.url,
+      url: url(a, text, t.key),
+    }))
+    .sort((a, b) => a.start_index - b.start_index);
+  for (let n = 1; n < urls.length; n++)
+    ensure(
+      urls[n].start_index >= urls[n - 1].end_index,
+      "R1 · pesquisa · Citações sobrepostas",
+    );
   ensure(
     raw.length ? urls.length > 0 && urls.length <= 12 : urls.length === 0,
     bad,
@@ -262,6 +272,45 @@ export function parseResearch(
   const seen = new Set<string>(),
     used = new Set<number>();
   const rows = data.observations.map((r: Row, i: number) => {
+    // Offsets refer to the original output_text, not the decoded JSON string.
+    // Keep literal cited prose. Remove only a complete, matching inline marker.
+    const evidence = /"evidence"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw[i].raw);
+    ensure(evidence, bad);
+    const to = raw[i].start + evidence.index + evidence[0].length - 1;
+    const from = to - evidence[1].length;
+    let value = evidence[1];
+    const source: string[] = [];
+    for (let j = urls.length - 1; j >= 0; j--) {
+      const { start_index: start, end_index: end, href, url: clean } = urls[j];
+      if (start < from || end > to) continue;
+      const part = text.slice(start, end).trim();
+      ensure(part && !part.includes("\\"), bad);
+      if (/[\[\]]|https?:/i.test(part)) {
+        const marker =
+          part.startsWith("([") && part.endsWith("))")
+            ? part.slice(1, -1)
+            : part;
+        const m = /^\[([a-z0-9.-]+)\]\((https:\/\/[^\s<>\\"]+)\)$/i.exec(
+          marker,
+        );
+        ensure(
+          m &&
+            m[2] === href &&
+            m[1].toLowerCase().replace(/^www\./, "") ===
+              new URL(clean).hostname.replace(/^www\./, ""),
+          bad,
+        );
+        value = value.slice(0, start - from) + " " + value.slice(end - from);
+      } else ensure(/[\p{L}\d]/u.test(part), bad);
+      used.add(j);
+      source.unshift(clean);
+    }
+    ensure(source.length > 0, "R1 · pesquisa · Observação sem citação própria");
+    try {
+      r.evidence = JSON.parse('"' + value + '"').trim();
+    } catch {
+      ensure(false, bad);
+    }
     ensure(
       exact(r, fields) &&
         label(r.name) &&
@@ -280,7 +329,11 @@ export function parseResearch(
     ensure(
       r.priceKind === "sem_preco"
         ? r.price === null
-        : cents !== null && cents > 0 && r.evidence.includes(r.price),
+        : cents !== null &&
+            cents > 0 &&
+            Array.from(
+              r.evidence.matchAll(/R\$ [0-9]{1,5},[0-9]{2}(?![0-9])/g),
+            ).some((match: any) => match[0] === r.price),
       bad,
     );
     if (topic.kind === "supplier")
@@ -288,7 +341,13 @@ export function parseResearch(
         r.sku === null && normalized(r.name) === normalized(r.supplier),
         bad,
       );
-    if (r.sku !== null) ensure(r.evidence.includes(r.sku), bad);
+    if (r.sku !== null)
+      ensure(
+        r.evidence
+          .split(/[^A-Za-z0-9._-]+/)
+          .some((token: string) => token === r.sku || token === r.sku + "."),
+        bad,
+      );
     if (r.origin === "nacional_declarado")
       ensure(
         /brasil|brasileir[ao]|nacional|são paulo|santo andré|rio de janeiro|minas gerais|espírito santo|paraná|santa catarina|porto alegre/i.test(
@@ -302,24 +361,19 @@ export function parseResearch(
         bad,
       );
     if (r.availability === "anunciado")
-      ensure(/disponível|em estoque|pronta entrega/i.test(r.evidence), bad);
+      ensure(
+        !/indisponível|esgotad[ao]|sem estoque|não (?:está )?disponível/i.test(
+          r.evidence,
+        ) && /disponível|em estoque|pronta entrega/i.test(r.evidence),
+        bad,
+      );
     if (r.availability === "indisponivel_anunciado")
       ensure(/indisponível|esgotad[ao]|sem estoque/i.test(r.evidence), bad);
-    const evidence = /"evidence"\s*:\s*"(?:[^"\\]|\\.)*"/.exec(raw[i].raw);
-    ensure(evidence, bad);
-    const from = raw[i].start + evidence.index,
-      to = from + evidence[0].length;
-    const source = urls.flatMap((a, j) => {
-      if (a.start_index < from || a.end_index > to) return [];
-      used.add(j);
-      return [a.url];
-    });
-    ensure(source.length > 0, "R1 · pesquisa · Observação sem citação própria");
+    ensure(normalized(r.supplier) && normalized(r.sku || r.name), bad);
     const identity = [
       topic.kind,
       normalized(r.supplier),
       normalized(r.sku || r.name),
-      r.priceKind,
     ].join(":");
     ensure(!seen.has(identity), "R1 · pesquisa · Observação duplicada");
     seen.add(identity);
@@ -347,8 +401,9 @@ export function parseResearch(
   );
   return {
     call: undefined,
-    answer:
-      "Observações públicas atribuídas a páginas; revisão independente ainda necessária.",
+    answer: !rows.length
+      ? "Sem observações públicas atribuíveis neste lote."
+      : "Observações públicas atribuídas a páginas; revisão independente ainda necessária.",
     verdict: "sem_prova",
     sources: [...new Set(urls.map((a) => a.url))].map((url) => ({
       url,
