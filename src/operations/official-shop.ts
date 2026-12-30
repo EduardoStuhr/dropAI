@@ -162,6 +162,7 @@ export async function officialShopStatus(e: OfficialShop) {
     phase,
     gate: gate(e),
     scopesVerified: !!current,
+    observed: current ? status?.at : null,
     at: q.latest,
     until: current ? last.started + ttl : null,
     totals: current ? status?.totals : null,

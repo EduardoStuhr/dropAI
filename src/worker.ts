@@ -2,6 +2,7 @@ import {manualGubo,podStatus} from "./operations/official-pod.ts";
 import {officialShopStatus,readOfficialShop,type OfficialShop} from "./operations/official-shop.ts";
 import {store as officialStore} from "./operations/shop-snapshot.ts";
 import { primaryStatus, verifyPrimary } from "./agents/primary.ts";
+import { officialReview } from "./agents/official-review.ts";
 import { batchStatus, runBatch } from "./agents/sourcing.ts";
 import { productionHost, uniqueObject } from "./access.ts";
 import { pilot, pilotStatus, type PilotEnv } from "./agents/tavily.ts";
@@ -252,14 +253,16 @@ async function route(r: Request, e: Env) {
   if (official && path === "/api/engine") {
     if (!post) {
       const sourcing = await batchStatus(e);
+      const shop = await officialShopStatus(e);
+      const catalog = await podStatus({...e, PROD_SNAPSHOT_DOMAIN:officialStore},true);
       return json({
         official: true,
         control: await get("control"),
         pilot: await pilotStatus(e),
         sourcing,
         primary: await primaryStatus(e, sourcing),
-        shop: await officialShopStatus(e),
-        catalog: await podStatus({...e, PROD_SNAPSHOT_DOMAIN:officialStore},true),
+        shop, catalog,
+        review: officialReview(sourcing,catalog,shop),
       });
     }
     if (!(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))

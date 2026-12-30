@@ -78,6 +78,11 @@ export function publicPage(value: unknown): string | null {
   return u.origin + u.pathname;
 }
 const cues = {
+  // Exclusion signals only. Never persist the title or snippet.
+  software:
+    /\b(?:saas|erp|software|afflux|hoxus)\b|emiss[aã]o de notas? fiscais?|sistema fiscal/iu,
+  editorial:
+    /\b(?:blog|artigo|lista de fornecedores|melhores fornecedores)\b/iu,
   integration: /\b(?:API|integração|integrações|feed|documentação)\b/iu,
   catalog: /\b(?:produtos?|catálogo|variantes?)\b/iu,
   production: /sob demanda|print on demand/iu,
@@ -124,7 +129,13 @@ export function collect(rows: Row[], key: string) {
       continue;
     }
     const tags = Object.entries(cues)
-      .filter(([, re]) => re.test(text))
+      .filter(
+        ([k, re]) =>
+          re.test(text) ||
+          ((k === "software" || k === "editorial") &&
+            typeof x.title === "string" &&
+            re.test(x.title)),
+      )
       .map(([k]) => k);
     // One explicit code, also the exact path segment. Price only in the same
     // short literal pair, with no range, promo, installment, or second amount.

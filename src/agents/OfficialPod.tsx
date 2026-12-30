@@ -234,10 +234,6 @@ export function OfficialPod({ catalog: c, locked, act }: Row) {
           Integração §§ 7–8 e 10
         </a>
       </details>
-      <small>
-        APOLLO · Aquisição, custo entregue, taxas, devolução, CAC e margem N/D.
-        NEXUS · Sem demanda comprovada ou aprovação de finalista.
-      </small>
     </section>
   );
 }
