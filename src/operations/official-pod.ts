@@ -30,6 +30,13 @@ const confirmations = {
   pollFreight: "ONE_PENDING_READ",
 } as const;
 type Action = keyof typeof confirmations;
+// Keep the provider's exact spelling for the digest. Quote IDs have a separate contract.
+const connectionId = (s: unknown): s is string =>
+  typeof s === "string" &&
+  (/^con_[A-Za-z0-9]{8,48}$/.test(s) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      s,
+    ));
 const qid = (s: unknown): s is string =>
   typeof s === "string" && /^cot_[a-zA-Z0-9]{8,48}$/.test(s);
 const valid = (s: unknown): s is string =>
@@ -71,6 +78,8 @@ const stages = [
   "RESERVADO",
   "CONEXAO",
   "ESCOPO",
+  "CONEXAO_ID_FORMATO",
+  "CONEXAO_DIVERGENTE",
   "CATALOGO",
   "ENVIO",
   "POLL",
@@ -539,13 +548,14 @@ export async function manualGubo(
     const c = await guboBody(r, "producao");
     phase = "ESCOPO";
     verifyConnection(c, auth, read ? "catalogo:ler" : "fretes:cotar");
-    check(
-      !c.erro &&
-        typeof c.id === "string" &&
-        /^con_[A-Za-z0-9]{8,48}$/.test(c.id),
-    );
+    check(!c.erro);
+    phase = "CONEXAO_ID_FORMATO";
+    check(connectionId(c.id));
     const connection = await digest(c.id);
-    if (!read) check(connection === s.cat.connection);
+    if (!read) {
+      phase = "CONEXAO_DIVERGENTE";
+      check(connection === s.cat.connection);
+    }
     if (op === "quoteFreight") {
       phase = "LIMITE";
       const used = c.consumo_hoje?.cotacoes,
