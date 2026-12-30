@@ -16,6 +16,7 @@ const commercial = new Set(
     "organizadores organizador organizadora organizacao mala malas viagem viagens kit estojo cabos " +
     "eletronicos acessorios tecnologia celular suporte mesa escritorio home office casa utilidades pet pets " +
     "nossos servicos trabalhamos funciona sobre nos quem somos ajuda central perguntas frequentes faq " +
+    "documentacao integracao integracoes docs desenvolvedores feed feeds " +
     "pages page institucional informacoes atendimento index html htm php"
   ).split(" "),
 );
@@ -23,7 +24,7 @@ const bad =
   /(?:^|[-.])(user|login|admin|auth|cpf|cnpj|senha|email|secret|token|session|conta|private|clientes?|whatsapp|api|pix)(?:[-.]|$)/i;
 const code =
   /^(?=.{4,24}$)(?=.*[A-Z])(?=.*[0-9])[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){0,3}$/;
-function skuOk(s: string) {
+export function skuOk(s: string) {
   return (
     code.test(s) &&
     !/(?:\d.*){7}|^SK-|TVLY|GUBO-|KEY|PASS|TOKEN|SECRET|CPF|CNPJ|PIX|AUTH/.test(
@@ -77,6 +78,7 @@ export function publicPage(value: unknown): string | null {
   return u.origin + u.pathname;
 }
 const cues = {
+  integration: /\b(?:API|integração|integrações|feed|documentação)\b/iu,
   catalog: /\b(?:produtos?|catálogo|variantes?)\b/iu,
   production: /sob demanda|print on demand/iu,
   delivery: /\b(?:frete|envio|entrega)\b/iu,

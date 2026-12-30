@@ -1,3 +1,4 @@
+import { Primary } from "./Primary";
 import { useEffect, useRef, useState } from "react";
 import { Sourcing } from "./Sourcing";
 import { Pilot } from "./Pilot";
@@ -65,6 +66,7 @@ export function OfficialResearch({ data, act, pause, message, locked }: Row) {
       )}
       {message && <p role="status">{message}</p>}
       <Sourcing data={data.sourcing} act={act} locked={disabled} />
+      <Primary data={data.primary} act={act} locked={disabled} />
       <details>
         <summary>Recibo do piloto encerrado · histórico</summary>
         <Pilot status={pilot} locked={true} act={act} />
@@ -99,7 +101,17 @@ export function OfficialResearch({ data, act, pause, message, locked }: Row) {
                   : (v.cents / 100).toLocaleString("pt-BR", {
                       style: "currency",
                       currency: "BRL",
-                    })}
+                    })}{" "}
+                · Shopify DRAFT ·{" "}
+                {v.mapping?.until > Date.now()
+                  ? "SKU exato · quantidade no retrato " +
+                    v.mapping.quantity +
+                    " · " +
+                    new Date(v.mapping.at).toLocaleString("pt-BR", {
+                      timeZone: "America/Sao_Paulo",
+                    }) +
+                    " BRT"
+                  : "vínculo ou estoque N/D"}
               </p>
             ))}
           </>

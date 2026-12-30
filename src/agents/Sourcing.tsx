@@ -2,6 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import type { Row } from "../core";
 const when = (v: number) =>
   new Date(v).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
+const triage = {
+  REVISAR_API:
+    "Menção de API ou documentação · validar titularidade, escopo, custo e permissão",
+  REVISAR_CATALOGO:
+    "Indício de catálogo · conferir origem e direito de leitura",
+  SEM_VINCULO: "Origem e autorização pendentes",
+  REFERENCIA_EDITORIAL:
+    "Possível lista ou artigo · fora da seleção de fornecedores",
+  NO_GO_CUSTO_PERMISSAO:
+    "NO-GO · acesso contratado e automação sem permissão comprovada. Leitura bloqueada.",
+};
+const disposition = (s: Row) => s.triage as keyof typeof triage;
 function Source({ source: s }: { source: Row }) {
   const { evidence: v, ATLAS: a, MERCURY: m, TITAN: t, IRIS: i } = s;
   const mentions = [
@@ -19,6 +31,7 @@ function Source({ source: s }: { source: Row }) {
       <b>
         {v.rank} · {v.url}
       </b>
+      <p>{triage[disposition(s)]}</p>
       <p>
         ATLAS · {v.method} · {when(v.at)} BRT. Menções no índice:{" "}
         {mentions.join(", ") || "N/D"}.
@@ -154,9 +167,15 @@ export function Sourcing({ data: d, act, locked }: Row) {
             <p>Observações vencidas. Histórico preservado.</p>
           ) : (
             <ul>
-              {x.sources.map((s: Row) => (
-                <Source key={s.evidence.rank} source={s} />
-              ))}
+              {[...x.sources]
+                .sort(
+                  (a, b) =>
+                    Object.keys(triage).indexOf(disposition(a)) -
+                    Object.keys(triage).indexOf(disposition(b)),
+                )
+                .map((s: Row) => (
+                  <Source key={s.evidence.rank} source={s} />
+                ))}
             </ul>
           )}
         </details>
