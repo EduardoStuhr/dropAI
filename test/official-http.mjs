@@ -33,6 +33,8 @@ await test("52 • Worker oficial, Access, sessão, CAS e estoque local sem outr
   exercise(false, false, false, false, true));
 await test("52 • falha D1 durante promoção reverte recibo, páginas e ponteiro", () =>
   exercise(false, false, false, false, true, true));
+await test("56 • controle oficial 1→2→1 em D1 preserva pausa e agenda sem provedores", () =>
+  exercise(false, false, false, false, false, false, true));
 async function exercise(
   primary,
   restricted = false,
@@ -40,6 +42,7 @@ async function exercise(
   pod = false,
   shop = false,
   rollback = false,
+  levelOnly = false,
 ) {
   const connectionId = randomUUID(),
     lab = transport({
@@ -130,7 +133,8 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
         PROD_ACCESS_OWNER_SUB: env.ACCESS_OWNER_SUB,
         PROD_ACCESS_OWNER_EMAIL: env.ACCESS_OWNER_EMAIL,
         ADMIN_HASH: createHash("sha256").update(password).digest("hex"),
-        PROD_TAVILY_BATCH_ENABLED: primary || pod ? "false" : "true",
+        PROD_TAVILY_BATCH_ENABLED:
+          primary || pod || levelOnly ? "false" : "true",
         ...(pod ? lab.vars : {}),
         ...(shop ? reader.vars : {}),
         PROD_PRIMARY_READ_ENABLED: primary ? "true" : "false",
@@ -263,6 +267,11 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     }
     assert.equal((await call("/")).status, 200);
     assert.equal((await call(path, cmd)).status, 401);
+    if (levelOnly)
+      assert.equal(
+        (await call("/api/control", { key: "level", value: 2 })).status,
+        401,
+      );
     assert.equal((await call(path, consent())).status, 401);
     const login = await call("/api/login", { password });
     assert.equal(login.status, 200);
@@ -307,6 +316,59 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     const control = (key, value) => call("/api/control", { key, value });
     assert.equal((await control("scheduled", true)).status, 403);
     assert.equal((await control("level", 3)).status, 400);
+    if (levelOnly) {
+      const request = { key: "level", value: 2 };
+      assert.equal(first.level, 2);
+      assert.equal((await call("/api/control", request, "")).status, 403);
+      assert.equal(
+        (await call("/api/control", request, jwt, "https://invalid.test"))
+          .status,
+        403,
+      );
+      assert.equal((await control("level", "2")).status, 400);
+      assert.equal(
+        (await call("/api/control", { ...request, paused: false })).status,
+        403,
+      );
+      const stored = async () =>
+        JSON.parse(
+          await db
+            .prepare("SELECT value FROM records WHERE name='control'")
+            .first("value"),
+        );
+      const initial = await stored();
+      for (const level of [2, 1]) {
+        const reply = await control("level", level);
+        assert.equal(reply.status, 200);
+        assert.deepEqual(await reply.json(), { ok: true });
+        assert.deepEqual(await stored(), { ...initial, level });
+        assert.deepEqual((await state()).control, {
+          level,
+          paused: true,
+          scheduled: false,
+        });
+      }
+      await db.prepare("UPDATE sessions SET role='Leitura'").run();
+      assert.equal((await control("level", 2)).status, 403);
+      assert.deepEqual(await stored(), initial);
+      assert.equal(
+        await db
+          .prepare(
+            "SELECT count(*) n FROM activity WHERE task='Controle • level'",
+          )
+          .first("n"),
+        2,
+      );
+      assert.equal(
+        requests +
+          unexpected +
+          documents.length +
+          lab.calls.length +
+          reader.calls.length,
+        0,
+      );
+      return;
+    }
     assert.equal((await control("level", 2)).status, 200);
     assert.equal((await call(path, cmd)).status, 409);
     assert.equal((await control("paused", false)).status, 200);

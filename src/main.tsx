@@ -118,6 +118,9 @@ async function api(path: string, body?: any) {
     body
       ? {
           method: "POST",
+          ...(path === "control" && body.key === "level"
+            ? { redirect: "error" as const }
+            : {}),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }
@@ -558,6 +561,95 @@ const unavailable: Record<number, string> = {
   12: "Decisões comerciais anteriores estão isoladas. Revise propostas e execuções individualmente na Central de agentes.",
   16: "Pedidos não integrados. A permissão read_orders não faz parte do aplicativo. Quantidade e faturamento N/D.",
 };
+function OfficialLevel({
+  current,
+  maximum,
+  disabled,
+  save,
+  clear,
+}: {
+  current: number;
+  maximum: number;
+  disabled: boolean;
+  save: (level: number) => Promise<void>;
+  clear: () => void;
+}) {
+  const [draft, choose] = use(current);
+  const selector = React.useRef<HTMLSelectElement>(null);
+  const sending = React.useRef(false);
+  const levels = [1, 2].filter((n) => n <= maximum);
+  const locked = disabled || !levels.includes(current);
+  async function submit() {
+    const requested = draft;
+    if (
+      locked ||
+      sending.current ||
+      requested === current ||
+      !levels.includes(requested)
+    )
+      return;
+    sending.current = true;
+    choose(current);
+    try {
+      await save(requested);
+    } finally {
+      sending.current = false;
+    }
+  }
+  return (
+    <>
+      <label>
+        Nível de autonomia
+        <select
+          ref={selector}
+          disabled={locked}
+          value={draft}
+          onChange={(event) => {
+            const value = Number(event.currentTarget.value);
+            if (!locked && levels.includes(value)) {
+              clear();
+              choose(value);
+            }
+          }}
+        >
+          {levels.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      {draft !== current && (
+        <div role="group" aria-labelledby="level-change">
+          <p id="level-change" aria-live="polite">
+            Alterar do nível {current} para o nível {draft}? A pausa e a agenda
+            permanecem como estão.
+          </p>
+          <div className="row">
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                choose(current);
+                selector.current?.focus();
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={locked}
+              onClick={submit}
+            >
+              Confirmar alteração
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 function App() {
   const [hub, showHub] = use(() => location.hash === "#agentes");
   useEffect(() => {
@@ -597,9 +689,11 @@ function App() {
     window.scrollTo(0, 0);
   }
   async function action(path: string, body: Row = {}) {
+    const changingLevel =
+      state?.official && path === "control" && body.key === "level";
     B(true);
     E("");
-    N("");
+    N(changingLevel ? "Verificando a alteração de nível…" : "");
     try {
       const result = await api(path, body);
       if (path === "logout") {
@@ -609,7 +703,26 @@ function App() {
         return;
       }
 
-      await refresh();
+      const updated = await refresh();
+      if (changingLevel) {
+        if (
+          result?.ok !== true ||
+          updated.official !== true ||
+          updated.role !== "Admin" ||
+          !Number.isInteger(updated.level) ||
+          body.value > updated.level ||
+          updated.control?.invalidControl ||
+          updated.control?.level !== body.value
+        ) {
+          N("");
+          E(
+            "Alteração de nível não confirmada. Confira o nível retornado pelo servidor antes de prosseguir.",
+          );
+          return;
+        }
+        N(`Nível ${body.value} confirmado pelo servidor.`);
+        return;
+      }
       N(
         body.actor === "Shopify"
           ? result.replayed
@@ -622,6 +735,7 @@ function App() {
             : "Alteração confirmada",
       );
     } catch (e) {
+      if (changingLevel) N("");
       if (state) await refresh().catch(fail);
       fail(e as Error);
     } finally {
@@ -781,7 +895,15 @@ function App() {
           <div className="row">
             <button
               aria-label="Atualizar"
-              onClick={() => refresh().catch(fail)}
+              disabled={state.official && busy}
+              onClick={() => {
+                if (!state.official) return void refresh().catch(fail);
+                B(true);
+                N("");
+                refresh()
+                  .catch(fail)
+                  .finally(() => B(false));
+              }}
             >
               <RefreshCw size={15} />
             </button>
@@ -959,23 +1081,42 @@ function App() {
                 Perfil {role} · nível {control.level} de {state.level}. As
                 permissões externas dependem de autorização específica.
               </p>
-              <label>
-                Nível de autonomia{" "}
-                <select
-                  disabled={read || busy}
-                  value={control.level}
-                  onChange={(e) =>
-                    confirm("Confirmar alteração de nível?") &&
-                    ctrl("level", Number(e.target.value))
-                  }
-                >
-                  {[1, 2, 3]
-                    .filter((n) => n <= state.level)
-                    .map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                </select>
-              </label>
+              {state.official ? (
+                <OfficialLevel
+                  key={[
+                    control.level,
+                    state.level,
+                    role,
+                    control.invalidControl,
+                  ].join("/")}
+                  current={control.level}
+                  maximum={state.level}
+                  disabled={read || busy || !!control.invalidControl}
+                  clear={() => {
+                    E("");
+                    N("");
+                  }}
+                  save={(value) => ctrl("level", value)}
+                />
+              ) : (
+                <label>
+                  Nível de autonomia{" "}
+                  <select
+                    disabled={read || busy}
+                    value={control.level}
+                    onChange={(e) =>
+                      confirm("Confirmar alteração de nível?") &&
+                      ctrl("level", Number(e.target.value))
+                    }
+                  >
+                    {[1, 2, 3]
+                      .filter((n) => n <= state.level)
+                      .map((n) => (
+                        <option key={n}>{n}</option>
+                      ))}
+                  </select>
+                </label>
+              )}
               <p>
                 {state.official
                   ? "Somente pesquisa oficial. O nível 2 permite uma consulta confirmada, sem ativar a agenda."
