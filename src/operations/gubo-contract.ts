@@ -50,7 +50,7 @@ const service = (s: unknown) =>
   !/[0-9]{5}|sk-|gubo-live|gubo-test-.*[0-9]/.test(s);
 const sameCEP = (x: unknown, y: string) =>
   typeof x === "string" && (x === y || x === y.replace("-", ""));
-function item(v: Row, alias: string, order: boolean) {
+export function item(v: Row, alias: string, order: boolean) {
   check(Array.isArray(v.itens) && v.itens.length === 1);
   const i = v.itens[0];
   check(
@@ -130,6 +130,8 @@ export function quoteView(
     service: known.includes(hit.servico) ? hit.servico : "outro",
     cents: hit.preco_centavos,
     days: hit.prazo_total_dias_uteis,
+    productionDays: hit.prazo_producao_dias_uteis,
+    transitDays: hit.prazo_transporte_dias_uteis,
   };
 }
 

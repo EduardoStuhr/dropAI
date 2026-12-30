@@ -8,6 +8,11 @@ import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { pair, settings } from "./access-fixtures.mjs";
 import test from "node:test";
+import {
+  transport,
+  legacy as firstCatalog,
+  command as podCommand,
+} from "./pod-fixture.ts";
 import { approved } from "./primary-registry.fixture.ts";
 
 for (const primary of [false, true])
@@ -21,7 +26,15 @@ await test("50 • diretiva de privacidade da página impede retenção e repeti
   exercise(true, true));
 await test("50 • bundle oficial vazio veta leitura mesmo com gate ligado e confirmação válida", () =>
   exercise(true, false, true));
-async function exercise(primary, restricted = false, denyOnly = false) {
+await test("51 • release com autorização, CAS em D1, v1 imutável e transporte interceptado", () =>
+  exercise(false, false, false, true));
+async function exercise(
+  primary,
+  restricted = false,
+  denyOnly = false,
+  pod = false,
+) {
+  const lab = transport();
   const { release, stmts } = JSON.parse(
     execFileSync(
       "python3",
@@ -103,7 +116,8 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
         PROD_ACCESS_OWNER_SUB: env.ACCESS_OWNER_SUB,
         PROD_ACCESS_OWNER_EMAIL: env.ACCESS_OWNER_EMAIL,
         ADMIN_HASH: createHash("sha256").update(password).digest("hex"),
-        PROD_TAVILY_BATCH_ENABLED: primary ? "false" : "true",
+        PROD_TAVILY_BATCH_ENABLED: primary || pod ? "false" : "true",
+        ...(pod ? lab.vars : {}),
         PROD_PRIMARY_READ_ENABLED: primary ? "true" : "false",
         PROD_TAVILY_API_KEY: key,
         PROD_TAVILY_ACCOUNT_ATTESTATION:
@@ -116,6 +130,8 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
         SHOP_READ_ENABLED: "true",
       },
       outboundService: async (r) => {
+        if (pod && r.url.startsWith("https://api.gubo.com.br/v1/"))
+          return lab.mock(r);
         if (
           r.url === env.ACCESS_TEAM_DOMAIN + "/cdn-cgi/access/certs" &&
           r.method === "GET"
@@ -282,6 +298,56 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     assert.equal((await call(path, { ...cmd, query: "override" })).status, 409);
     assert.equal((await call(path, retired)).status, 403);
     assert.equal(requests, 0);
+    if (pod) {
+      const original = firstCatalog();
+      await db
+        .prepare("INSERT INTO records VALUES('production/gubo/catalog-v1',?)")
+        .bind(original)
+        .run();
+      const refresh = podCommand("renewCatalog", 0),
+        quote = podCommand("quoteFreight", 1);
+      assert.equal((await call(path, { op: "officialCatalog" })).status, 403);
+      assert.equal((await call(path, refresh, "")).status, 403);
+      assert.equal(
+        (await call(path, refresh, jwt, "https://example.invalid")).status,
+        403,
+      );
+      assert.equal((await call(path, quote)).status, 409);
+      assert.equal(lab.calls.length, 0);
+      const race = await Promise.all([
+        call(path, refresh),
+        call(path, podCommand("renewCatalog", 0)),
+      ]);
+      assert.deepEqual(race.map((x) => x.status).sort(), [200, 409]);
+      const view = async () => (await (await call(path)).json()).catalog;
+      assert.equal((await view()).freight.quote, true);
+      assert.equal((await control("paused", true)).status, 200);
+      assert.equal((await call(path, quote)).status, 409);
+      assert.equal((await control("paused", false)).status, 200);
+      const pair = await Promise.all([call(path, quote), call(path, quote)]);
+      assert.deepEqual(pair.map((x) => x.status).sort(), [200, 409]);
+      const x = await view();
+      assert.equal(x.revision, 2);
+      assert.equal(x.freight.result.days, 9);
+      assert.equal(x.APOLLO.margin, null);
+      assert.doesNotMatch(JSON.stringify(x), /PRIVATE|cot_|gubo_live_|con_LAB/);
+      assert.equal(
+        await db
+          .prepare(
+            "SELECT value FROM records WHERE name='production/gubo/catalog-v1'",
+          )
+          .first("value"),
+        original,
+      );
+      assert.deepEqual(lab.calls, [
+        "GET /conexao",
+        "GET /catalogo/variantes?limite=10",
+        "GET /conexao",
+        "POST /fretes/cotacoes",
+      ]);
+      assert.equal(unexpected + requests, 0);
+      return;
+    }
     if (primary) {
       const name = "production/research/tavily/v2/" + cmd.id;
       const entry = JSON.stringify({

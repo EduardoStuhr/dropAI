@@ -1,8 +1,5 @@
-import {
-  officialCatalog,
-  officialCatalogStatus,
-  type CatalogEnv,
-} from "./operations/official-catalog.ts";
+import {manualGubo,podStatus} from "./operations/official-pod.ts";
+import type {CatalogEnv} from "./operations/official-catalog.ts";
 import { primaryStatus, verifyPrimary } from "./agents/primary.ts";
 import { batchStatus, runBatch } from "./agents/sourcing.ts";
 import { productionHost } from "./access.ts";
@@ -258,15 +255,15 @@ async function route(r: Request, e: Env) {
         pilot: await pilotStatus(e),
         sourcing,
         primary: await primaryStatus(e, sourcing),
-        catalog: await officialCatalogStatus(e),
+        catalog: await podStatus(e),
       });
     }
     if (!(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
     if (b.op === "primaryRead") return verifyPrimary(e, b, access && titular);
     if (b.op === "tavilyBatch") return runBatch(e, b, access && titular);
-    if (b.op === "officialCatalog")
-      return officialCatalog(e, b, access && titular);
+    if (["renewCatalog","quoteFreight","pollFreight"].includes(b.op))
+      return manualGubo(e,b,access && titular);
     return fail("Ação indisponível nesta publicação", 403);
   }
   if (

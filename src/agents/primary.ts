@@ -11,6 +11,7 @@ import { parsePage, restricted, routeFacts } from "./primary-facts.ts";
 type Env = PilotEnv & {
   PROD_PRIMARY_READ_ENABLED?: string;
   PROD_GUBO_CATALOG_ENABLED?: string;
+  PROD_GUBO_FREIGHT_ENABLED?: string;
 };
 const armed = (e: Env) =>
   e.AGENT_ENV === "production" &&
@@ -19,7 +20,7 @@ const armed = (e: Env) =>
   e.PROD_PRIMARY_READ_ENABLED === "true" &&
   e.PROD_TAVILY_ENABLED === "false" &&
   e.PROD_TAVILY_BATCH_ENABLED === "false" &&
-  e.PROD_GUBO_CATALOG_ENABLED === "false";
+  e.PROD_GUBO_FREIGHT_ENABLED !== "true" && e.PROD_GUBO_CATALOG_ENABLED === "false";
 const prefix = "production/research/primary/v1/";
 const guard = (e: Env) =>
   condition(e) +

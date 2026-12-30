@@ -11,6 +11,23 @@ import { pathToFileURL } from "node:url";
 
 import { launchProjection } from "../src/editorial/launch.ts";
 import { screenVariants } from "../src/operations/variant-research.ts";
+test("51 • IRIS e guia distinguem os prazos do parceiro e a frequência do catálogo", () => {
+  for (const path of ["src/agents/OfficialPod.tsx", "GUBO-51.md"]) {
+    const text = readFileSync(path, "utf8").replace(/\s+/g, " ");
+    for (const clause of [
+      "Avaria de transporte ou falta de peças — até 7 dias corridos da entrega no destino",
+      "Defeito — até 30 dias da entrega no destino",
+      "Se a Gubo exigir a peça para análise, devolver em até 10 dias corridos da solicitação",
+      "A marca atende o cliente final e emite a nota fiscal de venda",
+      "https://gubo.com.br/termos?doc=termos-de-uso",
+      "sincronizar o catálogo uma vez por dia. Nunca consultar a cada pedido.",
+      "Uma atualização excepcional exige autorização específica para cotação.",
+      "Cinco minutos são o intervalo técnico mínimo entre tentativas",
+    ])
+      assert.ok(text.includes(clause), path + " • " + clause);
+  }
+});
+
 test("Triagem e agenda • confirmação, fluxo local e expiração", async () => {
   const result = await build({
     stdin: {
@@ -77,8 +94,8 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       window.confirm=()=>true;find("Triar e cotar").click();await tick();
       if(calls.length!==2||calls[1].confirmation!=="GUBO_REGIONAL_TEST_ONCE"||calls[1].scenario!=="NE"||!fits())return;
       const requests=[];
-      const production=(paused,level,allowed=true)=>flushSync(()=>root.render(<OfficialResearch
-        data={{primary:allowed?[{grant:"lab-only",phase:"PRONTO",enabled:true,rank:2,at:Date.now(),until:Date.now()+60000,excluded:3,receipt:"test-only",url:"https://example.invalid/",entity:"Laboratório"}]:[],control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"nacionais-pod",actor:"ATLAS",query:"fixture"}],history:[]},catalog:{phase:"DESLIGADO"}}}
+      const production=(paused,level,allowed=true,pod={phase:"DESLIGADO"})=>flushSync(()=>root.render(<OfficialResearch
+        data={{primary:allowed?[{grant:"lab-only",phase:"PRONTO",enabled:true,rank:2,at:Date.now(),until:Date.now()+60000,excluded:3,receipt:"test-only",url:"https://example.invalid/",entity:"Laboratório"}]:[],control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"nacionais-pod",actor:"ATLAS",query:"fixture"}],history:[]},catalog:pod}}
         act={async(op,b)=>{requests.push({op,...b})}} pause={()=>{}}/>));
       production(false,2,false);await tick();
       if(find("Verificar página")||!document.body.innerText.includes("Nenhuma rota autorizada")||!fits())return;
@@ -98,6 +115,22 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       window.confirm=()=>false;primary.click();if(requests.length!==1)return;
       window.confirm=()=>true;primary.click();primary.click();await tick();
       if(requests.length!==2||requests[1].op!=="primaryRead"||requests[1].rank!==2||requests[1].grant!=="lab-only"||requests[1].receipt!=="test-only"||requests[1].url||!fits())return;
+      const pod={revision:1,phase:"LIDO",at:Date.now(),until:Date.now()+300000,variants:[{sku:"LAB",boundSku:"LAB-B",available:true,cents:987}],freight:{phase:"SEM_COTACAO",quote:true,sku:"LAB",cep:"01310-100"}};
+      production(true,2,false,pod);await tick();
+      if(!find("Cotar frete").disabled)return;
+      production(false,2,false,pod);await tick();
+      const iris=Array.from(document.querySelectorAll("summary")).find(x=>x.innerText.includes("IRIS · Trocas"));
+      iris.click();await tick();
+      const terms=iris.parentElement.innerText;
+      if(!["7 dias corridos","30 dias da entrega","10 dias corridos","nota fiscal de venda"].every(t=>terms.includes(t))||!fits())return;
+      iris.click();
+      const quote=find("Cotar frete");quote.focus();
+      if(document.activeElement!==quote||!document.body.innerText.includes("LAB-B")||!fits())return;
+      window.confirm=()=>false;quote.click();if(requests.length!==2)return;
+      window.confirm=()=>true;quote.click();quote.click();await tick();
+      if(requests.length!==3||requests[2].op!=="quoteFreight"||requests[2].revision!==1||requests[2].sku||requests[2].cep)return;
+      production(false,2,false,{...pod,revision:2,freight:{...pod.freight,quote:false,poll:true,phase:"PENDENTE",retryAt:Date.now()+30000,deadline:Date.now()+60000}});await tick();
+      if(!find("Consultar cotação pendente").disabled||find("Cotar frete")||!fits())return;
       document.body.dataset.pass=String(window.innerWidth);
     }
     exercise();
