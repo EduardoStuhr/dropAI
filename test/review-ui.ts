@@ -13,6 +13,9 @@ export async function checkDelivery(result: Row) {
   const code = await build({
     stdin: {
       contents: `
+      import {DossierList} from "./src/agents/DossierList.tsx";
+      import {createElement} from "react";
+      export const fileMarkup = view => renderToStaticMarkup(createElement(DossierList,{view}));
       import {show} from "./src/Hub.tsx";
       import {renderToStaticMarkup} from "react-dom/server";
       export const render = data => renderToStaticMarkup(show(JSON.stringify(data)));
@@ -32,11 +35,44 @@ export async function checkDelivery(result: Row) {
         ");",
     },
   });
-  const { render } = await import(
+  const { render, fileMarkup } = await import(
     "data:text/javascript;base64," +
       Buffer.from(code.outputFiles[0].contents).toString("base64")
   );
   const html = render(result);
+  const files = fileMarkup({
+    offline: true,
+    total: 1,
+    asOf: 1,
+    held: 0,
+    cards: [
+      {
+        kind: "product",
+        name: "Fixture de teste",
+        supplier: "Laboratório",
+        sku: null,
+        revisions: 2,
+        conflicts: ["varejo"],
+        observations: [
+          {
+            actor: "MERCURY",
+            run: "offline",
+            at: 1,
+            until: 9000,
+            name: "Fixture de teste",
+            origin: "sem_prova",
+            availability: "sem_prova",
+            priceKind: "sem_preco",
+            cents: null,
+            hosts: ["example.invalid"],
+          },
+        ],
+      },
+    ],
+  });
+  assert.match(files, /Laboratório offline/);
+  assert.match(files, /Sem prova comercial/);
+  assert.doesNotMatch(files, /<(?:a |button|input|img|form)/);
   assert.match(html, /Regra determinística/);
   assert.match(html, /Evidência disponível/);
   assert.equal(html.match(/Recomendação/g)?.length, 4);
@@ -58,6 +94,7 @@ export async function checkDelivery(result: Row) {
       readFileSync("src/style.css", "utf8") +
       '</style><main class="hub"><div class="entry">' +
       html +
+      files +
       "</div></main>";
     writeFileSync(
       path,
@@ -74,6 +111,13 @@ export async function checkDelivery(result: Row) {
         if(!s.parentElement.open || !d.querySelector("pre").textContent.includes("anúncio nacional"))return;
         if(d.documentElement.scrollWidth>width || f.contentWindow.innerWidth!==width)return;
         s.click();
+        const folders=d.querySelectorAll(".research-files summary");
+        if(folders.length!==2)return;
+        for(const folder of folders){
+          folder.focus();if(d.activeElement!==folder)return;
+          folder.click();if(!folder.parentElement.open)return;
+        }
+        if(!d.querySelector(".research-files li").innerText.includes("Preço N/D"))return;
         const rows=[...d.querySelectorAll(".grounded li")];
         if(rows.length===4 && rows.every(x=>x.offsetHeight && x.querySelector(".suggestion").innerText.includes("Recomendação")) && d.documentElement.scrollWidth<=width)
           f.setAttribute("data-verified",width);
@@ -106,7 +150,7 @@ export async function checkDelivery(result: Row) {
         "Layout " + width,
       );
     console.log(
-      "11.9 • Chromium • 390/1440 • quatro verificações e evidências sem overflow",
+      "11.9 • Chromium • 390/1440 • quatro verificações e evidências sem overflow e fichas com foco",
       execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim(),
     );
   } finally {

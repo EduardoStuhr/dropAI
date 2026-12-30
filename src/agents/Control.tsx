@@ -1,3 +1,4 @@
+import { DossierList } from "./DossierList";
 import { useState } from "react";
 import {
   Activity,
@@ -420,9 +421,10 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
           </select>
         </label>
       )}
+      {mode === "Pesquisa" && c.dossiers && <DossierList view={c.dossiers} />}
       {mode === "Pesquisa" && c.researchProgress && (
         <small>
-          Triagem recente (até 200 lotes) · fornecedores indicados{" "}
+          Histórico (até 200 lotes, inclusive vencidos) · fornecedores indicados{" "}
           {c.researchProgress.suppliers}/10 · produtos indicados{" "}
           {c.researchProgress.products}/50 · SKU citado{" "}
           {c.researchProgress.exactSkuQuoted}. Nenhum finalista aprovado por

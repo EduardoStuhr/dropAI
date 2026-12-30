@@ -1,3 +1,4 @@
+import { batchSQL, checkedBatch, dossiers } from "./dossiers.ts";
 import { webHold } from "./web-meter.ts";
 import {
   researchSubjects,
@@ -125,7 +126,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
         "SELECT task,charge,reserved,inputs,outputs,status,model FROM ledger WHERE task LIKE '%:2' ORDER BY created DESC LIMIT 80",
       ).all<Row>(),
       stmt(
-        "SELECT actor,mode,kind,result FROM tasks WHERE state='Concluída' AND mode='Pesquisa' AND input_policy=? AND result IS NOT NULL ORDER BY updated DESC LIMIT 200",
+        batchSQL + " ORDER BY t.updated DESC,t.id DESC LIMIT 200",
         policy(e),
       ).all<Row>(),
     ]);
@@ -160,6 +161,10 @@ export async function readiness(e: Runtime, authorized: boolean) {
     ),
     researchSubjects,
     researchProgress: summarizeResearch(researchTasks.results),
+    dossiers:
+      authorized && qa(e)
+        ? dossiers(researchTasks.results, !!e.testTransport)
+        : null,
     researchSession: session && tally ? { ...session, ...tally } : null,
     rounds: rounds.results,
     checks: checks.results.filter(
@@ -372,16 +377,18 @@ export async function manual(
         "Revisão de pesquisa indisponível",
       );
       const input = await stmt(
-        "SELECT * FROM tasks WHERE id=? AND input_policy=? AND state='Concluída' AND mode='Pesquisa'",
-        b.sourceId,
+        batchSQL + " AND t.id=?",
         source,
+        b.sourceId,
       ).first<Row>();
       ensure(input && isResearch(input), "Origem da pesquisa ausente");
-      const observations = JSON.parse(input.result).research?.observations;
-      ensure(
-        Array.isArray(observations) && observations.length <= 4,
-        "Observações indisponíveis",
-      );
+      let observations: Row[];
+      try {
+        observations = checkedBatch(input, !!e.testTransport, now);
+      } catch {
+        throw new Stop("Lote expirado ou sem procedência íntegra");
+      }
+      ensure(observations.length > 0, "Nenhuma observação para revisão");
       const result = {
         answer:
           "APOLLO · análise local das lacunas. Sem cálculo de margem confirmada.",
@@ -397,6 +404,7 @@ export async function manual(
         `INSERT OR IGNORE INTO tasks(id,run,actor,sender,goal,kind,mode,priority,parents,created,due,deadline,state,updated,market,input_policy,result)
         SELECT ?,?,'APOLLO','Titular','Revisão de pesquisa pública','research:review','Local',2,'[]',?,?,?,'Concluída',?,'Brasil','${source}',?
         WHERE ${live} AND EXISTS(SELECT 1 FROM operators WHERE name='APOLLO' AND enabled)
+        AND EXISTS(SELECT 1 FROM tasks t JOIN ledger l ON t.id=l.task WHERE t.id=? AND t.result=? AND t.state='Concluída' AND t.input_policy=? AND l.status=?)
         AND NOT EXISTS(SELECT 1 FROM tasks WHERE input_policy=? AND kind='research:review' AND json_extract(result,'$.reviewOf')=?)`,
         id + ":0",
         id,
@@ -405,6 +413,10 @@ export async function manual(
         now + 3600000,
         now,
         JSON.stringify(result),
+        b.sourceId,
+        input.result,
+        source,
+        input.receipt,
         source,
         b.sourceId,
       ).run();

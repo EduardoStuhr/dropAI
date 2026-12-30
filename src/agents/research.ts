@@ -174,7 +174,16 @@ function url(a: Row, text: string, key?: string) {
       URL.canParse(a.url),
     "R1 · pesquisa · Citação inválida",
   );
-  const u = new URL(a.url);
+  return sourceURL(a.url, key);
+}
+export function sourceURL(value: string, key?: string) {
+  ensure(
+    typeof value === "string" &&
+      value.length < 600 &&
+      !risky(value) &&
+      URL.canParse(value),
+  );
+  const u = new URL(value);
   ensure(
     u.protocol === "https:" &&
       !u.username &&
@@ -311,65 +320,7 @@ export function parseResearch(
     } catch {
       ensure(false, bad);
     }
-    ensure(
-      exact(r, fields) &&
-        label(r.name) &&
-        label(r.supplier) &&
-        (r.sku === null || sku(r.sku)) &&
-        origin.includes(r.origin) &&
-        stock.includes(r.availability) &&
-        priceKinds.includes(r.priceKind) &&
-        typeof r.evidence === "string" &&
-        r.evidence.length <= 180 &&
-        r.evidence.length >= 8 &&
-        answerIssue(r.evidence) === null,
-      bad,
-    );
-    const cents = priceCents(r.price);
-    ensure(
-      r.priceKind === "sem_preco"
-        ? r.price === null
-        : cents !== null &&
-            cents > 0 &&
-            Array.from(
-              r.evidence.matchAll(/R\$ [0-9]{1,5},[0-9]{2}(?![0-9])/g),
-            ).some((match: any) => match[0] === r.price),
-      bad,
-    );
-    if (topic.kind === "supplier")
-      ensure(
-        r.sku === null && normalized(r.name) === normalized(r.supplier),
-        bad,
-      );
-    if (r.sku !== null)
-      ensure(
-        r.evidence
-          .split(/[^A-Za-z0-9._-]+/)
-          .some((token: string) => token === r.sku || token === r.sku + "."),
-        bad,
-      );
-    if (r.origin === "nacional_declarado")
-      ensure(
-        /brasil|brasileir[ao]|nacional|são paulo|santo andré|rio de janeiro|minas gerais|espírito santo|paraná|santa catarina|porto alegre/i.test(
-          r.evidence,
-        ),
-        bad,
-      );
-    if (r.origin === "importado_declarado")
-      ensure(
-        /importad[ao]|exterior|china|internacional/i.test(r.evidence),
-        bad,
-      );
-    if (r.availability === "anunciado")
-      ensure(
-        !/indisponível|esgotad[ao]|sem estoque|não (?:está )?disponível/i.test(
-          r.evidence,
-        ) && /disponível|em estoque|pronta entrega/i.test(r.evidence),
-        bad,
-      );
-    if (r.availability === "indisponivel_anunciado")
-      ensure(/indisponível|esgotad[ao]|sem estoque/i.test(r.evidence), bad);
-    ensure(normalized(r.supplier) && normalized(r.sku || r.name), bad);
+    const cents = validateFields(r, topic.kind);
     const identity = [
       topic.kind,
       normalized(r.supplier),
@@ -492,4 +443,68 @@ export function summarizeResearch(tasks: Row[]) {
     approved: 0,
     recentLimit: 200,
   };
+}
+
+// Apply the same field-level checks to new provider rows and persisted observations.
+export function validateFields(r: Row, kind: string) {
+  const fields = Object.keys(rowSchema.properties),
+    bad = "R1 · pesquisa · Observação fora do contrato";
+  ensure(
+    exact(r, fields) &&
+      label(r.name) &&
+      label(r.supplier) &&
+      (r.sku === null || sku(r.sku)) &&
+      origin.includes(r.origin) &&
+      stock.includes(r.availability) &&
+      priceKinds.includes(r.priceKind) &&
+      typeof r.evidence === "string" &&
+      r.evidence.length <= 180 &&
+      r.evidence.length >= 8 &&
+      answerIssue(r.evidence) === null,
+    bad,
+  );
+  const cents = priceCents(r.price);
+  ensure(
+    r.priceKind === "sem_preco"
+      ? r.price === null
+      : cents !== null &&
+          cents > 0 &&
+          Array.from(
+            r.evidence.matchAll(/R\$ [0-9]{1,5},[0-9]{2}(?![0-9])/g),
+          ).some((match: any) => match[0] === r.price),
+    bad,
+  );
+  if (kind === "supplier")
+    ensure(
+      r.sku === null && normalized(r.name) === normalized(r.supplier),
+      bad,
+    );
+  if (r.sku !== null)
+    ensure(
+      r.evidence
+        .split(/[^A-Za-z0-9._-]+/)
+        .some((token: string) => token === r.sku || token === r.sku + "."),
+      bad,
+    );
+  if (r.origin === "nacional_declarado")
+    ensure(
+      /brasil|brasileir[ao]|nacional|são paulo|santo andré|rio de janeiro|minas gerais|espírito santo|paraná|santa catarina|porto alegre/i.test(
+        r.evidence,
+      ),
+      bad,
+    );
+  if (r.origin === "importado_declarado")
+    ensure(/importad[ao]|exterior|china|internacional/i.test(r.evidence), bad);
+  if (r.availability === "anunciado")
+    ensure(
+      !/indisponível|esgotad[ao]|sem estoque|não (?:está )?disponível/i.test(
+        r.evidence,
+      ) && /disponível|em estoque|pronta entrega/i.test(r.evidence),
+      bad,
+    );
+  if (r.availability === "indisponivel_anunciado")
+    ensure(/indisponível|esgotad[ao]|sem estoque/i.test(r.evidence), bad);
+  ensure(normalized(r.supplier) && normalized(r.sku || r.name), bad);
+
+  return cents;
 }

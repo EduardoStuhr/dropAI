@@ -1,3 +1,4 @@
+import { checkedBatch, dossiers, batchSQL } from "../src/agents/dossiers.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -185,6 +186,27 @@ test("Etapa 1 · tarefa real interceptada, reserva e resultado D1, APOLLO sem re
     sourceId: id + ":0",
   };
   assert.equal((await run(review, false)).status, 403);
+  const before = (await (await run(null)).json()) as any;
+  assert.equal(before.connectivity.dossiers.total, 1);
+  assert.equal(before.connectivity.dossiers.offline, true);
+  assert.equal(before.connectivity.dossiers.cards[0].contributionCents, null);
+  assert.equal(
+    ((await (await run(null, false)).json()) as any).connectivity.dossiers,
+    null,
+  );
+  const tampered = structuredClone(saved);
+  tampered.research.observations[0].eligible = true;
+  const overwrite = db.prepare("UPDATE tasks SET result=? WHERE id=?");
+  overwrite.run(JSON.stringify(tampered), id + ":0");
+  assert.equal((await run(review)).status, 409);
+  assert.equal(
+    ((await (await run(null)).json()) as any).connectivity.dossiers.total,
+    0,
+  );
+  overwrite.run(record?.result!, id + ":0");
+  const connected = db.prepare(batchSQL).get("live-v1");
+  assert.ok(connected);
+  assert.throws(() => checkedBatch(connected, false));
   const reviewRes = await run(review);
   assert.equal(reviewRes.status, 200, await reviewRes.clone().text());
   assert.equal((await run({ ...review, id: randomUUID() })).status, 409);
@@ -551,4 +573,94 @@ test("Etapa 1 · D1 QA soma as 33 chamadas anteriores, exige nova aprovação e 
     db.prepare("SELECT sum(coalesce(charge,reserved)) n FROM ledger").get()?.n,
     27434 + 23025 + 230600,
   );
+});
+
+function offlineTask(item = observation, now = Date.now()) {
+  const run = randomUUID();
+  const r: any = parseResult(topic, response([item]), 1);
+  r.research.observations[0].observedAt = now;
+  r.sources[0].at = now;
+  return {
+    mode: topic.mode,
+    actor: topic.actor,
+    kind: topic.kind,
+    run,
+    id: run + ":0",
+    created: now - 30,
+    sent: now - 20,
+    updated: now,
+    inputs: 400,
+    outputs: 200,
+    model,
+    receipt:
+      "Resposta validada · itens 1 · search 1 · open_page 0 · find_in_page 0 · outros 0 · faturáveis 1",
+    result: JSON.stringify({
+      ...r,
+      model,
+      run,
+      origin: "Externo • QA",
+      skill: { actor: topic.actor, channel: "offline" },
+      observedAt: now,
+    }),
+  };
+}
+test("1.2 · fichas locais, vigência conservadora e lote inteiro em quarentena por incoerência", () => {
+  const now = Date.now(),
+    t = offlineTask(observation, now);
+  assert.equal(checkedBatch(t, true, now).length, 1);
+  assert.equal(dossiers([t], true, now + 86400000).total, 0);
+  assert.equal(dossiers([t], true, now - 1).total, 0);
+  assert.equal(dossiers([t], false, now).total, 0);
+  assert.equal(dossiers([{ ...t, receipt: "Falhou" }], true, now).total, 0);
+  for (const patch of [
+    { eligible: true },
+    { priceCents: 1 },
+    { demand: 0 },
+    { confirmedStock: 1 },
+    { sku: "FX-22" },
+    { sourceUrls: ["http://localhost"] },
+    { sourceUrls: ["https://different.example/x"] },
+    { status: "aprovado" },
+    { observedAt: now - 30 },
+    { name: "https://private.example" },
+    { newField: "fixture" },
+  ]) {
+    const r = JSON.parse(t.result);
+    Object.assign(r.research.observations[0], patch);
+    const invalid = { ...t, result: JSON.stringify(r) };
+    assert.throws(() => checkedBatch(invalid, true, now));
+    assert.equal(dossiers([invalid], true, now).held, 1);
+  }
+});
+test("1.2 · revisões com SKU exato, preços separados por tipo e conflito sem aprovação", () => {
+  const x = offlineTask(),
+    y = offlineTask({
+      ...observation,
+      price: "R$ 22,99",
+      evidence: observation.evidence.replace("19,90", "22,99"),
+    });
+  const z = offlineTask({
+    ...observation,
+    priceKind: "varejo",
+    price: "R$ 31,99",
+    evidence: observation.evidence.replace("19,90", "31,99"),
+  });
+  const a = offlineTask({
+    ...observation,
+    sku: "FX2",
+    evidence: observation.evidence.replace("FX-2", "FX2"),
+  });
+  const summary = dossiers([z, y, x, a], true);
+  assert.equal(summary.total, 2);
+  assert.deepEqual(summary.cards[0].conflicts, ["aquisicao"]);
+  assert.equal(summary.cards[0].revisions, 3);
+  assert.equal(summary.cards[0].eligible, false);
+  assert.equal(summary.cards[0].landedCents, null);
+  assert.equal(summary.cards[0].contributionCents, null);
+  assert.equal(summary.cards[0].stock, null);
+  assert.doesNotMatch(
+    JSON.stringify(summary),
+    /https:|catalogo\/organizador|em estoque/,
+  );
+  assert.deepEqual(dossiers([x, z], true).cards[0].conflicts, []);
 });
