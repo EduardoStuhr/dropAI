@@ -14,6 +14,7 @@ import {
 } from "./tavily-search.ts";
 import { collect, discards, projectEvidence } from "./index-evidence.ts";
 import { uuid } from "../sources/readers.ts";
+import { screening } from "./primary-policy.ts";
 import { researchSubjects } from "./research.ts";
 
 const prefix = "production/research/tavily/v2/";
@@ -22,17 +23,23 @@ const finiteId = (x: unknown): x is string =>
 const month = (at: number) => new Date(at).toISOString().slice(0, 7);
 const lifetime = 86400000;
 const cap = 30;
+// Keep the same IDs, monthly exclusions and single Basic request. A new query
+// recipe never reopens an earlier topic or reinterprets its recorded content.
+const industries: Record<string, string> = {
+  "nacionais-pod": "impressão sob demanda",
+  "nacionais-utilidades": "utilidades domésticas",
+  "nacionais-tech": "acessórios de mesa e tecnologia",
+  "nacionais-casa": "organização da casa",
+};
 const recipes = Object.entries(researchSubjects).map(([id, s]) => ({
   id,
   actor: s.actor,
   query:
-    s.label +
-    " " +
-    (s.kind === "product"
-      ? "catálogo SKU preço"
-      : s.actor === "TITAN"
-        ? "frete prazo troca"
-        : "catálogo atacado dropshipping"),
+    s.actor === "ATLAS"
+      ? `Fabricante nacional de ${industries[id]} catálogo próprio atacado documentação API integração envio direto Brasil`
+      : s.actor === "MERCURY"
+        ? `${s.label} fabricante catálogo oficial atacado SKU variante ficha técnica Brasil`
+        : s.label + " frete prazo troca",
 }));
 const allowed = (e: PilotEnv) =>
   condition(e) +
@@ -172,9 +179,19 @@ async function read(e: PilotEnv, now: number) {
       until: good ? x.at + lifetime : null,
       rejected: good ? x.rejected : null,
       sources: fresh
-        ? x.sources.map((s: Row) =>
-            projectEvidence(s, x.at, x.request_id, x.batch),
-          )
+        ? x.sources.map((s: Row) => {
+            const indexed = projectEvidence(s, x.at, x.request_id, x.batch);
+            const triage = screening(s);
+            if (
+              triage === "NO_GO_CUSTO_PERMISSAO" ||
+              triage === "REFERENCIA_EDITORIAL"
+            )
+              indexed.NEXUS.next = "Excluir da qualificação";
+            else if (triage === "REVISAR_API" || triage === "REVISAR_CATALOGO")
+              indexed.NEXUS.next =
+                "Validar titularidade da fonte, escopo, custo e permissão de leitura";
+            return { ...indexed, triage };
+          })
         : [],
     });
   }

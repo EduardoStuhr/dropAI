@@ -4,7 +4,9 @@ import { uuid } from "../sources/readers.ts";
 import { ensure, exact } from "./contracts.ts";
 import { condition, type PilotEnv } from "./tavily.ts";
 import { batchStatus } from "./sourcing.ts";
-import { root, parsePage, restricted, routeFacts } from "./primary-facts.ts";
+import { approved } from "./primary-registry.ts";
+import { grantFor, type Grant } from "./primary-policy.ts";
+import { parsePage, restricted, routeFacts } from "./primary-facts.ts";
 
 type Env = PilotEnv & {
   PROD_PRIMARY_READ_ENABLED?: string;
@@ -39,25 +41,33 @@ const deny = (status = 409) =>
     },
     { status },
   );
-// Only the existing, validated ATLAS projection is eligible. Never accept an
-// arbitrary domain, URL or query. Pin the immutable source bytes across awaits.
-async function candidate(e: Env, view: Row | null) {
-  const rows: Row[] =
-    view?.history?.filter(
-      (r: Row) => r.batch === "nacionais-pod" && r.sources.length,
-    ) ?? [];
-  if (rows.length !== 1) return null;
-  const row = rows[0];
-  const matches = row.sources.filter((s: Row) => s.evidence.url === root);
+// At most one reviewed route per receipt, in original index order.
+// The final POST repeats selection from D1, never from client-supplied evidence.
+function selected(row: Row) {
   if (
-    matches.length !== 1 ||
+    row.phase !== "CONCLUIDO" ||
     row.reason !== "OK" ||
+    !row.sources.length ||
+    row.until <= Date.now() ||
     new Set(row.sources.map((s: Row) => s.evidence.rank)).size !==
-      row.sources.length ||
-    row.until <= Date.now()
+      row.sources.length
   )
     return null;
-  const { receipt, rank, at } = matches[0].evidence;
+  for (const { evidence } of [...row.sources].sort(
+    (a, b) => a.evidence.rank - b.evidence.rank,
+  )) {
+    const route = grantFor(approved, evidence.url, row.batch);
+    if (route) return { route, evidence };
+  }
+  return null;
+}
+async function candidate(e: Env, row: Row) {
+  const picked = selected(row);
+  if (!picked) return null;
+  const {
+    route,
+    evidence: { receipt, rank, at, url },
+  } = picked;
   const { stmt } = repo(e);
   const raw = await stmt(
     "SELECT name,value FROM records WHERE name GLOB 'production/research/tavily/v2/*' AND json_extract(value,'$.request_id')=? LIMIT 2",
@@ -72,11 +82,14 @@ async function candidate(e: Env, view: Row | null) {
       v.phase === "CONCLUIDO" &&
       v.reason === "OK" &&
       v.credits === 1 &&
-      v.sources.some((s: Row) => s.rank === rank && s.url === root),
+      v.sources.some((s: Row) => s.rank === rank && s.url === url),
   );
   const digest = Array.from(
     new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify([value, route])),
+      ),
     ),
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
@@ -84,24 +97,36 @@ async function candidate(e: Env, view: Row | null) {
     name,
     value,
     digest,
+    route,
     slot: prefix + receipt,
     evidence: {
       receipt,
       rank,
-      url: root,
-      entity: "DropDrop",
+      url,
+      entity: route.entity,
+      batch: row.batch,
+      grant: route.id,
+      proof: route.proof,
       at,
-      until: row.until,
+      until: Math.min(row.until, Date.parse(route.until)),
       excluded: row.sources.length - 1,
     },
   };
 }
 export async function primaryStatus(e: Env, view: Row | null) {
-  const none = { phase: "SEM_FONTE_VIGENTE", enabled: false };
   if (e.AGENT_ENV !== "production" || e.PROD_ACCESS_AUTH_ENABLED !== "true")
-    return none;
+    return [];
+  const entries = [];
+  for (const row of view?.history ?? []) {
+    if (selected(row)) entries.push(await statusFor(e, row));
+  }
+  return entries;
+}
+async function statusFor(e: Env, row: Row) {
+  const none = { phase: "SEM_FONTE_VIGENTE", enabled: false };
+
   try {
-    const c = await candidate(e, view);
+    const c = await candidate(e, row);
     if (!c) return none;
     const { get, stmt } = repo(e),
       x = await get(c.slot);
@@ -119,8 +144,9 @@ export async function primaryStatus(e: Env, view: Row | null) {
         x.digest === c.digest &&
         x.receipt === c.evidence.receipt &&
         x.rank === c.evidence.rank &&
-        x.url === root &&
-        x.entity === "DropDrop" &&
+        x.url === c.evidence.url &&
+        x.grant === c.route.id &&
+        x.entity === c.route.entity &&
         stages.includes(x.phase) &&
         Number.isSafeInteger(x.started) &&
         x.started >= c.evidence.at &&
@@ -145,9 +171,9 @@ export async function primaryStatus(e: Env, view: Row | null) {
   }
 }
 
-// Restrictive subset for GET / only. No general path matching or crawler.
+// Restrictive subset. On non-root routes any nonempty Disallow blocks. No general path matching or crawler.
 // Unknown access rules, missing groups and prohibitions win over Allow.
-export function permitsRoot(raw: string) {
+export function permitsRoute(raw: string, path: string) {
   let group = false;
   for (const line of raw.split(/[\r\n]/)) {
     const rule = line.split("#", 1)[0].trim();
@@ -161,6 +187,7 @@ export function permitsRoot(raw: string) {
       group = true;
     } else if (k === "disallow" && v) {
       if (
+        path !== "/" ||
         !group ||
         !v.startsWith("/") ||
         /^\/\**\$?$/.test(v) ||
@@ -174,11 +201,12 @@ export function permitsRoot(raw: string) {
   return group;
 }
 async function loadPage(
+  route: Grant,
   robots: boolean,
   signal: AbortSignal,
   send: typeof fetch,
 ) {
-  const url = robots ? root + "robots.txt" : root,
+  const url = route.origin + (robots ? "/robots.txt" : route.path),
     mime = robots ? "text/plain" : "text/html";
   const r = await send(url, {
     method: "GET",
@@ -235,16 +263,26 @@ export async function verifyPrimary(
 ) {
   if (!owner || !armed(e)) return deny(403);
   if (
-    !exact(b, ["op", "id", "receipt", "rank", "confirmation"]) ||
+    !exact(b, ["op", "id", "receipt", "rank", "confirmation", "grant"]) ||
     b.op !== "primaryRead" ||
     typeof b.id !== "string" ||
     !uuid.test(b.id) ||
     b.confirmation !== "ONE_PUBLIC_PRIMARY_PERMITTED_ZERO_COST"
   )
     return deny();
-  const c = await candidate(e, await batchStatus(e));
-  if (!c || c.evidence.receipt !== b.receipt || c.evidence.rank !== b.rank)
+  const rows = (await batchStatus(e))?.history.filter(
+    (x: Row) => x.request_id === b.receipt,
+  );
+  if (rows?.length !== 1) return deny();
+  const c = await candidate(e, rows[0]);
+  if (
+    !c ||
+    c.route.id !== b.grant ||
+    c.evidence.receipt !== b.receipt ||
+    c.evidence.rank !== b.rank
+  )
     return deny();
+  const { route } = c;
   const { stmt } = repo(e),
     started = Date.now(),
     signal = AbortSignal.timeout(duration);
@@ -288,12 +326,12 @@ export async function verifyPrimary(
   try {
     await check();
     phase = "ROBOTS";
-    ensure(permitsRoot(await loadPage(true, signal, send)));
+    ensure(permitsRoute(await loadPage(route, true, signal, send), route.path));
     await check();
     phase = "PAGINA";
-    const html = await loadPage(false, signal, send);
+    const html = await loadPage(route, false, signal, send);
     phase = "CONTEUDO";
-    const facts = await parsePage(html);
+    const facts = await parsePage(html, route);
     await check();
     const observed = Date.now(),
       value = JSON.stringify({ ...base, observed, facts, phase: "LIDO" });

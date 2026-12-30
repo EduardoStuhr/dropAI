@@ -12,16 +12,40 @@ import {
 import { productionPin, legacySlot } from "../src/agents/tavily.ts";
 import { batchStatus } from "../src/agents/sourcing.ts";
 import {
-  primaryStatus,
-  verifyPrimary,
-  permitsRoot,
+  primaryStatus as officialStatus,
+  verifyPrimary as officialVerify,
+  permitsRoute,
 } from "../src/agents/primary.ts";
 import {
   cnpj,
-  extract,
-  root,
+  extract as declarations,
   routeFacts,
 } from "../src/agents/primary-facts.ts";
+import { registerHooks } from "node:module";
+import { grantFor, screening } from "../src/agents/primary-policy.ts";
+import { approved as officialMap } from "../src/agents/primary-registry.ts";
+import { approved } from "./primary-registry.fixture.ts";
+const hook = registerHooks({
+  resolve(specifier, context, next) {
+    if (
+      specifier === "./primary-registry.ts" &&
+      context.parentURL?.endsWith("/primary.ts?lab")
+    )
+      return {
+        shortCircuit: true,
+        url: new URL("./primary-registry.fixture.ts", import.meta.url).href,
+      };
+    return next(specifier, context);
+  },
+});
+const { verifyPrimary, primaryStatus } =
+  await import("../src/agents/primary.ts?lab");
+hook.deregister();
+const source = approved[0],
+  root = source.origin + "/";
+const extract = (flags: Set<string>, blocks: string[]) =>
+  declarations(flags, blocks, source);
+const permitsRoot = (s: string) => permitsRoute(s, "/");
 let escapes = 0;
 globalThis.fetch = async () => {
   escapes++;
@@ -48,6 +72,7 @@ function lab(t: any, url = root) {
     receipt: randomUUID(),
     id: randomUUID(),
     rank: 2,
+    grant: source.id,
     confirmation: "ONE_PUBLIC_PRIMARY_PERMITTED_ZERO_COST",
   };
   const at = Date.now(),
@@ -82,7 +107,8 @@ function lab(t: any, url = root) {
     rejected: { URL: 0, PRIVACY: 0, DUPLICATE: 0, CONTENT: 0 },
   };
   put.run(name, JSON.stringify(row));
-  const view = async () => primaryStatus(e, await batchStatus(e));
+  const view = async () =>
+    (await primaryStatus(e, await batchStatus(e)))[0] ?? { enabled: false };
   return { db, e, cmd, view, name, row };
 }
 const policy = "User-agent: *\nDisallow: /admin/";
@@ -101,7 +127,7 @@ test("50 • Receita, DV alfanumérico e numérico permanecem strings", () => {
 });
 const seller = {
   "@type": "Organization",
-  name: "DropDrop",
+  name: source.entity,
   url: root,
   taxID: "12ABC34501DE35",
 };
@@ -220,6 +246,7 @@ test("50 • confirmação vinculada ao lote, gates independentes, controle, esc
   for (const patch of [
     { url: root },
     { rank: 1 },
+    { grant: "forged" },
     { receipt: randomUUID() },
     { id: "other" },
     { confirmation: "yes" },
@@ -397,4 +424,129 @@ test("50 • Gubo live interceptada e DRAFT exato em D1, sem alias presumido nem
     );
     assert.equal(labG.calls.length, 2);
   }
+});
+
+test("50 • mapa real vazio, NO-GO independe de gate, confirmação ou SKU", async (t) => {
+  assert.deepEqual(officialMap, []);
+  for (const url of [
+    "https://dropdrop.com.br/",
+    "https://www.dropdrop.com.br/catalogo",
+    root,
+  ]) {
+    const { e, cmd, db, name } = lab(t, url);
+    const before = db
+      .prepare("SELECT value FROM records WHERE name=?")
+      .get(name);
+    const index = await batchStatus(e);
+    const item = index!.history[0].sources[0];
+    if (url !== root) {
+      assert.equal(item.triage, "NO_GO_CUSTO_PERMISSAO");
+      assert.equal(item.NEXUS.next, "Excluir da qualificação");
+      const u = new URL(url);
+      assert.equal(
+        grantFor(
+          [
+            {
+              ...source,
+              origin: u.origin,
+              path: u.pathname as "/",
+              proof: u.origin + "/termo",
+            },
+          ],
+          url,
+          "nacionais-pod",
+        ),
+        null,
+      );
+    }
+    assert.deepEqual(await officialStatus(e, index), []);
+    assert.equal((await officialVerify(e, cmd, true)).status, 409);
+    assert.deepEqual(
+      db.prepare("SELECT value FROM records WHERE name=?").get(name),
+      before,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) n FROM records WHERE name GLOB 'production/research/primary/*'",
+        )
+        .get()?.n,
+      0,
+    );
+  }
+  assert.equal(
+    screening({
+      url: "https://hub.dropdrop.com.br/plans",
+      tags: ["integration"],
+    }),
+    "NO_GO_CUSTO_PERMISSAO",
+  );
+});
+test("50 • escopo por rota, evidência, custo, vigência e revogação da autorização", () => {
+  const now = Date.now();
+  assert.equal(grantFor(approved, root, "produtos-mesa"), source);
+  assert.equal(grantFor(approved, root, "produtos-pet"), null);
+  assert.equal(grantFor(approved, root + "catalogo", "produtos-mesa"), null);
+  assert.equal(grantFor(approved, root + "?sku=LAB-31", "produtos-mesa"), null);
+  assert.equal(
+    grantFor([...approved, ...approved], root, "produtos-mesa"),
+    null,
+  );
+  assert.equal(grantFor([], root, "produtos-mesa"), null);
+  assert.equal(permitsRoute(policy, "/catalogo"), false);
+  for (const invalid of [
+    { permission: "MANUAL" },
+    { proof: "" },
+    { proof: "https://example.invalid/terms" },
+    { proof: root + "termo?token=x" },
+    { cost: 1 },
+    { method: "POST" },
+    { topics: [] },
+    { path: "/*" },
+    { reviewed: new Date(now + 60000).toISOString() },
+    { until: new Date(now).toISOString() },
+    { until: new Date(now + 32 * 86400000).toISOString() },
+    { until: "bad" },
+    { redirect: root },
+  ]) {
+    assert.equal(
+      grantFor([{ ...source, ...invalid } as any], root, "produtos-mesa", now),
+      null,
+    );
+  }
+  const alt = {
+    ...source,
+    id: "lab-catalog",
+    entity: "Outra",
+    origin: "https://outro-laboratorio.com.br",
+    path: "/catalogo" as const,
+    proof: "https://outro-laboratorio.com.br/termos",
+  };
+  assert.equal(
+    grantFor([...approved, alt], alt.origin + alt.path, "produtos-mesa"),
+    alt,
+  );
+  assert.equal(declarations(new Set(), [block(product)], alt).listing, null);
+});
+test("50 • lote MERCURY admite somente rota com autorização no laboratório, sem fallback de artigo", async (t) => {
+  const { e, db, name, row, cmd, view } = lab(t);
+  row.batch = "produtos-mesa";
+  row.sources.unshift({
+    url: root + "blog",
+    rank: 1,
+    tags: ["catalog"] as any,
+    sku: null,
+    cents: null,
+  });
+  db.prepare("UPDATE records SET value=? WHERE name=?").run(
+    JSON.stringify(row),
+    name,
+  );
+  assert.equal((await view()).rank, 2);
+  assert.equal((await view()).grant, source.id);
+  assert.equal((await view()).batch, "produtos-mesa");
+  assert.equal((await verifyPrimary(e, { ...cmd, rank: 1 }, true)).status, 409);
+  const status = await batchStatus(e);
+  assert.equal(status?.history[0].sources[0].triage, "REFERENCIA_EDITORIAL");
+  assert.equal(status?.history[0].sources[0].NEXUS.shortlisted, false);
 });

@@ -3,7 +3,19 @@ import type { Row } from "../core";
 const when = (v: number) =>
   new Date(v).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) +
   " BRT";
-export function Primary({ data: d, act, locked }: Row) {
+export function Primary({ data, act, locked }: Row) {
+  if (!Array.isArray(data) || !data.length)
+    return (
+      <p>
+        Nenhuma rota autorizada com observação vigente. A triagem do índice
+        continua disponível sem visitar os sites.
+      </p>
+    );
+  return data.map((d) => (
+    <ReadPermission key={d.receipt} data={d} act={act} locked={locked} />
+  ));
+}
+function ReadPermission({ data: d, act, locked }: Row) {
   const busy = useRef(false);
   const [now, tick] = useState(Date.now);
   useEffect(() => {
@@ -41,6 +53,7 @@ export function Primary({ data: d, act, locked }: Row) {
         id: crypto.randomUUID(),
         receipt: d.receipt,
         rank: d.rank,
+        grant: d.grant,
         confirmation: "ONE_PUBLIC_PRIMARY_PERMITTED_ZERO_COST",
       });
     } finally {
@@ -57,9 +70,10 @@ export function Primary({ data: d, act, locked }: Row) {
       {current && (
         <>
           <p>
-            ATLAS · {d.entity} · candidata {d.url} · posição {d.rank} · recibo{" "}
-            {d.receipt} · {when(d.at)} · validade até {when(d.until)} ·{" "}
-            {d.excluded} outras fontes fora do escopo.
+            {d.batch} · {d.entity} · candidata {d.url} · posição {d.rank} ·
+            recibo {d.receipt} · {when(d.at)} · validade até {when(d.until)} ·{" "}
+            {d.excluded} outras fontes fora do escopo. Permissão {d.grant} ·{" "}
+            {d.proof}
           </p>
           {d.enabled && (
             <button disabled={locked} onClick={check}>
@@ -75,7 +89,7 @@ export function Primary({ data: d, act, locked }: Row) {
               </p>
               <p>
                 SENTINEL · Identidade declarada{" "}
-                {r.SENTINEL.identityDeclared ? "DropDrop" : "N/D"} · CNPJ com
+                {r.SENTINEL.identityDeclared ? d.entity : "N/D"} · CNPJ com
                 dígitos válidos {r.SENTINEL.cnpj ?? "N/D"} · Cadastro N/D.{" "}
                 {r.SENTINEL.ambiguous && "Dados ambíguos."}
               </p>

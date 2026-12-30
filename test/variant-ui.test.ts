@@ -77,9 +77,11 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       window.confirm=()=>true;find("Triar e cotar").click();await tick();
       if(calls.length!==2||calls[1].confirmation!=="GUBO_REGIONAL_TEST_ONCE"||calls[1].scenario!=="NE"||!fits())return;
       const requests=[];
-      const production=(paused,level)=>flushSync(()=>root.render(<OfficialResearch
-        data={{primary:{phase:"PRONTO",enabled:true,rank:2,at:Date.now(),until:Date.now()+60000,excluded:3,receipt:"test-only",url:"https://example.invalid/",entity:"Laboratório"},control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"nacionais-pod",actor:"ATLAS",query:"fixture"}],history:[]},catalog:{phase:"DESLIGADO"}}}
+      const production=(paused,level,allowed=true)=>flushSync(()=>root.render(<OfficialResearch
+        data={{primary:allowed?[{grant:"lab-only",phase:"PRONTO",enabled:true,rank:2,at:Date.now(),until:Date.now()+60000,excluded:3,receipt:"test-only",url:"https://example.invalid/",entity:"Laboratório"}]:[],control:{paused,scheduled:false,level},pilot:{phase:"INVALIDO",enabled:false},sourcing:{cycle:"2026-12",pilot:1,held:1,reported:1,cap:30,revision:0,status:"PRONTO",options:[{id:"nacionais-pod",actor:"ATLAS",query:"fixture"}],history:[]},catalog:{phase:"DESLIGADO"}}}
         act={async(op,b)=>{requests.push({op,...b})}} pause={()=>{}}/>));
+      production(false,2,false);await tick();
+      if(find("Verificar página")||!document.body.innerText.includes("Nenhuma rota autorizada")||!fits())return;
       production(true,2);await tick();
       if(!find("Verificar página").disabled||!find("Confirmar lote").disabled||find("Consultar catálogo oficial")||!fits())return;
       production(false,1);await tick();if(!find("Confirmar lote").disabled)return;
@@ -95,7 +97,7 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       primary.focus();if(document.activeElement!==primary)return;
       window.confirm=()=>false;primary.click();if(requests.length!==1)return;
       window.confirm=()=>true;primary.click();primary.click();await tick();
-      if(requests.length!==2||requests[1].op!=="primaryRead"||requests[1].rank!==2||requests[1].receipt!=="test-only"||requests[1].url||!fits())return;
+      if(requests.length!==2||requests[1].op!=="primaryRead"||requests[1].rank!==2||requests[1].grant!=="lab-only"||requests[1].receipt!=="test-only"||requests[1].url||!fits())return;
       document.body.dataset.pass=String(window.innerWidth);
     }
     exercise();

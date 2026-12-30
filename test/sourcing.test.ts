@@ -454,3 +454,59 @@ test("49 • vínculo negado após desabilitar leitor, sem apagar a trilha", asy
   assert.equal(s?.reported, 2);
   assert.equal(s?.status, "BLOQUEADO");
 });
+
+test("50 • lotes Basic inalterados em quantidade, foco documental e triagem local sem visita", async (t) => {
+  const { e, b, send, db } = setup(t);
+  const before = await batchStatus(e);
+  assert.equal(before?.options.length, 13);
+  for (const r of before!.options) {
+    assert.ok(r.query.length <= 200 && !r.query.includes("undefined"));
+    if (r.actor === "ATLAS")
+      assert.match(r.query, /catálogo próprio.*documentação API/);
+    if (r.actor === "MERCURY")
+      assert.match(r.query, /catálogo oficial.*SKU variante/);
+  }
+  const hit = (path: string, content: string) => ({
+    url: site + path,
+    content,
+  });
+  const res = await runBatch(
+    e,
+    { ...b, batch: "nacionais-tech" },
+    true,
+    send({
+      results: [
+        hit("/blog/fornecedores", "melhores catálogos com API"),
+        hit("/documentacao", "integração por API"),
+        hit("/catalogo", "produto em catálogo"),
+        hit("/", "envio nacional"),
+      ],
+    }),
+  );
+  assert.equal(res.status, 200);
+  const v = await batchStatus(e);
+  assert.equal(v?.held, 2);
+  assert.ok(!v?.options.some((x) => x.id === "nacionais-tech"));
+  const src = v!.history[0].sources;
+  assert.deepEqual(
+    src.map((s: any) => s.triage),
+    ["REFERENCIA_EDITORIAL", "REVISAR_API", "REVISAR_CATALOGO", "SEM_VINCULO"],
+  );
+  assert.deepEqual(
+    src.map((s: any) => s.evidence.rank),
+    [1, 2, 3, 4],
+  );
+  for (const s of src) {
+    assert.equal(s.ATLAS.supplierConfirmed, false);
+    assert.equal(s.NEXUS.finalist, false);
+    assert.equal(s.APOLLO.margin, null);
+  }
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) n FROM records WHERE name GLOB 'production/research/primary/*'",
+      )
+      .get()?.n,
+    0,
+  );
+});

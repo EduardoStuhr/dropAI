@@ -1,54 +1,50 @@
-# Fase 1 · Verificação manual de uma fonte do ATLAS
+# Fase 1 · Descoberta e autorização de fontes
 
-Base `07b8b6bbedf001e1c10e85f4db8b4d759f8136f6`. Acesso privado. **NO-GO para seleção, amostra e comércio.**
+Base `07b8b6bbedf001e1c10e85f4db8b4d759f8136f6`. Revisão de 30/12/2026. **Mapa oficial vazio. Nenhum site autorizado para a leitura primária. NO-GO comercial.**
 
-## O que o operador pode comprovar
+## Decisões registradas
 
-Segundo o registro comunicado pelo Dot, a consulta de 30/12/2026 às 14h58 BRT produziu quatro entradas de índice. Só a raiz de DropDrop pode passar pela verificação desta versão. As três referências editoriais continuam no histórico do ATLAS. Uma posição no índice, uma menção e uma declaração do próprio site são graus diferentes de informação. Nenhum desses sinais comprova o fornecedor. A equipe não visitou sites comerciais nesta revisão.
+- **DropDrop bloqueada**, inclusive subdomínios e tentativas de cadastrar uma exceção. Segundo a revisão documental do Dot às 15h17 BRT, os [termos, cláusulas 04 e 10](https://dropdrop.com.br/termo) indicam contratação mensal com renovação e restrição de automação sem autorização. A [área de planos](https://hub.dropdrop.com.br/plans) exige pagamento prévio. Falta permissão para leitura automatizada gratuita. As referências registram a decisão de conformidade do operador. Não foram consultadas pelo Worker ou por esta revisão e não são prova de produto. O veto ocorre antes da reserva e de qualquer GET, inclusive robots.txt. Um clique, uma flag ou um SKU não o revogam.
+- O lote nacionais-pod já consumido conserva recibo, crédito, data, posição, URL saneada e projeções. As outras três páginas têm sinais de lista ou artigo. A triagem as mantém como referências editoriais. Nenhuma das quatro entradas comprova fornecimento. A expiração oculta dados comerciais sem apagar o histórico.
+- **Gubo comercial bloqueada** conforme o operador às 15h15 BRT. Produção inativa, checklist 1/6, recarga automática desligada e integração nativa Shopify incompleta. Faltam o ciclo obrigatório de sandbox, saldo positivo, fiscal e código do titular. Nenhuma dessas ações pertence a este PR. Não usar sandbox como fornecedor real, não pedir saldo, abrir pedido, simular ativação ou usar credenciais de teste em produção.
 
-1. Auditar a versão e a permissão de leitura automatizada gratuita do domínio. Dar preferência a uma API oficial ou catálogo autorizado. Termos insuficientes, custo incerto ou permissão ausente bloqueiam a execução. Robots é um veto adicional. A confirmação registra a declaração do operador, não uma análise jurídica dos termos.
-2. Após autorização operacional separada, manter os dois gates Tavily e `PROD_GUBO_CATALOG_ENABLED` explicitamente em `false`. A versão segura exige `PROD_PRIMARY_READ_ENABLED="false"`. Só uma janela manual de leitura pode usar `"true"`. Não há segredo novo, agendamento, orçamento de modelo ou nova busca. Conferir cotas gratuitas de Worker/D1 antes de qualquer janela.
-3. No painel oficial, com Access do titular e sessão Admin, selecionar nível 2 e retomar com agenda desligada. Em **Pesquisa oficial → Verificação de fonte primária**, conferir domínio, posição, recibo, horário e validade. O limite é o menor entre 24 horas desde o lote e o encerramento de seu mês UTC pela projeção v2. Para o horário informado a janela termina aproximadamente às 14h58 BRT de 31/12. O valor efetivo é calculado em D1 a partir do instante do lote. Expirou ou sumiu o vínculo? Parar. Não regravar datas nem reabrir o lote.
-4. **Verificar página uma vez** confirma uma tentativa para aquela origem. POST de mesma origem em `/api/engine`, operação `primaryRead`, UUID local, recibo, posição e `ONE_PUBLIC_PRIMARY_PERMITTED_ZERO_COST`. URL, texto ou parâmetros livres são recusados. O servidor exige os sete perfis ativos, D1 oficial fixado e sem registros QA, lote ATLAS concluído, crédito unitário e recibo íntegro. Uma leitura de estado nunca dispara uma visita.
-5. Pausar, voltar ao nível 1 e desligar o gate. Conferir a fase, o instante, as declarações e as lacunas. Comparar os recibos e os totais anteriores de Tavily, ledger, tarefas e supplier_reads. Nenhum deles deve mudar pelo verificador. Não repetir em caso de falha.
+## Próximo lote, sem leitura de sites
 
-## Contrato e recuperação
+1. O Dot pode usar a versão 49 existente, sob autorização específica, antes de promover este código. Os textos de consulta e a classificação refinados só valem após uma promoção futura. Priorizar ATLAS em `nacionais-tech` e depois MERCURY em `produtos-mesa` se disponíveis. A segunda consulta exige confirmação própria. A categoria é compartilhada, sem presumir que fornecedor, produto ou variante coincidem.
+2. Manter leitura primária e Gubo desligadas. O [contrato Basic](SOURCING-49.md) continua valendo. Não reabrir nacionais-pod, alterar recibos ou quotas. Apenas temas disponíveis na projeção atual, uma confirmação por Basic, sem agendamento ou busca de substituição. A interface apresenta a consulta antes da confirmação. Nenhuma consulta foi feita nesta revisão.
+3. O servidor conserva a ordem original do índice e acrescenta triagem local por URL saneada e sinais fechados. O painel exibe primeiro os indícios de API e catálogo, mantendo posição, origem e data. A menção de API pode ser de terceiro. Não é prova de acesso, custo ou caráter oficial. A heurística pode omitir páginas relevantes. Não seguir links nem inferir permissões de ausência de proibição.
+4. Reunir em uma revisão por lote somente origens com documentação do titular da fonte, cobertura de SKU/variante, método, direito de retenção e custo zero verificáveis. Priorizar API oficial com contrato estruturado. Se nenhuma passar, conservar N/D e continuar o próximo tema autorizado. Não abrir um PR por página.
 
-- Um INSERT condicional em `records`, chave `production/research/primary/v1/<recibo>`, reserva antes da rede. A unicidade vale mesmo com outro UUID ou dispositivo. O fluxo confere controles e valor original do lote antes de cada GET e na gravação condicional. A projeção revalida o hash SHA-256 do registro de origem, validade, autorização dos operadores e campos fechados. A expiração oculta a análise e mantém a trilha. Os registros Tavily v1 e v2 permanecem intactos.
-- No máximo dois GETs HTTPS literais em dez segundos no mesmo host. Primeiro `/robots.txt` em texto de até 512 KiB. Somente depois a raiz em HTML de até 1 MiB. Sem repasse de cabeçalhos do titular, credenciais, cookies, destino vindo do cliente, redirecionamento, paginação ou navegação. HTTP 200 e UTF-8 obrigatórios. A implementação conservadora bloqueia ausência ou erro do robots, regra de raiz proibitiva de qualquer grupo, extensões desconhecidas, cabeçalhos restritivos e diretivas meta restritivas reconhecidas. Não tenta resolver desafios ou consentimento de login.
-- O diagnóstico guarda a etapa, sem mensagens do servidor remoto. ROBOTS, PAGINA, CONTEUDO e INTERROMPIDO não liberam nova tentativa. RESERVADO ainda pendente após dez segundos aparece como INCERTO. LIDO comprova somente a leitura do documento permitido. Um documento sem marcação útil pode retornar todos os fatos N/D. Nunca há repetição, busca substituta ou desbloqueio por cron.
-- A triagem é determinística. O parser processa bytes transitórios do documento público sem executar scripts, carregar links, resolver contexto remoto ou enviar texto a modelos. Não extrai nome de pessoa, contatos, endereço, cookies ou texto livre. Menções são apenas chaves de vocabulário fechado, inclusive quando há negação ou ambiguidade. Podem faltar em HTML dinâmico ou texto fragmentado.
-- Mudança de release sem migração. Manter o procedimento de backup e restauração privada do D1 antes da promoção. O laboratório verifica 37 tabelas de aplicação, retenção de registros e compatibilidade com 0001–0016. Não reaplicar a migração inicial. No rollback, pausar e desligar o gate antes de retornar ao bundle 49 e seu manifesto. Não excluir nem restaurar sobre reservas e recibos. Preservar Access, bindings e MIME de assets por arquivo (text/html, text/css e application/javascript).
+## Política de acesso e limites
 
-## Da página ao dossiê
+- `src/agents/primary-registry.ts` é o inventário estático revisável em conjunto. Não existe cadastro por UI, agente, chave, D1 ou URL livre. `primary-policy.ts` exige identificador único, origem HTTPS canônica, entidade, caminho exato, GET, tópicos, autorização expressa de leitura automatizada, custo zero, referência documental HTTPS da mesma origem e revisão UTC com expiração em até 30 dias. O código verifica estrutura e validade, a auditoria humana deve verificar o teor da permissão. A origem do documento e a entidade ficam fora dos dados de SKU.
+- O contrato HTML admite somente raiz, /catalogo, /produtos ou /atacado exatos, sem redirecionamento, parâmetros, cookies ou credenciais. A permissão precisa cobrir o documento e robots.txt. Uma API com autenticação ou esquema próprio requer adaptador específico e testes de escopo. Nunca direcionar o leitor HTML a uma API nem transformar o mapa em proxy.
+- Um futuro lote aprovado deve coincidir com uma observação ATLAS ou MERCURY vigente. A autorização não prolonga a janela de 24 h, o mês UTC ou o prazo do próprio documento. A primeira rota permitida pela posição original é a única selecionável por recibo. Remover ou vencer a regra impede nova leitura e reprojeção. A reserva anterior permanece.
+- O template e o verificador de release exigem `PROD_PRIMARY_READ_ENABLED="false"`. Mesmo com gate ligado e confirmação do titular, o inventário atual impede reserva e rede. Permanecem Access do titular, Admin, origem, nível 2, pausa, agenda desligada, operadores ativos, pin oficial D1 e exclusão de gates simultâneos de Gubo e Tavily. Nenhum botão de verificação aparece sem uma correspondência.
+- Para um futuro contrato permitido, o POST `primaryRead` vincula confirmação, UUID, recibo, posição e identificador da regra. O servidor relê o lote. Um INSERT condicional em `records` reserva por recibo. O hash vincula registro de origem e regra. Até dois GETs em dez segundos, robots.txt de até 512 KiB, HTML até 1 MiB. Qualquer Disallow não vazio bloqueia caminhos não raiz. Diretivas desconhecidas, restrições, falhas, pausas e resposta incerta nunca autorizam nova tentativa. Sem execução de scripts, resolução de URLs do documento, conteúdo bruto persistido ou envio ao modelo.
+- O parser isolado limita a saída a menções fechadas, identidade declarada, CNPJ textual com dígitos verificadores e no máximo uma oferta JSON-LD coerente em BRL. Nenhum desses dados prova cadastro ativo, vínculo de variante, disponibilidade efetiva ou aquisição. SENTINEL mantém sem_prova. NEXUS não promove finalistas.
 
-| Responsável | Saída nesta versão | Evidência ainda exigida |
+## Fluxo comercial e provas de saída
+
+| Item | Responsável e próximo passo | Bloqueio para avançar |
 |---|---|---|
-| ATLAS | Índice com posição, URL exata e recibo | Novo lote autorizado em caso de expiração |
-| MERCURY | No máximo um Product e uma Offer em JSON-LD com vendedor declarado DropDrop, URL exata, SKU restrito, BRL com dois decimais e disponibilidade categórica opcional | Identidade da variante no catálogo oficial e proposta de aquisição |
-| TITAN | Menções de despacho, estoque, frete e prazo | Origem nacional por variante, quantidade, cotação por CEP sem dado de cliente, serviço, validade e SLA |
-| IRIS | Menção a troca ou devolução | Política aplicável, responsável, prazo e custo da reversa |
-| SENTINEL | Organização autodeclarada, CNPJ textual de taxID com DV válido quando presente, conflitos e veredito sem_prova | Situação cadastral, correspondência da entidade e verificação independente |
-| APOLLO | Preço anunciado separado de aquisição. Custo entregue, comparação e margem N/D | Mesma variante, janela, unidades e moeda, custo contratado, logística, tributos, taxas, devoluções e preço de venda |
-| NEXUS | Próxima lacuna, sem seleção automática | Todas as provas anteriores antes de shortlist ou finalista. Amostras dependem de Eduardo em 1.11 |
+| 1.1 | TITAN preserva a trilha separada Gubo de conexão e catálogo | Aguardar ativação legítima e confirmação de custo zero, chave live exclusiva catalogo:ler. Sem pedido, pagamento ou carteira |
+| 1.2 | ATLAS reúne domínios e documentação de fabricantes nacionais | Fonte primária datada, autorização e entidade verificadas |
+| 1.3 | ATLAS e MERCURY confrontam catálogo e demanda | Métrica independente por variante e janela. Ranking de busca, menção e publicidade não contam como venda |
+| 1.4 | MERCURY exige SKU, variante e saldo ou capacidade de produção | Fonte comercial vigente, origem e validade. Quantidade ausente permanece N/D |
+| 1.5 | APOLLO vincula aquisição à mesma variante | Cotação unitária, moeda, quantidade, encargos e validade. Preço indexado não substitui cotação |
+| 1.6 | TITAN exige despacho nacional, CEP autorizado, serviço, custo e SLA | API de cotação permitida e vínculo com a variante. Frete da vitrine não serve |
+| 1.7 | IRIS confere troca e devolução | Política vigente, exceções, custo e responsável pela reversa |
+| 1.8 | APOLLO compara custo entregue, taxas, tributos, devoluções e margem. NEXUS revisa a ficha | Bloquear shortlist e finalista com lacuna, contradição ou expiração. Sem seleção definitiva antes de validação de qualidade |
+| 1.9 | MERCURY compara página completa do catálogo comercial com retrato D1 da Shopify | SKU padrão igual ao vinculado, DRAFT único, item rastreado e política DENY. Sem inferir aliases ou escrever na loja |
+| 1.10 | SENTINEL confere frescor e identidade em leitura | Catálogo até cinco minutos, retrato até quinze. Zero Shopify não é saldo do fornecedor. Automação contínua, eventos e responsável único de fulfillment ainda pendentes |
 
-### Gubo e Shopify
+Em 1.11, somente após justificativa dos agentes e autorização de Eduardo, poderá haver decisão de amostra. Nenhuma solicitação neste incremento.
 
-Fluxo independente. A rota existente exige confirmação manual, autorização de custo zero, chave de produção com apenas `catalogo:ler` e conexão em modo produção. Nenhuma leitura de carteira, pedido, pagamento ou cotação. Uma página pode ser parcial. O sandbox nunca supre evidência oficial.
+## Verificação e reversão
 
-A nova comparação lê exclusivamente o último retrato completo e vigente do D1 para o domínio do binding SHOP_DOMAIN. Só considera página completa, SKUs padrão e vinculados idênticos, variante única em DRAFT, item rastreado e política DENY. O limite de frescor é de cinco minutos para Gubo e quinze para Shopify, aplicado o mais curto. Se faltar domínio, versão compatível, escopo, vínculo unívoco ou retrato recente, o resultado é N/D. Um zero da Shopify não representa a quantidade do fornecedor. Não há consulta nova de Shopify, ativação de sincronização em produção, acesso a clientes ou escrita de catálogo.
+Node 24, Python 3.11+ e checkout limpo. Executar `npm ci --no-audit --no-fund`, `WRANGLER_SEND_METRICS=false STUDY='' npm run check` e `python3 -B test/official-release.py`. Para o recorte usar `node --experimental-strip-types --test test/primary.test.ts test/sourcing.test.ts test/official-http.mjs` depois do build. O CI público cobre Chrome 390/1440.
 
-## Reprodução offline
+O teste de bloqueio usa o bundle oficial com o gate deliberadamente ligado no laboratório. As leituras positivas usam exclusivamente substituição do mapa no carregador de testes e transporte interceptado, sem permissões sintéticas na aplicação. Nenhuma alteração no D1 oficial ou nas credenciais. O esquema permanece com 37 tabelas. Não reaplicar migrações. No rollback, pausar, desligar os gates e voltar ao bundle e manifesto **49**, jamais ao commit intermediário de 50 que continha a rota fixa. Preservar recibos, reservas, Access e MIME corretos por arquivo (text/html, text/css, application/javascript).
 
-Node 24, dependências pelo lockfile, Python 3.11+ e Chromium no CI público. Usar cópia limpa sem segredos ou estudo privado.
-
-```sh
-npm ci --no-audit --no-fund
-WRANGLER_SEND_METRICS=false STUDY='' npm run check
-python3 -B test/official-release.py
-node --experimental-strip-types --test test/primary.test.ts test/official-http.mjs
-```
-
-Os testes usam transporte interceptado e documentos sintéticos. A origem literal nas fixtures exercita a lista de permissão. Os exemplos não descrevem a página real. O teste HTTP usa o Worker de release com autenticação e D1 descartável. O CI executa a interface com conexão bloqueada em 390 e 1440 px.
-
-Referências técnicas consultadas em 30/12/2026 · [Receita Federal, cálculo dos dígitos](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/) · [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html) · [Cloudflare HTMLRewriter](https://developers.cloudflare.com/workers/runtime-apis/html-rewriter/).
+Referências técnicas do parser · [Receita Federal](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/) · [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html) · [Cloudflare HTMLRewriter](https://developers.cloudflare.com/workers/runtime-apis/html-rewriter/).
