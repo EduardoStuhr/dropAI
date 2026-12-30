@@ -1,5 +1,11 @@
 // Caller still needs the independent D1 Admin session. No request data selects a key server.
+export const productionHost = "dropai.transjap-controle.workers.dev";
 export interface IdentityBindings {
+  PROD_ACCESS_AUTH_ENABLED?: string;
+  PROD_ACCESS_TEAM_DOMAIN?: string;
+  PROD_ACCESS_AUD?: string;
+  PROD_ACCESS_OWNER_SUB?: string;
+  PROD_ACCESS_OWNER_EMAIL?: string;
   AGENT_ENV?: string;
   QA_ACCESS_AUTH_ENABLED?: string;
   QA_ACCESS_HOSTNAME?: string;
@@ -151,19 +157,31 @@ export function accessVerifier(send: typeof fetch, clock = Date.now) {
   }
   return async (r: Request, e: IdentityBindings): Promise<boolean> => {
     try {
+      const production = e.AGENT_ENV === "production";
+      const h = production ? productionHost : e.QA_ACCESS_HOSTNAME;
       const {
-        QA_ACCESS_HOSTNAME: h,
         ACCESS_TEAM_DOMAIN: iss,
         ACCESS_AUD: aud,
         ACCESS_OWNER_SUB: sub,
         ACCESS_OWNER_EMAIL: email,
-      } = e;
+      } = production
+        ? {
+            ACCESS_TEAM_DOMAIN: e.PROD_ACCESS_TEAM_DOMAIN,
+            ACCESS_AUD: e.PROD_ACCESS_AUD,
+            ACCESS_OWNER_SUB: e.PROD_ACCESS_OWNER_SUB,
+            ACCESS_OWNER_EMAIL: e.PROD_ACCESS_OWNER_EMAIL,
+          }
+        : e;
       const url = new URL(r.url);
       requireValid(
-        e.AGENT_ENV === "qa" &&
-          e.QA_ACCESS_AUTH_ENABLED === "true" &&
-          typeof h === "string" &&
-          host.test(h) &&
+        (production
+          ? e.PROD_ACCESS_AUTH_ENABLED === "true" &&
+            !e.QA_ACCESS_HOSTNAME &&
+            e.QA_ACCESS_AUTH_ENABLED !== "true"
+          : e.AGENT_ENV === "qa" &&
+            e.QA_ACCESS_AUTH_ENABLED === "true" &&
+            typeof h === "string" &&
+            host.test(h)) &&
           url.origin === "https://" + h &&
           typeof iss === "string" &&
           team.test(iss) &&
@@ -230,8 +248,10 @@ export function accessVerifier(send: typeof fetch, clock = Date.now) {
 const verify = accessVerifier(fetch);
 export async function identity(r: Request, e: IdentityBindings) {
   if (
-    e.QA_ACCESS_AUTH_ENABLED !== undefined &&
-    e.QA_ACCESS_AUTH_ENABLED !== "false"
+    e.AGENT_ENV === "production" ||
+    e.PROD_ACCESS_AUTH_ENABLED === "true" ||
+    (e.QA_ACCESS_AUTH_ENABLED !== undefined &&
+      e.QA_ACCESS_AUTH_ENABLED !== "false")
   ) {
     return (await verify(r, e)) ? "access" : null;
   }

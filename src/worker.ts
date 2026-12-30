@@ -1,3 +1,9 @@
+import {
+  officialCatalog,
+  officialCatalogStatus,
+  type CatalogEnv,
+} from "./operations/official-catalog.ts";
+import { productionHost } from "./access.ts";
 import { pilot, pilotStatus, type PilotEnv } from "./agents/tavily.ts";
 import { service } from "./operations/service.ts";
 import { board } from "./readiness/board.ts";
@@ -23,7 +29,14 @@ import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
 interface Env
-  extends Runtime, PilotEnv, IdentityBindings, CJBindings, OrderBindings, FlowBindings {
+  extends
+    Runtime,
+    PilotEnv,
+    CatalogEnv,
+    IdentityBindings,
+    CJBindings,
+    OrderBindings,
+    FlowBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
@@ -52,9 +65,42 @@ async function route(r: Request, e: Env) {
   const u = new URL(r.url),
     path = u.pathname,
     { get, limit, stmt, log, load } = repo(e);
+  const official = e.AGENT_ENV === "production";
+  if (u.hostname === productionHost && !official)
+    return fail("Versão oficial necessária", 403);
   const principal = await identity(r, e);
   if (!principal) return fail("Acesso recusado", 403);
   const access = principal === "access";
+  if (official) {
+    if (
+      !access ||
+      u.origin !== "https://" + productionHost ||
+      !e.PROD_DATABASE_PIN ||
+      !/^[0-9a-f]{64}$/.test(e.PROD_DATABASE_PIN) ||
+      !(await stmt(
+        "SELECT 1 FROM records WHERE name='release/official/v1' AND value=? AND NOT EXISTS(SELECT 1 FROM records WHERE name LIKE 'qa/%')",
+        e.PROD_DATABASE_PIN,
+      ).first())
+    )
+      return fail("Ambiente oficial indisponível", 403);
+    if (
+      path.startsWith("/api/") &&
+      (!(
+        r.method === "GET"
+          ? ["/api/state", "/api/engine"]
+          : r.method === "POST"
+            ? ["/api/login", "/api/logout", "/api/control", "/api/engine"]
+            : []
+      ).includes(path) ||
+        (u.search &&
+          !(
+            path === "/api/engine" &&
+            r.method === "GET" &&
+            /^\?actor=(?:[A-Z]+)?$/.test(u.search)
+          )))
+    )
+      return fail("Somente pesquisa oficial", 403);
+  }
   if (!path.startsWith("/api/")) {
     if (!access) return e.ASSETS.fetch(r);
     if (!["GET", "HEAD"].includes(r.method))
@@ -112,15 +158,24 @@ async function route(r: Request, e: Env) {
     attrs = "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=";
   const cookies = r.headers.get("cookie") || "";
   // Changing QA app or owner invalidates its old session, including a legacy mTLS login.
-  const context = access
+  const context = official
     ? JSON.stringify([
-        e.QA_ACCESS_HOSTNAME,
-        e.ACCESS_TEAM_DOMAIN,
-        e.ACCESS_AUD,
-        e.ACCESS_OWNER_SUB,
-        e.ACCESS_OWNER_EMAIL,
+        productionHost,
+        e.PROD_DATABASE_PIN,
+        e.PROD_ACCESS_TEAM_DOMAIN,
+        e.PROD_ACCESS_AUD,
+        e.PROD_ACCESS_OWNER_SUB,
+        e.PROD_ACCESS_OWNER_EMAIL,
       ])
-    : "";
+    : access
+      ? JSON.stringify([
+          e.QA_ACCESS_HOSTNAME,
+          e.ACCESS_TEAM_DOMAIN,
+          e.ACCESS_AUD,
+          e.ACCESS_OWNER_SUB,
+          e.ACCESS_OWNER_EMAIL,
+        ])
+      : "";
   const sessionId = (value: string) =>
     hash(value + ":" + e.ADMIN_HASH + ":" + e.VIEWER_HASH + context);
   const localCookies = cookies
@@ -191,10 +246,36 @@ async function route(r: Request, e: Env) {
     await stmt("DELETE FROM sessions WHERE hash=?", sid).run();
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
+  if (official && path === "/api/engine") {
+    if (!post)
+      return json({
+        official: true,
+        control: await get("control"),
+        pilot: await pilotStatus(e),
+        catalog: await officialCatalogStatus(e),
+      });
+    if (!(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
+      return fail("Limite atingido", 429);
+    if (b.op === "tavilyBasic") return pilot(e, b, access && titular);
+    if (b.op === "officialCatalog")
+      return officialCatalog(e, b, access && titular);
+    return fail("Ação indisponível nesta publicação", 403);
+  }
+  if (
+    official &&
+    path === "/api/control" &&
+    (!["level", "paused"].includes(b.key) || Object.keys(b).length !== 2)
+  )
+    return fail("Agenda e automação bloqueadas", 403);
   const lab = laboratory(e);
   if (path === "/api/service-plan")
-    return u.search ? fail("Consulta indisponível", 400) : service(e, post ? b : null, access && titular);
-  if(path==="/api/plan")return u.search?fail("Consulta indisponível",400):board(e,post?b:null,access && titular);
+    return u.search
+      ? fail("Consulta indisponível", 400)
+      : service(e, post ? b : null, access && titular);
+  if (path === "/api/plan")
+    return u.search
+      ? fail("Consulta indisponível", 400)
+      : board(e, post ? b : null, access && titular);
   if (path === "/api/desk")
     return u.search
       ? fail("Consulta indisponível", 400)
@@ -275,7 +356,7 @@ async function route(r: Request, e: Env) {
         get("control"),
         shopStatus(e),
         stmt(
-          "SELECT id,actor,task,status,at,calls,tokens,json_extract(result,'$.summary') as summary,sources FROM activity ORDER BY id DESC LIMIT 100",
+          "SELECT id,actor,task,status,at,calls,tokens,CASE WHEN json_valid(result) THEN json_extract(result,'$.summary') END as summary,sources FROM activity ORDER BY id DESC LIMIT 100",
         ).all(),
         lab
           ? stmt("SELECT * FROM approvals ORDER BY id DESC LIMIT 50").all()
@@ -295,7 +376,8 @@ async function route(r: Request, e: Env) {
     return json({
       sync,
       realOnly: !lab,
-      allowSchedule: e.AGENT_ENV !== "qa",
+      official,
+      allowSchedule: !official && e.AGENT_ENV !== "qa",
       role,
       control: lab
         ? control
@@ -347,9 +429,9 @@ async function route(r: Request, e: Env) {
   if (path === "/api/engine" && (!post || role === "Admin")) {
     if (post && !(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
-    if (post && b.op==="tavilyBasic") {
-      if(u.search) return fail("Consulta indisponível",400);
-      return pilot(e,b,access && titular);
+    if (post && b.op === "tavilyBasic") {
+      if (u.search) return fail("Consulta indisponível", 400);
+      return pilot(e, b, access && titular);
     }
     const legacyLocked = !(
       titular &&
@@ -372,8 +454,16 @@ async function route(r: Request, e: Env) {
       ? { status: vault.status, change: vault.change, variant: vault.variant }
       : undefined;
     return engine(
-      { ...rest, viewer: role !== "Admin", legacyLocked, cjVault,
-        pilotView: !post && access && titular && e.AGENT_ENV==="qa" ? await pilotStatus(e) : undefined },
+      {
+        ...rest,
+        viewer: role !== "Admin",
+        legacyLocked,
+        cjVault,
+        pilotView:
+          !post && access && titular && e.AGENT_ENV === "qa"
+            ? await pilotStatus(e)
+            : undefined,
+      },
       post ? b : null,
       u.searchParams,
       titular,
@@ -381,7 +471,11 @@ async function route(r: Request, e: Env) {
   }
   if (!post || role !== "Admin") return fail("Sem permissão", 403);
   if (path === "/api/control") {
-    if (e.AGENT_ENV === "qa" && b.key === "scheduled" && b.value === true)
+    if (
+      (official || e.AGENT_ENV === "qa") &&
+      b.key === "scheduled" &&
+      b.value === true
+    )
       return fail("Agenda desativada em QA", 403);
     if (!["level", "scheduled", "paused", "market"].includes(b.key))
       return fail("Configuração inválida");
@@ -470,7 +564,7 @@ export default {
     }
   },
   async scheduled(_event: ScheduledController, e: Env) {
-    if (e.AGENT_ENV === "qa") return;
+    if (e.AGENT_ENV === "qa" || e.AGENT_ENV === "production") return;
     if (!laboratory(e) || _event.cron !== "15 10 * * *") {
       const { GUBO_TEST_API_KEY, ...runtime } = e;
       await tick({ ...runtime, legacyLocked: true }, true);

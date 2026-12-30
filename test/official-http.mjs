@@ -1,0 +1,255 @@
+// Release worker, real auth verifier and local D1. Intercept both allowed hosts
+// in memory. Never resolve the official hostname, credentials, or account.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
+import { resolve } from "node:path";
+import { build } from "esbuild";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { pair, settings } from "./access-fixtures.mjs";
+import test from "node:test";
+
+await test("48 • release oficial com Access + Admin, restauração local 0001–0016 e pesquisa exclusiva", async () => {
+  const { release, stmts } = JSON.parse(
+    execFileSync(
+      "python3",
+      [
+        "-B",
+        "-c",
+        `
+import json,tomllib,sqlite3
+from tools import official_release as r
+s=r.TEMPLATE.read_text().replace('CHECK_DATABASE_PIN',r.PIN)
+a=r.Path('migrations/0001.sql').read_text()
+p=r.rehearse(a)
+stmts=[]
+buf=''
+for ch in a+'\\n'+p+'\\n'+p:
+ buf+=ch
+ if ch==';' and sqlite3.complete_statement(buf):
+  stmts.append(buf)
+  buf=''
+assert not buf.strip()
+print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
+`,
+      ],
+      { encoding: "utf8" },
+    ),
+  );
+  const { env, claims } = settings(),
+    origin = "https://dropai.transjap-controle.workers.dev";
+  const signer = pair(),
+    aud = randomBytes(32).toString("hex"),
+    jwt = signer.token({ ...claims, aud: [aud] });
+  const password = randomUUID(),
+    key = "tvly-" + randomUUID(),
+    receipt = randomUUID();
+  let requests = 0,
+    unexpected = 0;
+  const script = (
+    await build({
+      entryPoints: [release.main],
+      bundle: true,
+      format: "esm",
+      write: false,
+    })
+  ).outputFiles[0].text;
+  const mf = new Miniflare({
+    ...convertV4MiniflareOptions({
+      modules: true,
+      script,
+      host: "127.0.0.1",
+      port: 0,
+      compatibilityDate: release.compatibility_date,
+      compatibilityFlags: release.compatibility_flags,
+      assets: {
+        ...release.assets,
+        directory: resolve(release.assets.directory),
+        routerConfig: { has_user_worker: true },
+      },
+      d1Databases: { DB: "disposable-production-48" },
+      bindings: {
+        ...release.vars,
+        PROD_ACCESS_AUD: aud,
+        PROD_ACCESS_TEAM_DOMAIN: env.ACCESS_TEAM_DOMAIN,
+        PROD_ACCESS_OWNER_SUB: env.ACCESS_OWNER_SUB,
+        PROD_ACCESS_OWNER_EMAIL: env.ACCESS_OWNER_EMAIL,
+        ADMIN_HASH: createHash("sha256").update(password).digest("hex"),
+        PROD_TAVILY_ENABLED: "true",
+        PROD_TAVILY_API_KEY: key,
+        PROD_TAVILY_ACCOUNT_ATTESTATION:
+          "RESEARCHER_PAYG_OFF_NO_CARD_FREE_CREDIT",
+        PROD_TAVILY_RESEARCHER_CHECKED_AT:
+          new Date().toISOString().slice(0, 19) + "Z",
+        // Historical bindings do not enable routes.
+        AI_ENABLED: "true",
+        GUBO_SANDBOX_ENABLED: "true",
+        SHOP_READ_ENABLED: "true",
+      },
+      outboundService: async (r) => {
+        if (
+          r.url === env.ACCESS_TEAM_DOMAIN + "/cdn-cgi/access/certs" &&
+          r.method === "GET"
+        )
+          return Response.json({ keys: [signer.jwk] });
+        if (r.url === "https://api.tavily.com/search" && r.method === "POST") {
+          requests++;
+          assert.ok(r.headers.get("authorization") === "Bearer " + key);
+          const b = await r.json();
+          assert.equal(b.search_depth, "basic");
+          assert.equal(b.auto_parameters, false);
+          assert.equal(b.include_usage, true);
+          return Response.json({
+            request_id: receipt,
+            usage: { credits: 1 },
+            query: b.query,
+            results: [
+              {
+                url: "https://laboratorio-exemplo.com.br/PRIVATE",
+                content: "catálogo sob demanda com frete e trocas PRIVATE",
+              },
+            ],
+          });
+        }
+        unexpected++;
+        throw Error("No egress");
+      },
+    }),
+    cf: false,
+  });
+  try {
+    const db = await mf.getD1Database("DB");
+    let cookie = "";
+    const call = (route, body, token = jwt, source = origin) =>
+      mf.dispatchFetch(origin + route, {
+        method: body ? "POST" : "GET",
+        headers: {
+          "Cf-Access-Jwt-Assertion": token,
+          cookie,
+          ...(body
+            ? { Origin: source, "Content-Type": "application/json" }
+            : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        redirect: "manual",
+      });
+    for (const sql of stmts) await db.prepare(sql).run();
+    const state = async () => await (await call("/api/state")).json();
+    const path = "/api/engine",
+      cmd = {
+        op: "tavilyBasic",
+        id: randomUUID(),
+        confirmation: "ONE_BASIC_FREE_ONLY",
+      };
+    for (const token of [
+      "",
+      signer.token(claims),
+      signer.token({ ...claims, aud: [aud], sub: "different" }),
+    ]) {
+      assert.equal((await call("/", undefined, token)).status, 403);
+      assert.equal((await call(path, cmd, token)).status, 403);
+    }
+    assert.equal((await call("/")).status, 200);
+    assert.equal((await call(path, cmd)).status, 401);
+    const login = await call("/api/login", { password });
+    assert.equal(login.status, 200);
+    cookie = login.headers.get("set-cookie").split(";")[0];
+    const first = await state();
+    assert.equal(first.official, true);
+    assert.equal(first.allowSchedule, false);
+    assert.equal(first.ai, false);
+    assert.deepEqual(first.control, {
+      paused: true,
+      scheduled: false,
+      level: 1,
+    });
+    for (const route of [
+      "/api/webhook",
+      "/api/run",
+      "/api/procedures",
+      "/api/cj-details",
+      "/api/desk",
+      "/api/sources",
+      "/api/order",
+      "/api/checkout",
+      "/api/ai",
+      "/api/plan",
+    ]) {
+      assert.equal(
+        (await call(route, { op: "pay", actor: "Shopify" })).status,
+        403,
+      );
+    }
+    for (const op of [
+      "stage",
+      "execute",
+      "tick",
+      "probeCJ",
+      "guboRead",
+      "budget",
+      "publish",
+      "resume",
+    ])
+      assert.equal((await call(path, { op })).status, 403);
+    const control = (key, value) => call("/api/control", { key, value });
+    assert.equal((await control("scheduled", true)).status, 403);
+    assert.equal((await control("level", 3)).status, 400);
+    assert.equal((await control("level", 2)).status, 200);
+    assert.equal((await call(path, cmd)).status, 409);
+    assert.equal((await control("paused", false)).status, 200);
+    assert.equal(
+      (await call(path, cmd, jwt, "https://example.invalid")).status,
+      403,
+    );
+    assert.equal((await call(path, { ...cmd, query: "override" })).status, 409);
+    assert.equal(requests, 0);
+    const attempts = await Promise.all([
+      call(path, cmd),
+      call(path, { ...cmd, id: randomUUID() }),
+    ]);
+    assert.deepEqual(attempts.map((x) => x.status).sort(), [200, 409]);
+    assert.equal((await control("paused", true)).status, 200);
+    const raw = await (await call(path + "?actor=NEXUS")).text();
+    for (const text of [key, password, "PRIVATE", jwt, env.ACCESS_OWNER_EMAIL])
+      assert.ok(!raw.includes(text));
+    const { pilot: p, catalog } = JSON.parse(raw);
+    assert.equal(catalog.enabled, false);
+    assert.equal(p.request_id, receipt);
+    assert.equal(p.credits, 1);
+    assert.equal(p.enabled, false);
+    const x = p.results[0];
+    assert.equal(x.ATLAS.productionMention, true);
+    assert.equal(x.MERCURY.catalogMention, true);
+    assert.equal(x.TITAN.deliveryMention, true);
+    assert.equal(x.APOLLO.margin, null);
+    assert.equal(x.NEXUS.shortlisted, false);
+    assert.equal(x.SENTINEL, "sem_prova");
+    assert.equal(
+      (
+        await db
+          .prepare(
+            "SELECT count(*) n FROM records WHERE name='production/research/tavily/basic-v1'",
+          )
+          .first()
+      ).n,
+      1,
+    );
+    for (const t of ["tasks", "ledger", "supplier_reads", "cj_auth"])
+      assert.equal(
+        (await db.prepare("SELECT count(*) n FROM " + t).first()).n,
+        0,
+      );
+    await db.prepare("UPDATE sessions SET role='Leitura'").run();
+    assert.equal((await call(path)).status, 403);
+    await db
+      .prepare(
+        "UPDATE records SET value='wrong' WHERE name='release/official/v1'",
+      )
+      .run();
+    assert.equal((await call("/")).status, 403);
+    assert.equal(requests, 1);
+    assert.equal(unexpected, 0);
+  } finally {
+    await mf.dispose();
+  }
+});
