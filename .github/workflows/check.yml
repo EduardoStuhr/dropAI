@@ -19,6 +19,7 @@ on:
       - feat/05b12-verified-commercial-sources
       - fix/05b11-real-only-shopify
       - main
+      - feat/qa-local-research-operating-plan
       - feat/supplier-triage-monitor
       - fix/atlas-field-security
       - fix/05b10-nexus-plan-compiler

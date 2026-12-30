@@ -1,3 +1,4 @@
+import { service } from "./operations/service.ts";
 import { board } from "./readiness/board.ts";
 import { updateControl } from "./control.ts";
 import { desk } from "./desk/registry.ts";
@@ -190,6 +191,8 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   const lab = laboratory(e);
+  if (path === "/api/service-plan")
+    return u.search ? fail("Consulta indisponível", 400) : service(e, post ? b : null, access && titular);
   if(path==="/api/plan")return u.search?fail("Consulta indisponível",400):board(e,post?b:null,access && titular);
   if (path === "/api/desk")
     return u.search

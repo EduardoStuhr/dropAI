@@ -859,6 +859,20 @@ export async function accessHTTP(migrations) {
       assert.equal(boardView.verdict,"NO-GO");
       assert.equal(boardView.state["2.1"].reviewed,true);
       assert.equal(boardView.signals.logistics.orders,null);
+      const service="/api/service-plan", draftService={edition:1,id:randomUUID(),topic:"reverse",voice:"direct",action:"save",version:0};
+      assert.equal((await request(service,"",session)).status,403);
+      assert.equal((await request(service,jwt,"")).status,401);
+      assert.equal((await request(service+"?order=x",jwt,session)).status,400);
+      assert.equal((await request(service,jwt,session,draftService,"https://example.invalid")).status,403);
+      for(const action of ["publish","refund","notify","dispatch","contact","payment"])
+        assert.equal((await request(service,jwt,session,{...draftService,action})).status,409);
+      assert.ok((await request(service,jwt,session,draftService)).ok);
+      assert.ok((await(await request(service,jwt,session,draftService)).json()).replayed);
+      const serviceView=await(await request(service,jwt,session)).json();
+      assert.equal(serviceView.verdict,"NO-GO");
+      assert.equal(serviceView.orders,null);
+      assert.equal(serviceView.guides.find(x=>x.key==="reverse").version,1);
+      assert.equal(serviceView.report.profiles.length,10);
       const audit="/api/readiness", detail="/api/cj-details";
       const draftAudit=await request(audit,jwt,session);
       assert.equal(draftAudit.status,200);
