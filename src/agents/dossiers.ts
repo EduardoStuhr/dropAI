@@ -1,8 +1,9 @@
+import { repo } from "../db.ts";
 // A private, rebuildable view. No row from a caller; no stock or price promotion.
 import type { Row } from "../core.ts";
 import type { researchReference } from "../desk/registry.ts";
 import { watchCard } from "./monitor.ts";
-import { ensure, exact } from "./tools.ts";
+import { ensure, exact } from "./contracts.ts";
 import {
   isResearch,
   researchTopic,
@@ -335,4 +336,17 @@ export function dossiers(
       )
       .slice(0, 60),
   };
+}
+
+export async function localIndex(db: D1Database) {
+  // Do not page, request a URL, reissue research or mix fixture and QA receipts.
+  const { stmt } = repo({ DB: db });
+  return (
+    await stmt(
+      batchSQL +
+        " AND t.updated>? AND length(CAST(t.result AS BLOB))<=16384 ORDER BY t.updated DESC,t.id DESC LIMIT 20",
+      "live-v1",
+      Date.now() - 86400000,
+    ).all<Row>()
+  ).results;
 }

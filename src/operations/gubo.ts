@@ -1,3 +1,9 @@
+import { localIndex } from "../agents/dossiers.ts";
+import {
+  enabledReaders,
+  researchConfirmation,
+  screenVariants,
+} from "./variant-research.ts";
 import { manualGuard, readFailure } from "./read-stage.ts";
 // Gubo test-mode transport, deliberately no order, payment, wallet, shipping,
 // tax registration, SKU-link mutation or arbitrary endpoint. No stored payload.
@@ -152,6 +158,7 @@ async function run(
   scenario: string,
   guard: ReturnType<typeof manualGuard>["guard"],
   send: typeof fetch,
+  triage: boolean,
 ) {
   // URLs are closed constants; never follow Location, pagination or model/user URLs.
   async function request(
@@ -166,6 +173,7 @@ async function run(
           : "FREIGHT",
     );
     check(path === "/fretes/cotacoes" ? data : data === undefined);
+    const signal = AbortSignal.timeout(15000);
     const res = await send(root + path, {
       method: data ? "POST" : "GET",
       redirect: "error",
@@ -177,7 +185,7 @@ async function run(
         ...(data ? { "Content-Type": "application/json" } : {}),
       },
       ...(data ? { body: JSON.stringify(data) } : {}),
-      signal: AbortSignal.timeout(15000),
+      signal,
     });
     await guard();
     check(res.headers.get("Gubo-Modo") === "teste");
@@ -186,7 +194,14 @@ async function run(
         ? [201, 202].includes(res.status)
         : res.status === 200,
     );
+    if (triage)
+      check(
+        !signal.aborted &&
+          !res.headers.has("Location") &&
+          (!res.url || res.url === root + path),
+      );
     const result = await body(res);
+    if (triage) check(!signal.aborted);
     await guard();
     check(
       !result.erro ||
@@ -222,8 +237,23 @@ async function run(
       ) &&
       (scenario === "catalog" || scopes.includes("fretes:cotar")),
   );
+  const observedAt = Date.now();
   const { data } = await request("/catalogo/variantes?limite=10");
   const entries = catalog(data);
+  let analysis = null;
+  if (triage) {
+    await guard("TRIAGE");
+    const index = await localIndex(e.DB);
+    await enabledReaders(e.DB);
+    await guard();
+    analysis = screenVariants(
+      entries,
+      data.tem_mais,
+      index,
+      observedAt,
+      send !== fetch || typeof (e as Row).testTransport === "function",
+    );
+  }
   let quote: Row | null = null;
   if (scenario === "freight_unavailable") {
     const v = entries.find((x: Row) => x.available);
@@ -286,7 +316,8 @@ async function run(
   return {
     mode: "Sandbox Gubo",
     source: "Gubo API v1 · consulta pontual em modo teste",
-    observedAt: Date.now(),
+    observedAt: triage ? observedAt : Date.now(),
+    ...(analysis ? { analysis } : {}),
     connected: true,
     verifiedTestMode: true,
     catalog: {
@@ -331,16 +362,30 @@ export async function guboRead(
   const { guard, failure } = manualGuard(get, () => guboConfigured(e));
   try {
     exact(b, ["op", "id", "confirmation", "scenario"]);
+    const triage =
+      b.confirmation === researchConfirmation && b.scenario === "catalog";
     check(
       b.op === "guboRead" &&
         uuid.test(b.id) &&
         typeof b.id === "string" &&
-        b.confirmation === "GUBO_SANDBOX_READ_ONCE" &&
+        (triage || b.confirmation === "GUBO_SANDBOX_READ_ONCE") &&
         ["catalog", "freight_unavailable"].includes(b.scenario),
     );
+    if (triage) {
+      await guard("TRIAGE");
+      await enabledReaders(e.DB);
+    }
     await guard("QUOTA");
     const now = Date.now(),
       day = new Date(now).toISOString().slice(0, 10);
+    if (
+      triage &&
+      (await stmt(
+        "SELECT 1 FROM quota WHERE k=?",
+        "gubo-test/triage/" + day,
+      ).first())
+    )
+      return reply(readFailure("QUOTA"), 429);
     const lease = await stmt(
       "INSERT INTO quota(k,n) VALUES('gubo-test/lease',?) ON CONFLICT(k) DO UPDATE SET n=excluded.n WHERE n<=? RETURNING n",
       now,
@@ -350,7 +395,14 @@ export async function guboRead(
       return reply(readFailure("QUOTA"), 429);
     if (!(await limit("gubo-test/intent/" + day + "/" + b.id, 1)))
       return reply(readFailure("INTENT"), 409);
-    return reply(await run(e, b.scenario, guard, send));
+    if (triage && !(await limit("gubo-test/triage/" + day, 1)))
+      return reply(readFailure("QUOTA"), 429);
+    const out = await run(e, b.scenario, guard, send, triage);
+    if (triage) {
+      await guard("TRIAGE");
+      check(out.analysis && out.analysis.until > Date.now());
+    }
+    return reply(out);
   } catch {
     return reply(failure(), 409);
   }

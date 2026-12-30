@@ -1067,6 +1067,35 @@ export async function accessHTTP(migrations) {
       await once(flowCommand("poll",5),409);
       assert.equal(outbound,0);
     });
+    await test("46 • triagem HTTP/D1 com transporte de laboratório e zero escrita comercial",async()=>{
+      const route="/api/procedures",cmd={...guboCommand(),confirmation:"GUBO_CATALOG_TRIAGE_ONCE"};
+      const count=()=>db.prepare("SELECT (SELECT count(*) FROM ledger) l,(SELECT count(*) FROM tasks) t,(SELECT count(*) FROM source_facts) f").first();
+      const prev=await count(),before=gubo.calls.length;
+      assert.equal((await request(route,"",session,cmd)).status,403);
+      assert.equal((await request(route,jwt,"",cmd)).status,401);
+      assert.equal((await request(route,jwt,session,cmd,"https://example.invalid")).status,403);
+      assert.equal((await request(route,jwt,session,cmd)).status,409);
+      assert.equal(gubo.calls.length,before);
+      await db.prepare("UPDATE quota SET n=0 WHERE k='gubo-test/lease'").run();
+      const pause=value=>request("/api/control",jwt,session,{key:"paused",value});
+      assert.ok((await pause(false)).ok);
+      assert.equal((await request(route,jwt,session,{...cmd,url:"https://example.invalid"})).status,409);
+      const trial=await request(route,jwt,session,cmd);
+      const raw=await trial.text();clean(raw);
+      assert.equal(trial.status,200,JSON.parse(raw).stage);
+      const result=JSON.parse(raw);
+      assert.equal(result.analysis.modelCalls,0);
+      assert.equal(result.analysis.commercialEvidence,false);
+      assert.equal(result.analysis.variants[0].mentions,null);
+      assert.equal(result.analysis.variants[0].stock,null);
+      assert.equal(result.quote,null);
+      assert.doesNotMatch(raw,/PRIVATE_|example.invalid|CRU-U/);
+      assert.equal((await request(route,jwt,session,cmd)).status,429);
+      assert.deepEqual(gubo.calls.slice(before),["/conexao","/catalogo/variantes?limite=10"]);
+      assert.deepEqual(await count(),prev);
+      assert.ok((await pause(true)).ok);
+      assert.equal(outbound,0);
+    });
     await test("11.8 • inteiros legados lidos sem escrita e convertidos pelo próximo controle",async()=>{
       // Reproduce the old serialization, never use SQL to enable the happy path.
       await db.prepare("UPDATE records SET value=json_set(value,'$.paused',json_extract('true','$'),'$.scheduled',json_extract('false','$')) WHERE name='control'").run();

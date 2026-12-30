@@ -1,3 +1,5 @@
+import { Stop, closed, ensure, exact, select } from "./contracts.ts";
+export { Stop, closed, ensure, exact, select } from "./contracts.ts";
 import { flowSignal, type SignalBindings } from "../operations/gubo-signal.ts";
 import { comparison } from "../desk/registry.ts";
 import { operationalBoundary } from "../operations/protocol.ts";
@@ -42,22 +44,6 @@ export const descriptions: Record<string, string> = {
   supplier: "C4, estoque e estimativa de frete revisados",
   economics: "Subtotal de referências e lacunas de margem",
 };
-export class Stop extends Error {}
-export function ensure(
-  test: unknown,
-  reason = "Contrato recusado",
-): asserts test {
-  if (!test) throw new Stop(reason);
-}
-export function exact(x: any, keys: string[]) {
-  return (
-    x &&
-    typeof x === "object" &&
-    !Array.isArray(x) &&
-    Object.keys(x).length === keys.length &&
-    keys.every((k) => Object.hasOwn(x, k))
-  );
-}
 export function plain(s: unknown, max = 320): s is string {
   return (
     typeof s === "string" &&
@@ -81,15 +67,6 @@ export const validTool = (actor: string, tool: string, subject: string) =>
   people.includes(actor) &&
   grants[actor].includes(tool) &&
   choices[tool].includes(subject);
-export function closed(properties: Row) {
-  return {
-    type: "object",
-    properties,
-    required: Object.keys(properties),
-    additionalProperties: false,
-  };
-}
-export const select = (items: string[]) => ({ type: "string", enum: items });
 export function definition(name: string, subject: string) {
   return {
     type: "function",

@@ -274,3 +274,39 @@ test("11.10 • direção privada aprovada ou vencida nunca comprova demanda par
     );
   }
 });
+
+test("46 · lançamento relativo sem âncora, revogação de estrutura e nenhuma coleta", async (t) => {
+  const { style, send, save, decide, expire } = lab(t);
+  const get = async () => ((await (await send()).json()) as any).launch;
+  const first = await get();
+  assert.equal(first.verdict, "NO-GO");
+  assert.deepEqual(first.cards, []);
+  assert.ok(first.calendar.every((x: any) => x.day === null));
+  assert.deepEqual(
+    first.calendar.map((x: any) => x.offset),
+    [-14, -10, -7, -3, 0, 1, 7],
+  );
+  assert.equal(first.social || first.tracking || first.render, false);
+  assert.ok(first.events.every((x: any) => x.count === null && !x.send));
+  assert.ok((await style()).ok);
+  const b = save();
+  for (const patch of [
+    { releaseDate: "2026-12-30" },
+    { social: true },
+    { approved: true },
+    { event: "purchase" },
+    { product: "x" },
+    { assetRights: true },
+  ]) {
+    assert.equal((await send({ ...b, ...patch })).status, 409);
+  }
+  assert.ok((await send(b)).ok);
+  assert.equal((await get()).outline, null);
+  assert.ok((await send(decide(b.id))).ok);
+  assert.equal((await get()).outline.version, 1);
+  assert.equal((await get()).releaseDate, null);
+  assert.ok((await send(decide(b.id, 1, "revoke"))).ok);
+  assert.equal((await get()).outline, null);
+  expire();
+  assert.equal((await get()).releaseDate, null);
+});

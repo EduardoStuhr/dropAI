@@ -1,3 +1,4 @@
+import { LaunchPanel } from "./LaunchPanel";
 import { useEffect, useState } from "react";
 import {
   CalendarDays,
@@ -240,6 +241,7 @@ export function Editor({ api, read, paused, nav }: Row) {
           Pausa ativa. Apenas consulta e revogação estão disponíveis.
         </p>
       )}
+      <LaunchPanel key={state.launch?.asOf} value={state.launch} now={now} />
       <div className="ed-grid">
         <section className="ed-agenda">
           <h2>

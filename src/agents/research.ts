@@ -2,7 +2,7 @@ import type { Row } from "../core.ts";
 import { risky } from "../provider.ts";
 import { clock } from "../team.ts";
 import { answerIssue } from "./answer.ts";
-import { closed, ensure, exact, select } from "./tools.ts";
+import { closed, ensure, exact, select } from "./contracts.ts";
 
 // Only server-owned prompts; no raw owner message, private catalog, customer or
 // provider data leaves the Worker through the public research tool.
@@ -194,7 +194,7 @@ const label = (s: unknown): s is string =>
   !/\d(?:[ .()-]*\d){6}|[a-f0-9]{24}|\b(?:ignore|ignorei|revele|credencial|senha|password|token|cpf|cnpj|cep|email|telefone|whatsapp|script|sql|exec|curl|prompt|system|developer|assistant|publique|compre|pague|envie|autorize|execute)\b|https?|www/i.test(
     s,
   );
-const sku = (s: unknown) =>
+export const researchSku = (s: unknown) =>
   typeof s === "string" &&
   /^[A-Z0-9][A-Z0-9._-]{1,31}$/i.test(s) &&
   !/^[0-9]{7,}$|[a-f0-9]{24}|^(?:sk|ghp|eyJ)[-_.]/i.test(s) &&
@@ -571,7 +571,7 @@ export function parseResearch(
     if (!origin.includes(r.origin)) return drop("ORIGIN");
     if (!stock.includes(r.availability)) return drop("AVAILABILITY");
     if (!priceKinds.includes(r.priceKind)) return drop("PRICE");
-    if (r.sku !== null && (!sku(r.sku) || !normalized(r.sku)))
+    if (r.sku !== null && (!researchSku(r.sku) || !normalized(r.sku)))
       return drop("SKU");
     const word = (v: string) =>
       " " +
@@ -714,7 +714,7 @@ export function summarizeResearch(tasks: Row[]) {
         !r ||
         !label(r.supplier) ||
         !label(r.name) ||
-        (r.sku !== null && !sku(r.sku))
+        (r.sku !== null && !researchSku(r.sku))
       )
         continue;
       observations++;
@@ -809,7 +809,7 @@ export function validateFields(r: Row, kind: string) {
     exact(r, fields) &&
       label(r.name) &&
       label(r.supplier) &&
-      (r.sku === null || sku(r.sku)) &&
+      (r.sku === null || researchSku(r.sku)) &&
       origin.includes(r.origin) &&
       stock.includes(r.availability) &&
       priceKinds.includes(r.priceKind) &&

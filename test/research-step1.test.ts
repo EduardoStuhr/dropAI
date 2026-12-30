@@ -1120,3 +1120,71 @@ test("Corrida entre revisão individual e grupo · no máximo um APOLLO e seis r
   );
   assert.equal(db.prepare("SELECT count(*) n FROM ledger").get()?.n, 1);
 });
+
+test("Triagem e agenda · ficha citada com SKU literal, conflito, expiração e isolamento de canal", async () => {
+  const { screenVariants } =
+    await import("../src/operations/variant-research.ts");
+  const { launchProjection } = await import("../src/editorial/launch.ts");
+  const now = Date.now(),
+    first = offlineTask(observation, now - 86400000 + 25000);
+  const entry = {
+    standardSku: "FX-2",
+    boundSku: "HIDDEN-X",
+    available: true,
+    referenceCents: 999,
+  };
+  const result = screenVariants([entry], false, [first], now, true, now);
+  assert.equal(result.variants[0].mentions, 1);
+  assert.equal(result.until, now + 25000);
+  assert.equal(result.variants[0].acquisition, null);
+  assert.equal(
+    screenVariants([entry], false, [first], now, false, now).held,
+    1,
+  );
+  assert.equal(
+    screenVariants(
+      [{ ...entry, standardSku: "fx-2" }],
+      false,
+      [first],
+      now,
+      true,
+      now,
+    ).variants[0].mentions,
+    0,
+  );
+  const second = offlineTask(
+    {
+      ...observation,
+      price: "R$ 23,90",
+      evidence: observation.evidence.replace("19,90", "23,90"),
+    },
+    now,
+  );
+  assert.match(
+    screenVariants([entry], false, [first, second], now, true, now).variants[0]
+      .atlas,
+    /conflito/,
+  );
+  const active = launchProjection(
+    [first],
+    { active: true, version: 2, format: "reel", expires: now + 5000 },
+    true,
+    now,
+  );
+  assert.equal(active.cards.length, 1);
+  assert.equal(active.cards[0].approved, false);
+  assert.equal(active.cards[0].productBrief, null);
+  assert.deepEqual(
+    active.cards[0].preparation.map((v) => v.actor),
+    ["ORION", "PIXEL", "VISION"],
+  );
+  assert.equal(active.outline?.version, 2);
+  assert.ok(active.calendar.every((x) => x.day === null));
+  assert.ok(active.events.every((x) => x.send === false && x.count === null));
+  assert.doesNotMatch(JSON.stringify(active), /https:|HIDDEN-X/);
+  assert.equal(
+    launchProjection([first], null, true, now + 25000).cards.length,
+    0,
+  );
+  assert.equal(launchProjection([first], null, false, now).cards.length, 0);
+});
