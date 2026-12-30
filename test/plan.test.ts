@@ -127,9 +127,14 @@ test("Plano · contabilidade BRT, retenção de reserva, logística pendente e a
     "INSERT INTO ledger(task,day,month,reserved,charge) VALUES(?,?,?,?,?)",
   );
   put.run("a", day, month, 230600, 13000);
+  db.exec("UPDATE ledger SET web=1 WHERE task='a'");
   put.run("b", day, month, 12000, null);
   put.run("c", "1999-11-01", "1999-11", 20000, 20000);
   const { signals: s } = await read();
+  assert.equal(s.usage.webUnreconciled, 1);
+  assert.equal(s.usage.billed, null);
+  assert.equal(s.usage.webAllowed, false);
+  assert.match(s.alerts.join(), /Costs/);
   assert.equal(s.usage.held, 12000);
   assert.equal(s.usage.settled, 13000);
   assert.equal(s.usage.daily, 150000);

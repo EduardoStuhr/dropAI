@@ -213,8 +213,8 @@ test("Triagem · disponibilidade, página vazia, SKU Unicode preservado, validad
 });
 test("Pesquisa · reserva integral dos modelos e hipótese de custo de cache, nenhuma troca de modelo", () => {
   assert.deepEqual(models, ["gpt-6-luna", "gpt-6.1-terra"]);
-  assert.equal(quote("Pesquisa", models[0], 800, true).reserve, 230600);
-  assert.equal(quote("Pesquisa", models[1], 800, true).reserve, 2126000);
+  assert.equal(quote("Pesquisa", models[0], 800, true).reserve, 283100);
+  assert.equal(quote("Pesquisa", models[1], 800, true).reserve, 2651000);
   assert.equal(quote("Assistida", models[0], 800).total, 7754);
   assert.equal(quote("Assistida", models[1], 800).total, 77536);
 });

@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -242,7 +243,7 @@ async function exerciseBench(
       const emit = (row: any) =>
         Response.json({
           status: "completed",
-          usage: { input_tokens: 400, output_tokens: 35 },
+          ...metered(400, 35),
           output: [row],
         });
       const body = JSON.parse(String(opts?.body));

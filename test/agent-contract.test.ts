@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 import { edition, skillContext } from "../src/agents/skills.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -102,10 +103,7 @@ function fixture(
     return Response.json({
       ...response(...output),
       id: canary,
-      usage: {
-        input_tokens: usage[count - 1][0],
-        output_tokens: usage[count - 1][1],
-      },
+      ...metered(usage[count - 1][0], usage[count - 1][1]),
     });
   };
   t.after(() => {

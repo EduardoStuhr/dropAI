@@ -1,3 +1,4 @@
+import { unresolved, billingBlock, searchBlock } from "./billing.ts";
 import { webHold } from "./agents/web-meter.ts";
 import { live } from "./control.ts";
 import { operationalBoundary } from "./operations/protocol.ts";
@@ -411,11 +412,12 @@ export async function engine(
 // Uncertain calls stay reserved. A task can never be billed twice by this queue.
 function reservation(guided: boolean, second = false, research = false) {
   return `INSERT OR IGNORE INTO ledger(task,run,actor,model,web,day,month,fx,reserved,status,created)
- SELECT ${second ? "?1||':2'" : "?1"},?2,?3,?4,?5,?6,?7,?8,?9,'Reservado',?10 FROM engine_config cfg
+ SELECT ${second ? "?1||':2'" : "?1"},?2,?3,?4,?5,?6,?7,?8,?9,'Reserva v47',?10 FROM engine_config cfg
  JOIN operators o ON o.name=?3 JOIN tasks t ON t.id=?1 JOIN records c ON c.name='control'
  WHERE o.enabled AND t.owner=?11 AND t.state='Em execução' AND ${live}
  AND json_extract(c.value,'$.level')>=2 AND (json_extract(c.value,'$.level')<3 OR t.approval=1)
  AND (t.run NOT LIKE 'day-%' OR json_extract(c.value,'$.scheduled')=1)
+ AND NOT EXISTS(SELECT 1 FROM ledger WHERE ${unresolved})
  AND (SELECT count(*) FROM ledger WHERE day=?6)<min(cfg.calls,?12)
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE day=?6)<=min(${research ? "?19" : "cfg.daily"},?13)
  AND ?9+(SELECT coalesce(sum(coalesce(charge,reserved)),0) FROM ledger WHERE month=?7)<=min(cfg.monthly,?14)
@@ -641,7 +643,8 @@ export async function tick(e: Runtime, cron: boolean) {
         context,
         mem,
       );
-      if ((req.web && !l.search) || req.reserved > l.task)
+      if (req.web) return block(searchBlock);
+      if (req.reserved > l.task)
         return block("Ferramenta ou teto por tarefa indisponível");
       const res = await stmt(
         reserveSQL,
@@ -667,7 +670,10 @@ export async function tick(e: Runtime, cron: boolean) {
         return block("Limite atingido, pausa ou permissão insuficiente");
       billed = true;
       const response = await respond(e.OPENAI_API_KEY!, req);
-      const status = response.error || "Conectado";
+      const status =
+        response.charge == null || response.charge > req.reserved
+          ? billingBlock
+          : response.error || "Conectado";
       writes.push(
         stmt(
           "UPDATE ledger SET charge=?,inputs=?,outputs=?,status=? WHERE task=?",

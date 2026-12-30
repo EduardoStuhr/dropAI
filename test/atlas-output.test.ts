@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 // Synthetic laboratory only. Nothing here reconstructs the rejected QA output.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -75,7 +76,7 @@ function fixture(rows: any[], inline = false) {
   return {
     status: "completed",
     max_tool_calls: 2,
-    usage: { input_tokens: 13268, output_tokens: 442 },
+    ...metered(13268, 442),
     tool_usage: { web_search: { num_requests: 1 } },
     output: [
       {
@@ -300,7 +301,7 @@ test("ATLAS · D1 parcial com recibo, revisão APOLLO e reconsulta local sem nov
     sent++;
     assert.equal(
       db.prepare("SELECT reserved FROM ledger WHERE task=?").get(key)?.reserved,
-      230600,
+      283100,
     );
     return Response.json(fixture([one, { ...two, supplier: "PRIVATE" }], true));
   };
@@ -318,7 +319,7 @@ test("ATLAS · D1 parcial com recibo, revisão APOLLO e reconsulta local sem nov
     ).status,
     200,
   );
-  const exec = { op: "execute", id: key, model, cap: 230600 };
+  const exec = { op: "execute", id: key, model, cap: 283100 };
   assert.equal((await run(exec)).status, 200);
   assert.equal((await run(exec)).status, 409);
   const receipt = db.prepare("SELECT * FROM ledger WHERE task=?").get(key)!;
@@ -344,7 +345,7 @@ test("ATLAS · capacidade limitada pelo dia, mês, número de chamadas e reserva
   const cap = quote("Pesquisa", model, 800, true).total;
   assert.deepEqual(capacity(34, 40420, 1000000, 40, 4500000, cap), {
     remaining: 6,
-    fullReservations: 4,
+    fullReservations: 3,
   });
   assert.equal(
     capacity(34, 40420, 150000, 40, 4500000, cap)?.fullReservations,
@@ -402,18 +403,18 @@ test("Texto público · marcador nativo no intervalo [69,152) do guia, com frase
 test("Texto público · quatro linhas sem anotações continuam sem prova, mesmo com sources e cobrança", async () => {
   const v = fixture([one, two, one, two]);
   delete v.output[1].content[0].annotations;
-  v.usage = { input_tokens: 8791, output_tokens: 286 };
+  v.usage = metered(8791, 286).usage;
   const { usage, reason, result } = await trip(v);
   assert.equal(result, undefined);
   assert.match(reason, /CITATION_MISSING=4/);
   assert.match(usage.status, /annotations 0 · url_citation 0 .*sources 4/);
   assert.equal(usage.charge, 11973);
-  assert.deepEqual(capacity(35, 52393, 1000000, 40, 4500000, 230600), {
+  assert.deepEqual(capacity(35, 52393, 1000000, 40, 4500000, 283100), {
     remaining: 5,
-    fullReservations: 4,
+    fullReservations: 3,
   });
   assert.equal(
-    capacity(0, 0, 150000, 40, 4500000, 230600)?.fullReservations,
+    capacity(0, 0, 150000, 40, 4500000, 283100)?.fullReservations,
     0,
   );
 });
@@ -644,7 +645,7 @@ test("ATLAS · escala sintética do reteste com quatro marcadores e estatística
       type: "url",
       url: "https://laboratorio" + i + ".example/colecao",
     });
-  v.usage = { input_tokens: 8927, output_tokens: 233 };
+  v.usage = metered(8927, 233).usage;
   const r = await trip(v);
   assert.equal(r.reason, "R1 · pesquisa · TEXT_SECURITY_EVIDENCE_CLEAN_ACTION");
   assert.match(
@@ -652,9 +653,9 @@ test("ATLAS · escala sintética do reteste com quatro marcadores e estatística
     /annotations 4 · url_citation 4 · inline 4 · faixas 0 · sources 19 · URLs válidas 19 · únicas 15/,
   );
   assert.equal(r.usage.charge, 11961);
-  assert.deepEqual(capacity(36, 64354, 1000000, 40, 4500000, 230600), {
+  assert.deepEqual(capacity(36, 64354, 1000000, 40, 4500000, 283100), {
     remaining: 4,
-    fullReservations: 4,
+    fullReservations: 3,
   });
 });
 

@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sandbox } from "./agent-db.ts";
@@ -122,8 +123,8 @@ test("05B.1 • DAG fechado, sem privilégio de ferramenta ou transferência", (
   );
 });
 test("05B.1 • web fechada, citações higienizadas e reservas conservadoras", () => {
-  assert.equal(quote("Pesquisa", model, 800).total, 220600);
-  assert.equal(quote("Pesquisa", models[1], 800).total, 2116000);
+  assert.equal(quote("Pesquisa", model, 800).total, 273100);
+  assert.equal(quote("Pesquisa", models[1], 800).total, 2641000);
   assert.equal(quote("Sonda", model, 800).total, 916);
   const web = { ...task, mode: "Pesquisa", kind: "web:cabos" };
   assert.throws(() => payload({ ...web, actor: "IRIS" }, model, 800, []));
@@ -238,10 +239,7 @@ test("05B.1 • cancelamento, pausa e prazo após resposta impedem continuação
         if (reason === "over" || reason === "schema")
           return Response.json({
             status: "completed",
-            usage: {
-              input_tokens: reason === "over" ? 99999 : 12,
-              output_tokens: 9,
-            },
+            ...metered(reason === "over" ? 99999 : 12, 9),
             output: [],
           });
         return responseFixture(url, opts);

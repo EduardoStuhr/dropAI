@@ -1,3 +1,11 @@
+import {
+  billingBlock,
+  billingPolicy,
+  requestPolicy,
+  verifiedUsage,
+  webReserve,
+  searchBlock,
+} from "./billing.ts";
 import type { Row } from "./core.ts";
 import { profiles, webActors } from "./team.ts";
 export interface Policy {
@@ -102,6 +110,7 @@ export function requestFor(
     instructions,
     input,
     store: false,
+    ...billingPolicy(),
     max_output_tokens: max,
     ...(web
       ? {
@@ -111,14 +120,14 @@ export function requestFor(
         }
       : {}),
   };
-  const reserved = price(
-    model,
-    web
-      ? 1050000
-      : new TextEncoder().encode(JSON.stringify(body)).length + 2048,
-    max,
-    Number(web),
-  );
+  const reserved = web
+    ? webReserve(model === models[1], max, 1)
+    : price(
+        model,
+        new TextEncoder().encode(JSON.stringify(body)).length + 2048,
+        max,
+        0,
+      );
   return { body, reserved, web };
 }
 export function diagnostic(status: number, code: string) {
@@ -138,6 +147,9 @@ export async function respond(
   send: typeof fetch = fetch,
 ): Promise<Row> {
   try {
+    if (!requestPolicy(req.body)) return { error: billingBlock };
+    if ((req.web || req.body.tools) && send === fetch)
+      return { error: searchBlock };
     const r = await send("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: {
@@ -152,9 +164,6 @@ export async function respond(
     if (!r.ok)
       return {
         error: diagnostic(r.status, String(v.error?.code)),
-        ...([400, 401, 402, 403, 404, 429].includes(r.status)
-          ? { charge: 0 }
-          : {}),
       };
     const inputs = v.usage?.input_tokens,
       outputs = v.usage?.output_tokens;
@@ -166,6 +175,13 @@ export async function respond(
     const searches = v.output.filter(
       (x: Row) => x.type === "web_search_call",
     ).length;
+    if (
+      !verifiedUsage(v, req.body.model) ||
+      (req.web
+        ? v.tool_usage?.web_search?.num_requests !== searches
+        : searches || v.tool_usage?.web_search)
+    )
+      return { error: billingBlock };
     const usage = {
       inputs,
       outputs,

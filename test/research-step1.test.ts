@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 import { checkedBatch, dossiers, batchSQL } from "../src/agents/dossiers.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -69,7 +70,7 @@ function response(rows: any[] = [observation]) {
         content: [{ type: "output_text", text, annotations }],
       },
     ],
-    usage: { input_tokens: 500, output_tokens: 180 },
+    ...metered(500, 180),
   };
 }
 test("Etapa 1 · pesquisa efetiva por agente, schema fechado e evidência atribuída sem aprovação", () => {
@@ -127,7 +128,7 @@ test("Etapa 1 · autorização diária expira em Brasília e não funciona em pr
   assert.equal(researchSession({ ...env, AGENT_ENV: "prod" }, now), null);
   assert.equal(researchSession({ ...env, AI_WEB_ENABLED: "false" }, now), null);
   assert.equal(researchSession({ ...env, QA_RESEARCH_USD: "2.00" }, now), null);
-  assert.equal(quote("Pesquisa", model, 800, true).total, 230600);
+  assert.equal(quote("Pesquisa", model, 800, true).total, 283100);
 });
 test("Etapa 1 · tarefa real interceptada, reserva e resultado D1, APOLLO sem rede e duplicação rejeitada", async (t) => {
   const { env, db } = sandbox();
@@ -144,7 +145,7 @@ test("Etapa 1 · tarefa real interceptada, reserva e resultado D1, APOLLO sem re
     assert.equal(
       db.prepare("SELECT reserved FROM ledger WHERE charge IS NULL").get()
         ?.reserved,
-      230600,
+      283100,
     );
     return Response.json(response());
   };
@@ -177,7 +178,7 @@ test("Etapa 1 · tarefa real interceptada, reserva e resultado D1, APOLLO sem re
     tool: "",
     goal: "",
   };
-  const execute = { op: "execute", id: id + ":0", model, cap: 230600 };
+  const execute = { op: "execute", id: id + ":0", model, cap: 283100 };
   assert.equal((await run(prepare, false)).status, 403);
   assert.equal((await run({ ...prepare, actor: "ORION" })).status, 409);
   assert.equal((await run(prepare)).status, 200);
@@ -318,7 +319,7 @@ test("Etapa 1 · sessão contabiliza consumo prévio e mantém limite de quarent
       200,
     );
     assert.equal(
-      (await run({ op: "execute", id: id + ":0", model, cap: 230600 })).status,
+      (await run({ op: "execute", id: id + ":0", model, cap: 283100 })).status,
       409,
     );
     assert.equal(
@@ -340,7 +341,7 @@ function batch(action = "search", bills = 2) {
   const v: any = response([supplier]);
   v.max_tool_calls = 2;
   v.tool_usage.web_search.num_requests = bills;
-  v.usage = { input_tokens: 13272, output_tokens: 494 };
+  v.usage = metered(13272, 494).usage;
   v.output.splice(1, 0, {
     id: "ws_two",
     type: "web_search_call",
@@ -428,12 +429,13 @@ test("Etapa 1 · ATLAS, duas ações serializadas, custo por tool_usage e faixa 
     assert.equal(r.eligible, false);
   }
 });
-test("Etapa 1 · telemetria opcional ausente retém reserva, anomalia bloqueia e excedente fica registrado", async () => {
+test("Etapa 1 · telemetria ausente bloqueia e retém reserva, anomalia bloqueia e excedente fica registrado", async () => {
   const v = batch();
   delete v.tool_usage;
   const omitted = await trip(v);
   assert.equal(omitted.settled.charge, null);
-  assert.equal(omitted.result.verdict, "sem_prova");
+  assert.equal(omitted.result, undefined);
+  assert.match(omitted.reason, /Fatura N.D/);
   assert.match(omitted.settled.status, /faturáveis N.D/);
   for (const modify of [
     (x: any) => x.output.splice(1, 0, { ...x.output[0], id: "ws_three" }),
@@ -441,7 +443,7 @@ test("Etapa 1 · telemetria opcional ausente retém reserva, anomalia bloqueia e
     (x: any) => (x.tool_usage.web_search.num_requests = 3),
     (x: any) => (x.output[0].action.type = "PRIVATE_OTHER"),
     (x: any) => (x.max_tool_calls = 1),
-    (x: any) => (x.usage.output_tokens = 801),
+    (x: any) => (x.usage = metered(13272, 801).usage),
   ]) {
     const x = batch();
     modify(x);
@@ -552,7 +554,7 @@ test("Etapa 1 · D1 QA soma as 33 chamadas anteriores, exige nova aprovação e 
       ).status,
       200,
     );
-    return { op: "execute", id: id + ":0", model, cap: 230600 };
+    return { op: "execute", id: id + ":0", model, cap: 283100 };
   };
   let sent = 0;
   globalThis.fetch = async () => {
@@ -562,7 +564,7 @@ test("Etapa 1 · D1 QA soma as 33 chamadas anteriores, exige nova aprovação e 
         "SELECT SUM(coalesce(charge,reserved)) n FROM ledger WHERE day=?",
       )
       .get(today);
-    if (sent === 1) assert.equal(row?.n, 258034);
+    if (sent === 1) assert.equal(row?.n, 310534);
     return Response.json(sent === 1 ? batch() : batch("open_page", 2));
   };
   const first = await prep();
@@ -577,7 +579,7 @@ test("Etapa 1 · D1 QA soma as 33 chamadas anteriores, exige nova aprovação e 
     .get(second.id);
   assert.match(String(row?.status), /^Pesquisa suspensa .*open_page 1/);
   assert.equal(row?.charge, null);
-  assert.equal(row?.reserved, 230600);
+  assert.equal(row?.reserved, 283100);
   assert.equal((await run(await prep())).status, 409);
   assert.equal(sent, 2);
   const status = (await (await run(null)).json()) as any;
@@ -585,11 +587,11 @@ test("Etapa 1 · D1 QA soma as 33 chamadas anteriores, exige nova aprovação e 
   assert.equal(status.connectivity.researchSession.calls, 35);
   assert.equal(
     status.connectivity.researchSession.spent,
-    27434 + 23025 + 230600,
+    27434 + 23025 + 283100,
   );
   assert.equal(
     db.prepare("SELECT sum(coalesce(charge,reserved)) n FROM ledger").get()?.n,
-    27434 + 23025 + 230600,
+    27434 + 23025 + 283100,
   );
 });
 

@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 // Local browser harness. The HTTP/auth boundary has its own Worker tests.
 import { createInterface } from "node:readline";
 import { sandbox } from "./agent-db.ts";
@@ -84,10 +85,7 @@ globalThis.fetch = async (url, opts) => {
         : creative.answer;
     return Response.json({
       status: "completed",
-      usage: {
-        input_tokens: creative.usage[1][0],
-        output_tokens: creative.usage[1][1],
-      },
+      ...metered(creative.usage[1][0], creative.usage[1][1]),
       output: [message(answer, "sem_prova")],
     });
   }
@@ -99,7 +97,7 @@ globalThis.fetch = async (url, opts) => {
     const fail = JSON.parse(b.input[0].content).objective === "Teste de recusa";
     return Response.json({
       status: "completed",
-      usage: { input_tokens: 302, output_tokens: 57 },
+      ...metered(302, 57),
       output: [message(fail ? "<b>Conteúdo recusado</b>" : answer, verdict)],
     });
   }

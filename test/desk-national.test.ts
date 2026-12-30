@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -320,7 +321,7 @@ test("11.2 • quatro agentes em duas rodadas interceptadas, retirada, pausa, DR
       const emit = (row: any) =>
         Response.json({
           status: "completed",
-          usage: { input_tokens: 400, output_tokens: 35 },
+          ...metered(400, 35),
           output: [row],
         });
       if (++rounds === 1)
@@ -420,7 +421,7 @@ test("11.2 • observação nacional expirada, consentimento retirado entre roda
     const emit = (row: any) =>
       Response.json({
         status: "completed",
-        usage: { input_tokens: 400, output_tokens: 35 },
+        ...metered(400, 35),
         output: [row],
       });
     if (++rounds === 1)

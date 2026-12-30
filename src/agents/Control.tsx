@@ -311,6 +311,8 @@ function estimate(s: Row, actor: string, mode: string, subject = "") {
         task: session.cap,
       }
     : l;
+  const financial = c.billingBlock || (mode === "Pesquisa" && c.webBlock);
+  if (financial) return { model, cap, reason: financial };
   const reason = session?.blocked
     ? "Pesquisa suspensa após divergência. Reconciliar o consumo antes de outro ensaio."
     : session &&
@@ -386,7 +388,7 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
       <small>
         {model} ·{" "}
         {mode === "Assistida" ? "2 rodadas • 1 ferramenta" : "1 rodada"} ·{" "}
-        {cap ? usd(cap) : "Teto N/D"} de reserva máxima
+        {cap ? usd(cap) : "Teto N/D"} de reserva interna
       </small>
       {mode === "Proposta" && (
         <small>
@@ -559,7 +561,7 @@ export function Step({ s, t, act, off }: Row) {
           )}
         </p>
       ) : (
-        <p>Reserva máxima · {cap ? usd(cap) : "N/D"}</p>
+        <p>Reserva interna · {cap ? usd(cap) : "N/D"}</p>
       )}
       {data?.research?.version === 1 && t.state === "Concluída" && (
         <>
@@ -640,7 +642,7 @@ export function Step({ s, t, act, off }: Row) {
                 (t.mode === "Pesquisa" && c.dossiers?.recent?.[t.kind.slice(4)]
                   ? "Já existe um lote recente para este tema. Repetir consome uma nova chamada. "
                   : "") +
-                  "Autorizar esta etapa de leitura com reserva máxima de " +
+                  "Autorizar esta etapa de leitura com reserva interna de " +
                   usd(cap) +
                   "?",
               ) && act("execute", { id: t.id, model, cap })

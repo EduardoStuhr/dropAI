@@ -1,3 +1,11 @@
+import {
+  billingBlock,
+  billingPolicy,
+  requestPolicy,
+  verifiedUsage,
+  webReserve,
+  searchBlock,
+} from "../billing.ts";
 import { batchCalls, webMeter, validateBatch, webHold } from "./web-meter.ts";
 import {
   isResearch,
@@ -46,10 +54,13 @@ const answerSchema = closed({
   verdict: select(verdicts),
 });
 export function quote(mode: string, model: string, max: number, batch = false) {
+  ensure(models.includes(model), "Modelo indisponível");
   const output = mode === "Sonda" ? 128 : Math.min(max, 800);
   const input = mode === "Pesquisa" ? 1050000 : mode === "Sonda" ? 4096 : 16384;
   const calls = mode === "Pesquisa" ? (batch ? batchCalls : 1) : 0;
-  const reserve = price(model, input, output, calls);
+  const reserve = calls
+    ? webReserve(model === models[1], output, calls)
+    : price(model, input, output, calls);
   return {
     calls,
     input,
@@ -107,6 +118,7 @@ export function payload(t: Row, model: string, max: number, parents: Row[]) {
   const body: Row = {
     model,
     store: false,
+    ...billingPolicy(),
     reasoning: { effort: "none" },
     max_output_tokens: quote(t.mode, model, max).output,
     instructions:
@@ -484,6 +496,12 @@ export async function roundTrip(
         exact(body.tools[0], ["type"]),
       "Configuração de pesquisa incompatível",
     );
+  ensure(requestPolicy(body), billingBlock);
+  ensure(!q.calls || send !== fetch, searchBlock);
+  ensure(
+    q.calls || !body.tools?.some((tool: Row) => tool.type !== "function"),
+    searchBlock,
+  );
   const raw = JSON.stringify(body);
   ensure(
     new TextEncoder().encode(raw).length <= Math.min(q.input - 2048, 14336),
@@ -545,6 +563,15 @@ export async function roundTrip(
     ensure(meter, "Estrutura de saída inválida");
     // Billable searches come from tool_usage, never from the output array.
     // Absent telemetry keeps the full hold even if citations validate.
+    ensure(verifiedUsage(v, body.model), billingBlock);
+    if (q.calls && meter.billed === null) {
+      hold = true;
+      throw new Stop(billingBlock);
+    }
+    ensure(
+      q.calls || (!meter.total && !v.tool_usage?.web_search),
+      billingBlock,
+    );
     const calculated = price(
       body.model,
       inputs,
@@ -565,9 +592,7 @@ export async function roundTrip(
       ? calculated > q.reserve
         ? calculated
         : null
-      : q.calls && meter.billed === null
-        ? null
-        : calculated;
+      : calculated;
     ensure(
       !hold,
       meter.mismatch
@@ -608,6 +633,12 @@ export async function roundTrip(
     throw new Stop(usage.status);
   } finally {
     usage.status = (hold && batch ? webHold : "") + usage.status + audit;
+    if (
+      sent &&
+      (usage.charge === null || hold) &&
+      !usage.status.includes(billingBlock)
+    )
+      usage.status += " · " + billingBlock;
     await settle(usage);
   }
 }

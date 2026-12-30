@@ -105,9 +105,10 @@ export function PlanView({ data, save, busy, read }: Row) {
             {usd(u.settled)} · reservas em aberto {usd(u.held)}.
           </p>
           <small>
-            Saldo do limite padrão {usd(u.remaining)} · reserva web{" "}
+            Diferença contábil do limite padrão {usd(u.remaining)} · reserva web{" "}
             {usd(u.reserve)} · mês {usd(u.monthUsage)} de {usd(u.monthly)}.
-            Crédito do provedor N/D.
+            Fatura e crédito do provedor N/D. Sem reconciliação de cache ou tier
+            no histórico. A reserva não garante o custo máximo.
           </small>
         </div>
         <div>

@@ -19,9 +19,10 @@ function Workload({ report }: Row) {
         sem confirmação suficiente. Falhas históricas podem ter sido resolvidas.
       </p>
       <p>
-        Consumo e reservas do dia por perfil, incluindo tentativas. Consulte os
-        limites globais e mensais em Prontidão → Plano operacional. O limite do
-        perfil não é saldo disponível.
+        Estimativas internas e reservas do dia por perfil, incluindo tentativas.
+        Consulte os limites globais e mensais em Prontidão → Plano operacional.
+        O limite do perfil não é saldo disponível. Fatura N/D. O histórico não
+        discrimina gravações de cache e tier.
       </p>
       <button aria-pressed={all} onClick={() => setAll(!all)}>
         {all ? "Somente com alertas" : "Ver todos os perfis"}

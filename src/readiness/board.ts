@@ -1,3 +1,4 @@
+import { billingBlock, unresolved, searchBlock } from "../billing.ts";
 import { repo } from "../db.ts";
 import { live } from "../control.ts";
 import { clock } from "../team.ts";
@@ -77,7 +78,8 @@ async function signals(e: Runtime) {
       get("control"),
       stmt(
         `SELECT count(*) calls,coalesce(sum(charge),0) settled,coalesce(sum(CASE WHEN charge IS NULL THEN reserved ELSE 0 END),0) held,
-    count(*)-count(charge) pending FROM ledger WHERE day=?`,
+    count(*)-count(charge) pending,
+    count(*) FILTER(WHERE web=1) webUnreconciled FROM ledger WHERE day=?`,
         day,
       ).first<Row>(),
       stmt(
@@ -145,7 +147,17 @@ async function signals(e: Runtime) {
     last.started > asOf - stockWindow &&
     changes === 0
   );
-  const alerts = [];
+  const blocked = !!(await stmt(
+    "SELECT 1 FROM ledger WHERE " + unresolved + " LIMIT 1",
+  ).first());
+  const alerts = [searchBlock];
+  if (blocked) alerts.push(billingBlock);
+  if (usage.webUnreconciled)
+    alerts.push(
+      "APOLLO · " +
+        usage.webUnreconciled +
+        " registro(s) web sem conciliação com Costs. Diferença de tarifa e cache N/D.",
+    );
   if (usage.pending)
     alerts.push(
       "APOLLO · conciliar reservas em aberto antes de repetir consultas.",
@@ -171,6 +183,9 @@ async function signals(e: Runtime) {
     day,
     usage: {
       ...usage,
+      billed: null,
+      blocked,
+      webAllowed: false,
       daily,
       monthly,
       monthUsage,

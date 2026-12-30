@@ -1,3 +1,9 @@
+import {
+  intercepted,
+  searchBlock,
+  unresolved,
+  billingBlock,
+} from "../billing.ts";
 import { relay } from "./relay.ts";
 import { batchSQL, checkedBatch, dossiers } from "./dossiers.ts";
 import { webHold } from "./web-meter.ts";
@@ -67,6 +73,7 @@ export type Runtime = Lab &
     legacyLocked?: boolean;
     viewer?: boolean;
     testTransport?: () => boolean;
+    fixtureSearch?: typeof fetch;
   };
 const restricted = "mode IN ('Assistida','Proposta','Sonda','Pesquisa')";
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -107,7 +114,10 @@ async function record(
 }
 export async function readiness(e: Runtime, authorized: boolean) {
   const { stmt } = repo(e);
-  const session = authorized ? researchSession(e) : null;
+  const session = authorized && intercepted(e) ? researchSession(e) : null;
+  const blocked = !!(await stmt(
+    "SELECT 1 FROM ledger WHERE " + unresolved + " LIMIT 1",
+  ).first());
   const tally = session
     ? await stmt(
         "SELECT count(*) calls, coalesce(sum(coalesce(charge,reserved)),0) spent, count(CASE WHEN web=1 AND status LIKE ? THEN 1 END) blocked FROM ledger WHERE day=?",
@@ -179,6 +189,8 @@ export async function readiness(e: Runtime, authorized: boolean) {
     batchRates: Object.fromEntries(
       models.map((m) => [m, quote("Pesquisa", m, l.output, true).total]),
     ),
+    webBlock: intercepted(e) ? null : searchBlock,
+    billingBlock: blocked ? billingBlock : null,
     researchSubjects,
     researchProgress: summarizeResearch(researchTasks.results),
     dossiers:
@@ -215,6 +227,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
       rotated: e.AI_ROTATED === "true",
       confirmed: e.AI_SPEND_CONFIRMED === "true",
       ready:
+        !blocked &&
         enabled(e) &&
         ["2", "3"].includes(String(e.MAX_LEVEL)) &&
         !!e.AI_TASK_USD &&
@@ -347,6 +360,7 @@ export async function manual(
       const web = b.mode === "Pesquisa",
         tool = b.mode === "Assistida",
         probe = b.mode === "Sonda";
+      ensure(!web || intercepted(e), searchBlock);
       ensure(probe || b.mode === "Proposta" ? b.actor === "NEXUS" : true);
       ensure(
         tool
@@ -548,6 +562,13 @@ export async function manual(
       t.mode === "Sonda" ? models[0] : operator.model || l.defaultModel;
     const budget = quote(t.mode, model, l.output, isResearch(t));
     const web = t.mode === "Pesquisa";
+    ensure(!web || intercepted(e), searchBlock);
+    ensure(
+      !(await stmt(
+        "SELECT 1 FROM ledger WHERE " + unresolved + " LIMIT 1",
+      ).first()),
+      billingBlock,
+    );
     ensure(b.model === model && b.cap === budget.total, "Teto ou modelo mudou");
     ensure(
       enabled(e) &&
@@ -673,7 +694,7 @@ export async function manual(
         { ...t, key: e.OPENAI_API_KEY, evidence },
         n,
         until,
-        send,
+        web ? e.fixtureSearch! : send,
         async () => {
           const today = day();
           const result = await stmt(

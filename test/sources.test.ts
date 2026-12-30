@@ -1,3 +1,4 @@
+import { metered } from "./billing-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -390,7 +391,7 @@ test("05B.12 • segundo turno ATLAS recebe só projeção válida e revalida ap
       const deliver = (output: any) =>
         Response.json({
           status: "completed",
-          usage: { input_tokens: 300, output_tokens: 40 },
+          ...metered(300, 40),
           output: [output],
         });
       if (sent === 1)
