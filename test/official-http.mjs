@@ -41,7 +41,12 @@ async function exercise(
   shop = false,
   rollback = false,
 ) {
-  const lab = transport(),
+  const connectionId = randomUUID(),
+    lab = transport({
+      connect(c) {
+        c.id = connectionId;
+      },
+    }),
     reader = shopFixture();
   const { release, stmts } = JSON.parse(
     execFileSync(
@@ -430,6 +435,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
       const review = async () =>
         (await (await call(path + "?actor=NEXUS")).json()).review;
       const report = await review();
+      assert.ok(!JSON.stringify([report, x]).includes(connectionId));
       assert.equal(report.status, "NO-GO");
       assert.equal(
         report.cards[0].APOLLO.quotedFreightCents,

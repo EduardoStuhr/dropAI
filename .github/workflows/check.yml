@@ -18,6 +18,7 @@ on:
       - feat/06b-07b-eligibility-private-studio
       - feat/05b12-verified-commercial-sources
       - fix/05b11-real-only-shopify
+      - feat/53-official-evidence-review
       - main
       - feat/qa-variant-research-envelope
       - feat/qa-service-incident-drafts

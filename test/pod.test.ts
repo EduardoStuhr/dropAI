@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { sandbox } from "./agent-db.ts";
 import { seedDraft, domain } from "./desk-fixture.ts";
@@ -308,4 +309,107 @@ test("51 • resultado de outro ID, perda de resposta ou pausa após o POST não
     assert.ok(!(await l.invoke(quote, v.revision)).ok);
     assert.equal(l.count(), 1);
   }
+});
+
+// Synthetic connection only. Never use a provider identifier as a fixture.
+const v4 = "01234567-89ab-4cde-8fab-0123456789ab";
+test("54 • UUID v4 e con_ usam o digest exato, sem exposição ou segundo POST", async (t) => {
+  for (const id of [v4, "con_Test0001"]) {
+    const { db, view, invoke, count } = setup(t, {
+      connect(c: any) {
+        c.id = id;
+      },
+    });
+    assert.equal((await invoke(cat, 0)).status, 200);
+    const saved = db
+      .prepare(
+        "SELECT value FROM records WHERE name GLOB 'production/gubo/manual-v2/*'",
+      )
+      .get();
+    const hash = createHash("sha256").update(id).digest("hex");
+    assert.equal(JSON.parse(String(saved?.value)).connection, hash);
+    assert.equal((await invoke(quote, 1)).status, 200);
+    assert.equal((await invoke(quote, 1)).status, 409);
+    assert.equal((await invoke(quote, 2)).status, 409);
+    assert.equal(count(), 1);
+    const panel = JSON.stringify(await view());
+    assert.ok(!panel.includes(hash));
+    for (const data of [
+      panel,
+      JSON.stringify(db.prepare("SELECT * FROM records").all()),
+      JSON.stringify(db.prepare("SELECT * FROM activity").all()),
+    ])
+      assert.ok(!data.includes(id));
+  }
+});
+test("54 • formato inválido para em conexão antes do catálogo", async (t) => {
+  for (const id of [
+    null,
+    undefined,
+    123,
+    [v4],
+    "arbitrario",
+    "con_1234567",
+    "con_" + "a".repeat(49),
+    v4.toUpperCase(),
+    v4 + " ",
+    v4.slice(1),
+    v4.replaceAll("-", ""),
+    v4.replace("-4c", "-1c"),
+    v4.replace("-8f", "-7f"),
+    v4.replace("-8f", "-cf"),
+  ]) {
+    const { invoke, calls, view } = setup(t, {
+      connect(c: any) {
+        c.id = id;
+      },
+    });
+    assert.equal((await invoke(cat, 0)).status, 409);
+    assert.equal((await view()).last.phase, "CONEXAO_ID_FORMATO");
+    assert.deepEqual(calls, ["GET /conexao"]);
+  }
+});
+test("54 • conexão de frete inválida ou diferente não permite POST", async (t) => {
+  for (const [first, second, phase] of [
+    [v4, v4.slice(0, -1) + "c", "CONEXAO_DIVERGENTE"],
+    ["con_Test0001", "con_test0001", "CONEXAO_DIVERGENTE"],
+    [v4, "invalid", "CONEXAO_ID_FORMATO"],
+  ]) {
+    const { invoke, view, count } = setup(t, {
+      connect(c: any, catalog: boolean) {
+        c.id = catalog ? first : second;
+      },
+    });
+    assert.equal((await invoke(cat, 0)).status, 200);
+    assert.equal((await invoke(quote, 1)).status, 409);
+    assert.equal((await view()).last.phase, phase);
+    assert.equal((await invoke(quote, 2)).status, 409);
+    assert.equal(count(), 0);
+  }
+});
+test("54 • ESCOPO preservado, sem reabrir a revisão ou encurtar a janela", async (t) => {
+  const advance = clock(t);
+  let extra = true;
+  const { invoke, db, view, calls } = setup(t, {
+    connect(c: any) {
+      c.id = v4;
+      if (extra) c.chave.escopos.push("fretes:cotar");
+    },
+  });
+  assert.equal((await invoke(cat, 0)).status, 409);
+  assert.equal((await view()).last.phase, "ESCOPO");
+  const receipt = db.prepare(
+    "SELECT value FROM records WHERE name GLOB 'production/gubo/manual-v2/*' AND json_extract(value,'$.revision')=1",
+  );
+  const original = receipt.get();
+  assert.ok(original);
+  extra = false;
+  advance(299999);
+  assert.equal((await invoke(cat, 1)).status, 409);
+  assert.deepEqual(calls, ["GET /conexao"]);
+  advance(2);
+  assert.equal((await invoke(cat, 0)).status, 409);
+  assert.equal((await invoke(cat, 1)).status, 200);
+  assert.equal((await view()).revision, 2);
+  assert.deepEqual(receipt.get(), original);
 });
