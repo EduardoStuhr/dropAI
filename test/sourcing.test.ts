@@ -461,10 +461,23 @@ test("50 • lotes Basic inalterados em quantidade, foco documental e triagem lo
   assert.equal(before?.options.length, 13);
   for (const r of before!.options) {
     assert.ok(r.query.length <= 200 && !r.query.includes("undefined"));
-    if (r.actor === "ATLAS")
+    if (
+      ["nacionais-pod", "nacionais-utilidades", "nacionais-casa"].includes(r.id)
+    )
       assert.match(r.query, /catálogo próprio.*documentação API/);
-    if (r.actor === "MERCURY")
+    else if (r.id === "produtos-viagem")
       assert.match(r.query, /catálogo oficial.*SKU variante/);
+    else {
+      assert.ok(r.query.length <= 110);
+      assert.match(r.query, /fabricante brasileiro/);
+      assert.doesNotMatch(
+        r.query,
+        /documentação|API|integração|SaaS|ERP|blog|lista|contato|https?:/i,
+      );
+      if (r.actor === "TITAN")
+        assert.match(r.query, /site oficial.*(trocas|devoluções)/);
+      else assert.match(r.query, /catálogo (próprio|oficial)/);
+    }
   }
   const hit = (path: string, content: string) => ({
     url: site + path,
@@ -509,4 +522,62 @@ test("50 • lotes Basic inalterados em quantidade, foco documental e triagem lo
       .get()?.n,
     0,
   );
+});
+
+test("55 • quatro lotes encerrados mantêm recibos, filtros e veto a replay", async (t) => {
+  const { e, b, insert, db, send, count } = setup(t);
+  // Synthetic rows, mirroring only the aggregate distribution of discard codes.
+  const completed = [
+    ["nacionais-pod", 4, 5, 1],
+    ["nacionais-utilidades", 0, 7, 3],
+    ["nacionais-casa", 2, 4, 4],
+    ["produtos-viagem", 0, 9, 1],
+  ] as const;
+  for (const [batch, accepted, URL, PRIVACY] of completed) {
+    const id = randomUUID();
+    const sources = collect(
+      ["/", "/catalogo", "/produtos", "/atacado"]
+        .slice(0, accepted)
+        .map((path) => ({ url: site + path, content: "catálogo" })),
+      randomUUID(),
+    ).sources;
+    assert.equal(sources.length, accepted);
+    insert.run(
+      prefix + id,
+      JSON.stringify({
+        version: 2,
+        id,
+        batch,
+        phase: "CONCLUIDO",
+        at: Date.now(),
+        month: b.cycle,
+        reason: accepted ? "OK" : "FILTERED",
+        sources,
+        rejected: { URL, PRIVACY, CONTENT: 0, DUPLICATE: 0 },
+        request_id: randomUUID(),
+        reserved: 1,
+        credits: 1,
+      }),
+    );
+  }
+  const snapshot = () =>
+    db.prepare("SELECT name,value FROM records ORDER BY name").all();
+  const before = snapshot();
+  const status = await batchStatus(e);
+  assert.equal(status?.status, "PRONTO");
+  assert.equal(status?.held, 5);
+  assert.equal(status?.options.length, 9);
+  for (const [batch, accepted, URL, PRIVACY] of completed) {
+    assert.ok(!status?.options.some((o) => o.id === batch));
+    const h = status!.history.find((x) => x.batch === batch)!;
+    assert.equal(h.sources.length, accepted);
+    assert.deepEqual(h.rejected, { URL, PRIVACY, CONTENT: 0, DUPLICATE: 0 });
+    assert.equal(
+      (await runBatch(e, { ...b, batch, revision: 4, used: 5 }, true, send()))
+        .status,
+      409,
+    );
+  }
+  assert.equal(count(), 0);
+  assert.deepEqual(snapshot(), before);
 });

@@ -58,6 +58,27 @@ function Source({ source: s }: { source: Row }) {
     </li>
   );
 }
+function Preview({ option }: { option: Row }) {
+  return (
+    <div style={{ overflowWrap: "anywhere" }}>
+      <p>
+        <b>
+          {option.actor} · {option.id}
+        </b>{" "}
+        · {option.query}
+      </p>
+      <p>
+        {option.actor === "ATLAS"
+          ? "Buscar a página inicial ou o atacado do fabricante. A API e a permissão de leitura serão avaliadas separadamente."
+          : option.actor === "MERCURY"
+            ? "Buscar o item no catálogo, nos produtos ou nas coleções do fabricante. A variante ainda precisa de confirmação."
+            : "Localizar a política de entrega e troca no site do fabricante. A página não confirma o frete da variante."}{" "}
+        O índice pode retornar zero páginas aceitas. Nenhum resultado aprova
+        fornecedor ou produto.
+      </p>
+    </div>
+  );
+}
 export function Sourcing({ data: d, act, locked }: Row) {
   const [topic, select] = useState(""),
     [now, clock] = useState(Date.now);
@@ -138,7 +159,19 @@ export function Sourcing({ data: d, act, locked }: Row) {
               ))}
             </select>
           </label>
-          {choice && <p>{choice.query}</p>}
+          {disabled && d.options.length > 0 && (
+            <details>
+              <summary>Ver consultas pendentes sem executar</summary>
+              {d.options.map((v: Row) => (
+                <Preview key={v.id} option={v} />
+              ))}
+            </details>
+          )}
+          {choice && !disabled && (
+            <div aria-live="polite">
+              <Preview option={choice} />
+            </div>
+          )}
           <button disabled={!choice || disabled} onClick={run}>
             Confirmar lote · 1 crédito
           </button>

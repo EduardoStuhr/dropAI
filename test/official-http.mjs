@@ -83,6 +83,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     key = "tvly-" + randomUUID(),
     receipt = randomUUID();
   const documents = [];
+  let sentQuery;
   let requests = 0,
     unexpected = 0;
   const script = (
@@ -182,6 +183,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
           requests++;
           assert.ok(r.headers.get("authorization") === "Bearer " + key);
           const b = await r.json();
+          sentQuery = b.query;
           assert.equal(b.search_depth, "basic");
           assert.equal(b.auto_parameters, false);
           assert.equal(b.include_usage, true);
@@ -612,6 +614,12 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
       assert.equal(requests + unexpected, 0);
       return;
     }
+    cmd.batch = "produtos-mesa";
+    const { sourcing: preview } = await (await call(path)).json();
+    const recipe = preview.options.find((o) => o.id === cmd.batch);
+    assert.equal(recipe.actor, "MERCURY");
+    assert.match(recipe.query, /cabos para mesa.*catálogo oficial/);
+    assert.equal(requests, 0);
     const attempts = await Promise.all([
       call(path, cmd),
       call(path, { ...cmd, id: randomUUID() }),
@@ -631,6 +639,9 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     assert.equal(p.phase, "INVALIDO");
     assert.equal(p.credits, 1);
     assert.equal(p.enabled, false);
+    assert.equal(sentQuery, recipe.query);
+    assert.equal(requests, 1);
+    assert.ok(!sourcing.options.some((o) => o.id === cmd.batch));
     assert.equal(sourcing.held, 2);
     assert.equal(sourcing.reported, 2);
     const result = sourcing.history[0];
