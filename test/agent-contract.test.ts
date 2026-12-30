@@ -815,10 +815,12 @@ test("05B.11 • dez assistidas com política operacional, transporte intercepta
       if (n === 1) return [toolCall(tool, subject)];
       const v = JSON.parse(b.input.at(-1).output);
       const fields = b.text.format.schema.properties;
-      if (["ORION", "PIXEL", "VISION"].includes(actor))
+      if (["PIXEL", "VISION"].includes(actor)) {
+        assert.deepEqual(fields.answer, { type: "string" });
         return [
           reviewedMessage(b, "A composição é hipotética. Faltam evidências."),
         ];
+      }
       if (tool === "trace") return [reviewedMessage(b, "Fila em análise.")];
       assert.deepEqual(fields.verdict.enum, ["sem_prova"]);
       assert.ok(!v.eligible);
@@ -845,4 +847,62 @@ test("05B.11 • dez assistidas com política operacional, transporte intercepta
     clean(String(saved.result));
     db.close();
   }
+});
+
+test("11.10 • ORION Assistida preserva o objetivo, duas rodadas e verificações distintas sem prova", async (t) => {
+  const { db, stage, execute, run } = lab(true);
+  t.after(() => db.close());
+  const goal = "Examine a hipótese da campanha e a evidência de demanda.";
+  const task = { ...stage("ORION", "evidence", "mala"), goal };
+  const answer =
+    "A campanha é uma hipótese privada. Esta leitura não comprova demanda.";
+  const calls = fixture(t, (body, n) => {
+    assert.equal(JSON.parse(body.input[0].content).objective, goal);
+    if (n === 1) return [toolCall("evidence", "mala")];
+    assert.equal(n, 2);
+    assert.equal(body.tools, undefined);
+    const { properties: fields, additionalProperties } =
+      body.text.format.schema;
+    assert.equal(additionalProperties, false);
+    assert.deepEqual(fields.answer.enum, [answer]);
+    assert.deepEqual(fields.verdict.enum, ["sem_prova"]);
+    assert.deepEqual(fields.prioridade.enum, ["demanda", "campanha"]);
+    const m = reviewedMessage(body);
+    m.content[0].text = JSON.stringify({
+      ...JSON.parse(m.content[0].text),
+      prioridade: "campanha",
+      campanha: "mensuracao",
+      demanda: "amostragem",
+    });
+    return [m];
+  });
+  assert.equal((await run(task)).status, 200);
+  assert.equal((await run(execute(task))).status, 200);
+  assert.equal(calls(), 2);
+  const row = db
+    .prepare("SELECT state,result FROM tasks WHERE id=?")
+    .get(task.id + ":0")!;
+  assert.equal(row.state, "Concluída");
+  const result = JSON.parse(String(row.result));
+  assert.equal(result.answer, answer);
+  assert.equal(result.verdict, "sem_prova");
+  assert.equal(result.items[0].origin, "Sem fonte verificada");
+  assert.equal(result.items[0].eligible, false);
+  assert.equal(result.analysis.version, "11.9");
+  assert.equal(result.analysis.coverage, null);
+  assert.deepEqual(
+    result.analysis.checks.map((x: any) => [x.topic, x.owner]),
+    [
+      ["campanha", "ORION"],
+      ["demanda", "ATLAS"],
+    ],
+  );
+  assert.match(result.analysis.checks[0].next, /sem atribuir resultado/);
+  assert.match(result.analysis.checks[1].next, /viés de seleção/);
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM ledger WHERE charge IS NOT NULL").get()!
+      .n,
+    2,
+  );
+  assert.equal(db.prepare("SELECT count(*) n FROM tasks").get()!.n, 1);
 });

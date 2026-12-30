@@ -78,3 +78,20 @@ Com Node 24 e dependências do lockfile, executar `node --experimental-strip-typ
 O caso de referência em [review.test.ts](test/review.test.ts) preserva a síntese histórica do MERCURY e usa observações sintéticas. Em **Equipe e chat → MERCURY → Assistida → bench/mesa**, após revisão e autorização separadas do QA, a avaliação de identidade, estoque, custo entregue e devolução deve distinguir a ficha da variante, o saldo reservável, as parcelas ausentes e a política de retorno. Comparar a pertinência da prioridade e dos passos com o objetivo e com o registro da consulta. Uma resposta sobre margem deve explicitar a falta de receita e custo conciliados. O teste offline cobre o contrato e as combinações exercitadas. A qualidade das escolhas do modelo real depende de homologação.
 
 Sem migração ou alteração de credenciais. Para reversão, manter a fila pausada e a agenda desligada e restaurar o Worker e os assets da versão anterior aprovada. Preservar o D1, o histórico e o ledger. A interface anterior ignora o campo adicional `analysis`.
+
+## 11.10 · ORION sem fonte de mercado
+
+No PR #34, o ORION podia receber texto livre na segunda rodada de `evidence:mala` sem fonte verificada. A frase sintética “A campanha é hipotética. A demanda não foi comprovada.” passava pela triagem de texto e era recusada na validação da evidência. Isso reproduz uma incompatibilidade do contrato. A resposta bruta do incidente real não está disponível para confirmar sua causa.
+
+Em `live-v1`, o ORION usa a mesma síntese fixa no esquema da segunda rodada e na conferência do servidor para `evidence` sem fonte verificada.
+
+> A campanha é uma hipótese privada. Esta leitura não comprova demanda.
+
+A única classificação aceita é `sem_prova`. O servidor recusa até paráfrases da síntese e não substitui uma resposta inválida por sucesso. O modelo continua escolhendo as verificações e a prioridade da 11.9. Um rascunho consentido pode orientar o conceito privado. Sua aprovação criativa jamais comprova demanda. Bloqueios de revisão prevalecem. PIXEL e VISION mantêm seus contratos de descrição privada.
+
+### Reprodução offline e aceite
+
+- Com Node 24 e dependências do lockfile, executar `node --experimental-strip-types --test --test-name-pattern='11.10' test/agent-contract.test.ts test/editorial.test.ts test/review.test.ts` e `npm run check`.
+- O transporte interceptado exercita a tarefa e o registro de duas rodadas. A suíte cobre direção privada vigente e vencida, tentativas de forjar vendas, margem e tráfego, veredito, campos extras ou ausentes e conteúdo inseguro.
+- Após auditoria e autorização separada, o aceite em QA cabe ao Dot somente com ORION, Assistida, `evidence:mala` e o objetivo “Examine a hipótese da campanha e a evidência de demanda.” Conferir síntese, `sem_prova`, verificações de campanha e demanda com ORION e ATLAS em qualquer ordem, sem tarefa filha. Em caso de recusa, conferir o diagnóstico e o ledger antes de nova decisão.
+- Sem migração. Em caso de reversão, a versão aprovada do PR #34 lê o mesmo formato de resultado. Preservar o histórico e o ledger, com fila pausada e agenda desligada.
