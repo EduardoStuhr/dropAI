@@ -3,6 +3,7 @@ import {
   officialCatalogStatus,
   type CatalogEnv,
 } from "./operations/official-catalog.ts";
+import { primaryStatus, verifyPrimary } from "./agents/primary.ts";
 import { batchStatus, runBatch } from "./agents/sourcing.ts";
 import { productionHost } from "./access.ts";
 import { pilot, pilotStatus, type PilotEnv } from "./agents/tavily.ts";
@@ -40,6 +41,7 @@ interface Env
     FlowBindings {
   DB: D1Database;
   ASSETS: Fetcher;
+  PROD_PRIMARY_READ_ENABLED?: string;
   ADMIN_HASH: string;
   VIEWER_HASH?: string;
   MAX_LEVEL?: string | number;
@@ -248,16 +250,20 @@ async function route(r: Request, e: Env) {
     return json({}, 200, { "Set-Cookie": cookie + "=" + attrs + "0" });
   }
   if (official && path === "/api/engine") {
-    if (!post)
+    if (!post) {
+      const sourcing = await batchStatus(e);
       return json({
         official: true,
         control: await get("control"),
         pilot: await pilotStatus(e),
-        sourcing: await batchStatus(e),
+        sourcing,
+        primary: await primaryStatus(e, sourcing),
         catalog: await officialCatalogStatus(e),
       });
+    }
     if (!(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
+    if (b.op === "primaryRead") return verifyPrimary(e, b, access && titular);
     if (b.op === "tavilyBatch") return runBatch(e, b, access && titular);
     if (b.op === "officialCatalog")
       return officialCatalog(e, b, access && titular);

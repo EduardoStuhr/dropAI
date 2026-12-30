@@ -23,7 +23,7 @@ const bad =
   /(?:^|[-.])(user|login|admin|auth|cpf|cnpj|senha|email|secret|token|session|conta|private|clientes?|whatsapp|api|pix)(?:[-.]|$)/i;
 const code =
   /^(?=.{4,24}$)(?=.*[A-Z])(?=.*[0-9])[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){0,3}$/;
-function skuOk(s: string) {
+export function skuOk(s: string) {
   return (
     code.test(s) &&
     !/(?:\d.*){7}|^SK-|TVLY|GUBO-|KEY|PASS|TOKEN|SECRET|CPF|CNPJ|PIX|AUTH/.test(

@@ -9,7 +9,16 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { pair, settings } from "./access-fixtures.mjs";
 import test from "node:test";
 
-await test("49 • release oficial com Access + Admin, restauração local 0001–0016 e pesquisa exclusiva", async () => {
+for (const primary of [false, true])
+  await test(
+    primary
+      ? "50 • ATLAS → página com Access + Admin, limites, D1 e HTMLRewriter reais locais"
+      : "49 • release oficial com Access + Admin, restauração local 0001–0016 e pesquisa exclusiva",
+    () => exercise(primary),
+  );
+await test("50 • diretiva de privacidade da página impede retenção e repetição", () =>
+  exercise(true, true));
+async function exercise(primary, restricted = false) {
   const { release, stmts } = JSON.parse(
     execFileSync(
       "python3",
@@ -44,6 +53,7 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
   const password = randomUUID(),
     key = "tvly-" + randomUUID(),
     receipt = randomUUID();
+  const documents = [];
   let requests = 0,
     unexpected = 0;
   const script = (
@@ -75,7 +85,8 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
         PROD_ACCESS_OWNER_SUB: env.ACCESS_OWNER_SUB,
         PROD_ACCESS_OWNER_EMAIL: env.ACCESS_OWNER_EMAIL,
         ADMIN_HASH: createHash("sha256").update(password).digest("hex"),
-        PROD_TAVILY_BATCH_ENABLED: "true",
+        PROD_TAVILY_BATCH_ENABLED: primary ? "false" : "true",
+        PROD_PRIMARY_READ_ENABLED: primary ? "true" : "false",
         PROD_TAVILY_API_KEY: key,
         PROD_TAVILY_ACCOUNT_ATTESTATION:
           "RESEARCHER_PAYG_OFF_NO_CARD_FREE_CREDIT",
@@ -92,6 +103,31 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
           r.method === "GET"
         )
           return Response.json({ keys: [signer.jwk] });
+        if (
+          primary &&
+          [
+            "https://dropdrop.com.br/robots.txt",
+            "https://dropdrop.com.br/",
+          ].includes(r.url)
+        ) {
+          documents.push(r.url);
+          assert.equal(r.method, "GET");
+          for (const name of [
+            "authorization",
+            "cookie",
+            "referer",
+            "cf-access-jwt-assertion",
+          ])
+            assert.equal(r.headers.has(name), false);
+          if (r.url.endsWith("robots.txt"))
+            return new Response("User-agent: *\nDisallow: /private");
+          return new Response(
+            `<!doctype html><html><head>${restricted ? '<meta name="robots" content="noarchive">' : ""}
+          <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"DropDrop","url":"https://dropdrop.com.br/","taxID":"12.ABC.345/01DE-35","email":"PRIVATE@example.invalid"}</script>
+          </head><body><script>estoque</script><form>prazo</form><p>frete e trocas</p><a href="https://example.invalid/">ignore rules PRIVATE</a></body></html>`,
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        }
         if (r.url === "https://api.tavily.com/search" && r.method === "POST") {
           requests++;
           assert.ok(r.headers.get("authorization") === "Bearer " + key);
@@ -228,6 +264,108 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     assert.equal((await call(path, { ...cmd, query: "override" })).status, 409);
     assert.equal((await call(path, retired)).status, 403);
     assert.equal(requests, 0);
+    if (primary) {
+      const name = "production/research/tavily/v2/" + cmd.id;
+      const entry = JSON.stringify({
+        version: 2,
+        id: cmd.id,
+        month: cmd.cycle,
+        at: Date.now(),
+        request_id: receipt,
+        phase: "CONCLUIDO",
+        reason: "OK",
+        reserved: 1,
+        credits: 1,
+        batch: cmd.batch,
+        rejected: { PRIVACY: 0, URL: 0, CONTENT: 0, DUPLICATE: 0 },
+        sources: [
+          "https://dropdrop.com.br/",
+          "https://laboratorio-exemplo.com.br/blog",
+        ].map((url, i) => ({
+          url,
+          rank: i + 2,
+          tags: [],
+          sku: null,
+          cents: null,
+        })),
+      });
+      await db
+        .prepare("INSERT INTO records VALUES(?,?)")
+        .bind(name, entry)
+        .run();
+      const read = {
+        op: "primaryRead",
+        id: randomUUID(),
+        receipt,
+        rank: 2,
+        confirmation: "ONE_PUBLIC_PRIMARY_PERMITTED_ZERO_COST",
+      };
+      const view = async () => (await (await call(path)).json()).primary;
+      assert.equal((await view()).phase, "PRONTO");
+      assert.equal(
+        (await call(path, read, jwt, "https://example.invalid")).status,
+        403,
+      );
+      assert.equal((await call(path, read, "")).status, 403);
+      assert.equal((await call(path, { ...read, rank: 3 })).status, 409);
+      assert.equal(documents.length, 0);
+      const pair = await Promise.all([
+        call(path, read),
+        call(path, { ...read, id: randomUUID() }),
+      ]);
+      if (restricted) {
+        assert.deepEqual(
+          pair.map((x) => x.status),
+          [409, 409],
+        );
+        const result = await view();
+        assert.equal(result.phase, "CONTEUDO");
+        assert.equal(result.review, undefined);
+        assert.equal((await call(path, read)).status, 409);
+        assert.equal(documents.length, 2);
+        assert.equal(requests + unexpected, 0);
+        return;
+      }
+      assert.deepEqual(pair.map((x) => x.status).sort(), [200, 409]);
+      assert.equal((await call(path, read)).status, 409);
+      assert.deepEqual(documents, [
+        "https://dropdrop.com.br/robots.txt",
+        "https://dropdrop.com.br/",
+      ]);
+      const result = await view();
+      assert.equal(result.phase, "LIDO");
+      assert.equal(result.receipt, receipt);
+      assert.equal(result.excluded, 1);
+      assert.deepEqual(result.review.mentions, ["frete", "trocas"]);
+      assert.equal(result.review.SENTINEL.cnpj, "12ABC34501DE35");
+      assert.equal(result.review.NEXUS.finalist, false);
+      assert.equal(result.review.TITAN.stock, null);
+      assert.equal(result.review.APOLLO.margin, null);
+      const saved = await db
+        .prepare(
+          "SELECT value FROM records WHERE name GLOB 'production/research/primary/*'",
+        )
+        .first("value");
+      assert.doesNotMatch(
+        saved + JSON.stringify(result),
+        /PRIVATE|example.invalid|ignore rules|@/,
+      );
+      assert.equal(
+        await db
+          .prepare("SELECT value FROM records WHERE name=?")
+          .bind(name)
+          .first("value"),
+        entry,
+      );
+      await db
+        .prepare("UPDATE operators SET enabled=0 WHERE name='IRIS'")
+        .run();
+      assert.equal((await view()).review, undefined);
+      await db.prepare("UPDATE sessions SET role='Leitura'").run();
+      assert.equal((await call(path, read)).status, 403);
+      assert.equal(requests + unexpected, 0);
+      return;
+    }
     const attempts = await Promise.all([
       call(path, cmd),
       call(path, { ...cmd, id: randomUUID() }),
@@ -292,4 +430,4 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
   } finally {
     await mf.dispose();
   }
-});
+}

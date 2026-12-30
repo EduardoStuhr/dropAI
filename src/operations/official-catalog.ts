@@ -1,3 +1,4 @@
+import { matchDrafts } from "./variant-stock.ts";
 // Only the two official GETs below. No inherited order, wallet, quote or sandbox transport.
 import { catalog, guboBody } from "./gubo.ts";
 import { condition, type PilotEnv } from "../agents/tavily.ts";
@@ -6,6 +7,7 @@ import { exact } from "../agents/contracts.ts";
 import { check, uuid } from "../sources/readers.ts";
 import type { Row } from "../core.ts";
 export type CatalogEnv = PilotEnv & {
+  PROD_SNAPSHOT_DOMAIN?: string;
   PROD_GUBO_CATALOG_ENABLED?: string;
   PROD_GUBO_CATALOG_KEY?: string;
   PROD_GUBO_READ_CONFIRMED?: string;
@@ -116,6 +118,10 @@ export async function officialCatalog(
       at: started,
       phase: "LIDO",
       more: v.tem_mais,
+      direct:
+        rows.length > 0 &&
+        !v.tem_mais &&
+        rows.every((x: Row) => x.standardSku === x.boundSku),
       variants: rows.map((x: Row) => ({
         sku: x.standardSku,
         available: x.available,
@@ -159,12 +165,29 @@ export async function officialCatalogStatus(e: CatalogEnv) {
       v.variants.length <= 10 &&
       typeof v.more === "boolean",
   );
+  // No inferred aliases, partial pages or outbound Shopify requests.
+  const mapping =
+    e.AGENT_ENV === "production" &&
+    e.PROD_ACCESS_AUTH_ENABLED === "true" &&
+    e.PROD_SNAPSHOT_DOMAIN &&
+    /^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/.test(e.PROD_SNAPSHOT_DOMAIN) &&
+    v.direct === true &&
+    !v.more &&
+    v.variants.every((x: Row) => typeof x.sku === "string")
+      ? await matchDrafts(
+          { DB: e.DB, SHOP_DOMAIN: e.PROD_SNAPSHOT_DOMAIN },
+          v.variants.map((x: Row) => ({ standardSku: x.sku, boundSku: x.sku })),
+        )
+      : [];
   return {
     phase: "LIDO",
     at: v.at,
-    until,
+    until: Math.min(
+      until,
+      ...mapping.map((m) => ("until" in m ? Number(m.until) : until)),
+    ),
     more: v.more,
-    variants: v.variants.map((x: Row) => {
+    variants: v.variants.map((x: Row, i: number) => {
       check(
         typeof x.sku === "string" &&
           /^[A-Za-z0-9_Ú-]{1,64}$/.test(x.sku) &&
@@ -176,6 +199,7 @@ export async function officialCatalogStatus(e: CatalogEnv) {
         sku: x.sku,
         available: x.available,
         cents: x.cents,
+        mapping: mapping[i] ?? null,
         stock: null,
         margin: null,
         approved: false,

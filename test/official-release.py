@@ -33,6 +33,8 @@ assert db.execute("SELECT hex(v) FROM _cf_KV").fetchone()==("1234",)
 assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name!='_cf_KV'").fetchone()==(37,)
 assert db.execute("SELECT count(*) FROM tasks").fetchone()==(0,)
 db.execute("INSERT INTO records VALUES('production/research/tavily/basic-v1','retained')")
+db.execute("INSERT INTO records VALUES('production/research/tavily/v2/lab','index-fixture')")
+db.execute("INSERT INTO records VALUES('production/research/primary/v1/lab','reserved-fixture')")
 db.commit()
 assert r.rehearse("\n".join(db.iterdump()),True)==sql
 db.close()
@@ -51,6 +53,7 @@ a,b=str(uuid4()),str(uuid4())
 denied(lambda:r.config(template,a,b))
 r.PIN=r.hashlib.sha256(("dropai/v1:"+a).encode()).hexdigest()
 r.config(template,a,b)
+denied(lambda:r.config(template.replace('PROD_PRIMARY_READ_ENABLED = "false"', 'PROD_PRIMARY_READ_ENABLED = "true"'),a,b))
 denied(lambda:r.config(template,a,a))
 for x,y in [('crons = []','crons = ["* * * * *"]'),('ENABLED = "false"','ENABLED = "true"'),
             ('src/official.ts','src/worker.ts'),('dropai"','dropai-qa"')]:
