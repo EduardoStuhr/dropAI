@@ -848,6 +848,17 @@ export async function accessHTTP(migrations) {
       assert.equal(nListing.rows[1].nationalSummary.partialDeliveredCents,null);
       assert.equal(nListing.supplier,null);
       assert.ok((await request(deskPath,jwt,session,{sku:national.sku,op:"revoke",id:randomUUID(),version:2})).ok);
+      const boardPath="/api/plan", criterion={id:randomUUID(),edition:1,item:"2.1",version:0,action:"review"};
+      assert.equal((await request(boardPath,"",session)).status,403);
+      assert.equal((await request(boardPath,jwt,"")).status,401);
+      assert.equal((await request(boardPath+"?x",jwt,session)).status,400);
+      assert.equal((await request(boardPath,jwt,session,criterion,"https://example.invalid")).status,403);
+      assert.equal((await request(boardPath,jwt,session,{...criterion,action:"publish"})).status,409);
+      assert.ok((await request(boardPath,jwt,session,criterion)).ok);
+      const boardView=await(await request(boardPath,jwt,session)).json();
+      assert.equal(boardView.verdict,"NO-GO");
+      assert.equal(boardView.state["2.1"].reviewed,true);
+      assert.equal(boardView.signals.logistics.orders,null);
       const audit="/api/readiness", detail="/api/cj-details";
       const draftAudit=await request(audit,jwt,session);
       assert.equal(draftAudit.status,200);

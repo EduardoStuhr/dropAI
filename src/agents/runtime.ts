@@ -1,3 +1,4 @@
+import { relay } from "./relay.ts";
 import { batchSQL, checkedBatch, dossiers } from "./dossiers.ts";
 import { webHold } from "./web-meter.ts";
 import {
@@ -11,7 +12,7 @@ import {
 } from "./research.ts";
 import { live } from "../control.ts";
 import { edition } from "./skills.ts";
-import { comparison } from "../desk/registry.ts";
+import { comparison, researchReference } from "../desk/registry.ts";
 import { laboratory, policy, type Lab } from "../policy.ts";
 import { runShop, syncState } from "../shop-sync.ts";
 import { cachedCJ, publicCJ } from "../cj.ts";
@@ -54,6 +55,7 @@ export type Runtime = Lab &
     DB: D1Database;
     GUBO_FLOW_SHARE_ENABLED?: string;
     AI_ASSISTED_ENABLED?: string;
+    QA_ACCESS_AUTH_ENABLED?: string;
     QA_RESEARCH_DAY?: string;
     QA_RESEARCH_USD?: string;
     AI_ROTATED?: string;
@@ -152,6 +154,14 @@ export async function readiness(e: Runtime, authorized: boolean) {
           session.day.slice(0, 7),
         ).first<Row>()
       : null;
+  const reference =
+    authorized &&
+    e.AGENT_ENV === "qa" &&
+    e.QA_ACCESS_AUTH_ENABLED === "true" &&
+    !e.testTransport &&
+    researchTasks.results.length
+      ? await researchReference(e).catch(() => null)
+      : null;
   const rates = Object.fromEntries(
     models.map((m) => [
       m,
@@ -173,7 +183,12 @@ export async function readiness(e: Runtime, authorized: boolean) {
     researchProgress: summarizeResearch(researchTasks.results),
     dossiers:
       authorized && qa(e)
-        ? dossiers(researchTasks.results, !!e.testTransport)
+        ? dossiers(
+            researchTasks.results,
+            !!e.testTransport,
+            Date.now(),
+            reference,
+          )
         : null,
     researchSession:
       session && tally && quota
@@ -237,6 +252,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
 export const commands = [
   "stage",
   "reviewResearch",
+  "routeResearch",
   "execute",
   "distribute",
   "abort",
@@ -391,7 +407,7 @@ export async function manual(
         );
       return reply({ run: id });
     }
-    if (op === "reviewResearch") {
+    if (op === "reviewResearch" || op === "routeResearch") {
       ensure(
         qa(e) &&
           uuid.test(id) &&
@@ -400,6 +416,15 @@ export async function manual(
           /^[a-f0-9-]{36}:0$/.test(b.sourceId),
         "Revisão de pesquisa indisponível",
       );
+      if (op === "routeResearch") {
+        ensure(
+          control.scheduled === false &&
+            (laboratory(e) ||
+              (e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true")),
+          "Exige QA e agenda desligada",
+        );
+        return reply(await relay(e, id, b.sourceId));
+      }
       const input = await stmt(
         batchSQL + " AND t.id=?",
         source,
@@ -429,7 +454,7 @@ export async function manual(
         SELECT ?,?,'APOLLO','Titular','Revisão de pesquisa pública','research:review','Local',2,'[]',?,?,?,'Concluída',?,'Brasil','${source}',?
         WHERE ${live} AND EXISTS(SELECT 1 FROM operators WHERE name='APOLLO' AND enabled)
         AND EXISTS(SELECT 1 FROM tasks t JOIN ledger l ON t.id=l.task WHERE t.id=? AND t.result=? AND t.state='Concluída' AND t.input_policy=? AND l.status=?)
-        AND NOT EXISTS(SELECT 1 FROM tasks WHERE input_policy=? AND kind='research:review' AND json_extract(result,'$.reviewOf')=?)`,
+        AND NOT EXISTS(SELECT 1 FROM tasks WHERE input_policy=? AND kind IN ('research:review','research:route') AND json_extract(result,'$.reviewOf')=?)`,
         id + ":0",
         id,
         now,

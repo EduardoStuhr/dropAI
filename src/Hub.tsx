@@ -195,6 +195,26 @@ export const show = (s: string) => {
           </ol>
         </section>
       )}
+      {r.routing && (
+        <section className="grounded">
+          <b>Revisão local histórica · lote {r.reviewOf.slice(0, 8)}</b>
+          <p>
+            Conferir novamente a ficha antes de usar. Validade original até{" "}
+            {when(r.until)}.
+          </p>
+          {r.reusedApollo && (
+            <p>
+              Revisão APOLLO {r.reusedApollo.slice(0, 8)} reaproveitada · margem
+              N/D.
+            </p>
+          )}
+          {r.routing.map((v: Row) => (
+            <p key={v.line}>
+              Observação aceita {v.line} · {v.actor} · {v.check}
+            </p>
+          ))}
+        </section>
+      )}
       {r.apolloResearch && (
         <section className="grounded" aria-label="Revisão APOLLO">
           <h4>APOLLO · lacunas financeiras sem chamada externa</h4>

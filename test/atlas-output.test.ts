@@ -657,3 +657,18 @@ test("ATLAS · escala sintética do reteste com quatro marcadores e estatística
     fullReservations: 4,
   });
 });
+
+test("TITAN · exige nome literal no início, sem inferir por URL ou copiar da linha vizinha", async () => {
+  const req = payload(titan, model, 800, []);
+  assert.match(req.instructions, /Comece evidence repetindo exatamente/);
+  for (const evidence of [
+    "Ateliê oferece impressão.",
+    "ateliê Horizonte oferece impressão.",
+    "Produção pelo Ateliê Horizonte.",
+  ]) {
+    const r = await trip(fixture([one, { ...two, evidence }], true), titan);
+    assert.equal(r.result.research.audit.discarded.NAME_UNCITED, 1);
+    assert.equal(r.result.research.observations[0].name, one.supplier);
+    assert.equal(r.result.sources.length, 1);
+  }
+});

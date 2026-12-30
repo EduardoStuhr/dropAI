@@ -14,6 +14,8 @@ export async function checkDelivery(result: Row) {
   const code = await build({
     stdin: {
       contents: `
+      import {PlanView,Draft} from "./src/readiness/PlanPanel.tsx";
+      export const boardMarkup = data=> renderToStaticMarkup(createElement(PlanView,{data,read:true}))+renderToStaticMarkup(createElement(Draft));
       import {DossierList} from "./src/agents/DossierList.tsx";
       import {createElement} from "react";
       export const fileMarkup = view => renderToStaticMarkup(createElement(DossierList,{view}));
@@ -36,11 +38,35 @@ export async function checkDelivery(result: Row) {
         ");",
     },
   });
-  const { render, fileMarkup } = await import(
+  const { render, fileMarkup, boardMarkup } = await import(
     "data:text/javascript;base64," +
       Buffer.from(code.outputFiles[0].contents).toString("base64")
   );
   const html = render(result);
+  const plan = boardMarkup({
+    state: {},
+    signals: {
+      asOf: 1,
+      day: "offline",
+      usage: {
+        settled: 0,
+        held: 0,
+        remaining: 0,
+        monthly: 0,
+        monthUsage: 0,
+        reserve: 230600,
+        calls: 0,
+        callCap: 0,
+      },
+      logistics: { reviewed: 0, steps: 10 },
+      research: { count: 0 },
+      alerts: [],
+      paused: true,
+    },
+  });
+  assert.match(plan, /Plano operacional/);
+  assert.match(plan, /Mercado Pago/);
+  assert.match(plan, /Stripe/);
   const files = fileMarkup({
     offline: true,
     total: 1,
@@ -91,6 +117,7 @@ export async function checkDelivery(result: Row) {
   assert.match(files, /Laboratório offline/);
   assert.match(files, /Sem prova comercial/);
   assert.match(files, /seleção bloqueada/);
+  assert.match(files, /type="search"/);
   assert.match(files, /Vínculo Shopify N.D/);
   assert.equal(files.match(/<dt>/g)?.length, 15);
   assert.match(
@@ -110,7 +137,7 @@ export async function checkDelivery(result: Row) {
     }),
     /Sem fichas recentes/,
   );
-  assert.doesNotMatch(files, /<(?:a |button|input|img|form)/);
+  assert.doesNotMatch(files, /<(?:a |button|img|form)/);
   assert.match(html, /Regra determinística/);
   assert.match(html, /Evidência disponível/);
   assert.equal(html.match(/Recomendação/g)?.length, 4);
@@ -131,10 +158,13 @@ export async function checkDelivery(result: Row) {
       "<style>" +
       readFileSync("src/style.css", "utf8") +
       readFileSync("src/agents/control.css", "utf8") +
+      readFileSync("src/readiness/report.css", "utf8") +
       '</style><main class="hub"><div class="entry">' +
       html +
       files +
-      "</div></main>";
+      '</div></main><div class="audit10">' +
+      plan +
+      "</div>";
     writeFileSync(
       path,
       `<!doctype html><meta charset="utf-8">
@@ -158,6 +188,10 @@ export async function checkDelivery(result: Row) {
         }
         if(!d.querySelector(".research-files li").innerText.includes("Preço N/D"))return;
         if(d.querySelectorAll(".triage dl dt").length!==15 || d.querySelectorAll(".triage-rule").length!==7)return;
+        const roadmap=d.querySelector(".roadmap");
+        if(roadmap.querySelectorAll(".auditChoices button").length!==9 || roadmap.querySelectorAll("details").length!==11)return;
+        const draft=d.querySelector(".draft-cash summary");draft.click();
+        if(!draft.parentElement.open || d.querySelectorAll(".draft-cash input[disabled]").length!==7)return;
         const rows=[...d.querySelectorAll(".grounded li")];
         if(rows.length===4 && rows.every(x=>x.offsetHeight && x.querySelector(".suggestion").innerText.includes("Recomendação")) && d.documentElement.scrollWidth<=width)
           f.setAttribute("data-verified",width);
@@ -190,7 +224,7 @@ export async function checkDelivery(result: Row) {
         "Layout " + width,
       );
     console.log(
-      "11.9 • Chromium • 390/1440 • quatro verificações e evidências sem overflow e fichas com foco, 15 campos e 7 critérios",
+      "11.9 • Chromium • 390/1440 • quatro verificações e evidências sem overflow e fichas com foco, 15 campos, 7 critérios, 9 áreas e rascunho de repasse",
       execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim(),
     );
   } finally {

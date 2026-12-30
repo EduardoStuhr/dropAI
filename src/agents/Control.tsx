@@ -438,8 +438,11 @@ export function Composer({ actor, mode, s, goal, setGoal, act, off }: Row) {
       )}
       {mode === "Pesquisa" && c.researchSubjects?.[subject] && (
         <small>
-          Até quatro observações por lote, uma resposta com até duas ações web e
-          citações por observação. Dados extraídos são não verificados.{" "}
+          A pesquisa local das fichas dispensa IA e chamadas. Na web, a reserva
+          deste lote é {usd(cap)} e o teto diário padrão configurado é{" "}
+          {usd(s.limits.daily)}. Até quatro observações por lote, uma resposta
+          com até duas ações web e citações por observação. Dados extraídos são
+          não verificados.{" "}
           {c.researchSession
             ? "Sessão temporária QA · até US$ 1 no dia BRT " +
               c.researchSession.day +
@@ -559,17 +562,37 @@ export function Step({ s, t, act, off }: Row) {
         <p>Reserva máxima · {cap ? usd(cap) : "N/D"}</p>
       )}
       {data?.research?.version === 1 && t.state === "Concluída" && (
-        <button
-          disabled={locked || s.control.paused}
-          onClick={() =>
-            confirm(
-              "Revisão local das lacunas por APOLLO, sem consulta externa?",
-            ) &&
-            act("reviewResearch", { id: crypto.randomUUID(), sourceId: t.id })
-          }
-        >
-          APOLLO · revisar lacunas sem custo de IA
-        </button>
+        <>
+          <button
+            disabled={locked || s.control.paused}
+            onClick={() =>
+              confirm(
+                "Revisão local das lacunas por APOLLO, sem consulta externa?",
+              ) &&
+              act("reviewResearch", { id: crypto.randomUUID(), sourceId: t.id })
+            }
+          >
+            APOLLO · revisar lacunas sem custo de IA
+          </button>
+          {c.qa && data.research.observations?.length > 0 && (
+            <button
+              disabled={
+                locked || s.control.paused || s.control.scheduled !== false
+              }
+              onClick={() =>
+                confirm(
+                  "Conferir este lote com seis perfis locais e reutilizar a revisão APOLLO existente? Sem custo de IA ou despacho.",
+                ) &&
+                act("routeResearch", {
+                  id: crypto.randomUUID(),
+                  sourceId: t.id,
+                })
+              }
+            >
+              Encaminhar lote · seis análises locais
+            </button>
+          )}
+        </>
       )}
       {data?.plan && (
         <>

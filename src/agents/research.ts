@@ -130,7 +130,7 @@ export function researchContract(kind: string) {
         [prefix, ...fields].join("|") +
         ".",
       supplier
-        ? "supplier é o nome comercial da empresa. O servidor mantém SKU nulo. Não inclua preço nem disponibilidade."
+        ? "supplier é o nome comercial literal da empresa. Comece evidence repetindo exatamente o mesmo nome de supplier, inclusive acentos, pontuação e maiúsculas, seguido de espaço e da atividade. Não use pronome ou sinônimo. Omita a linha se o nome não estiver na fonte. O servidor mantém SKU nulo. Não inclua preço nem disponibilidade."
         : "name é o produto, supplier a empresa. sku e price literais publicados, ou - quando ausentes. price em R$ com vírgula e duas casas. priceKind: aquisicao, varejo, frete ou sem_preco. availability: anunciado, indisponivel_anunciado ou sem_prova.",
       "origin: nacional_declarado, importado_declarado ou sem_prova. Entrega no Brasil não basta.",
       "evidence é uma única frase declarativa muito curta em PT-BR, até 100 caracteres, com nome comercial literal, " +
@@ -582,6 +582,7 @@ export function parseResearch(
         .trim() +
       " ";
     if (
+      (t.actor === "TITAN" && !r.evidence.startsWith(r.supplier + " ")) ||
       !word(r.evidence).includes(word(r.supplier)) ||
       !word(r.evidence).includes(word(r.name))
     )

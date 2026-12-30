@@ -856,3 +856,267 @@ test("1.8 · ficha de fornecedor não cria produto, monitor verifica conflitos a
   assert.equal(card.monitor.reviewBy, now - 500 + 86400000);
   assert.deepEqual(card.conflicts, ["aquisicao"]);
 });
+
+test("Pesquisa local · lote vigente, confirmação, proteções, atomicidade e nenhum egress", async (t) => {
+  const { env, db } = sandbox(),
+    old = globalThis.fetch;
+  let sent = 0;
+  globalThis.fetch = async () => {
+    sent++;
+    throw Error("offline");
+  };
+  t.after(() => {
+    globalThis.fetch = old;
+    db.close();
+  });
+  const e = {
+    ...env,
+    AGENT_ENV: "qa",
+    QA_ACCESS_AUTH_ENABLED: "true",
+    AI_ENABLED: "false",
+    AI_WEB_ENABLED: "false",
+    AI_DAILY_BUDGET: "0.15",
+  };
+  const item = offlineTask();
+  saveBatch(db, item);
+  const req = { id: randomUUID(), op: "routeResearch", sourceId: item.id };
+  const go = (patch = {}, auth = true, cfg = {}) =>
+    engine({ ...e, ...cfg }, { ...req, ...patch }, new URLSearchParams(), auth);
+  assert.equal((await go({}, false)).status, 403);
+  for (const cfg of [
+    { AGENT_ENV: "prod" },
+    { QA_ACCESS_AUTH_ENABLED: "false" },
+  ])
+    assert.equal((await go({}, true, cfg)).status, 409);
+  for (const patch of [
+    { sourceId: randomUUID() + ":0" },
+    { sku: "CLIENT" },
+    { actor: "APOLLO" },
+    { action: "send" },
+  ])
+    assert.equal((await go(patch)).status, 409);
+  db.exec(
+    "UPDATE records SET value=json_set(value,'$.paused',json('true')) WHERE name='control'",
+  );
+  assert.equal((await go()).status, 409);
+  db.exec(
+    "UPDATE records SET value=json_set(value,'$.paused',json('false'),'$.scheduled',json('true')) WHERE name='control'",
+  );
+  assert.equal((await go()).status, 409);
+  db.exec(
+    "UPDATE records SET value=json_set(value,'$.scheduled',json('false')) WHERE name='control'; UPDATE operators SET enabled=0 WHERE name='TITAN'",
+  );
+  assert.equal((await go()).status, 409);
+  db.exec(
+    "UPDATE operators SET enabled=1; CREATE TRIGGER reject_route BEFORE INSERT ON tasks WHEN NEW.actor='APOLLO' BEGIN SELECT RAISE(ABORT,'forced'); END",
+  );
+  assert.equal((await go()).status, 409);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM tasks").get()?.n, 1);
+  db.exec("DROP TRIGGER reject_route");
+  const pair = await Promise.all([go(), go({ id: randomUUID() })]);
+  assert.deepEqual(pair.map((x) => x.status).sort(), [200, 409]);
+  const rows = db
+    .prepare(
+      "SELECT actor,parents,state,result FROM tasks WHERE kind='research:route' ORDER BY rowid",
+    )
+    .all();
+  assert.deepEqual(
+    rows.map((x) => x.actor),
+    ["ATLAS", "MERCURY", "TITAN", "APOLLO", "SENTINEL", "NEXUS"],
+  );
+  assert.ok(
+    rows.every(
+      (x) =>
+        x.state === "Concluída" &&
+        JSON.parse(String(x.result)).reviewOf === item.id,
+    ),
+  );
+  assert.doesNotMatch(JSON.stringify(rows), /https|Marca Exemplo|FX-2|19,90/);
+  assert.equal((await go()).status, 409);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM ledger").get()?.n, 1);
+  assert.equal(sent, 0);
+});
+
+function saveBatch(
+  db: ReturnType<typeof sandbox>["db"],
+  item: ReturnType<typeof offlineTask>,
+) {
+  db.prepare(
+    "INSERT INTO tasks(id,run,actor,sender,kind,mode,created,updated,state,result,market,input_policy,approval) VALUES(?,?,?,'Titular',?,?,?,?,'Concluída',?,'Brasil','live-v1',1)",
+  ).run(
+    item.id,
+    item.run,
+    item.actor,
+    item.kind,
+    item.mode,
+    item.created,
+    item.updated,
+    item.result,
+  );
+  db.prepare(
+    "INSERT INTO ledger(task,run,actor,model,web,day,month,fx,reserved,charge,inputs,outputs,status,created) VALUES(?,?,?,?,1,'2026-12-29','2026-12',0,230600,10000,400,200,?,?)",
+  ).run(item.id, item.run, item.actor, item.model, item.receipt, item.sent);
+}
+// Synthetic cited batches, including the no-SKU and retail-only paths.
+function reviewLab(t: import("node:test").TestContext) {
+  const { env, db } = sandbox();
+  const old = globalThis.fetch;
+  let hits = 0;
+  globalThis.fetch = async () => {
+    hits++;
+    throw Error("egress");
+  };
+  t.after(() => {
+    db.close();
+    globalThis.fetch = old;
+    assert.equal(hits, 0);
+  });
+  const cfg = {
+    ...env,
+    AGENT_ENV: "qa",
+    QA_ACCESS_AUTH_ENABLED: "true",
+    AI_ENABLED: "false",
+    AI_WEB_ENABLED: "false",
+    AI_DAILY_BUDGET: "0.15",
+  };
+  function run(sourceId: string, op = "routeResearch", auth = true) {
+    return engine(
+      cfg,
+      { id: randomUUID(), sourceId, op },
+      new URLSearchParams(),
+      auth,
+    );
+  }
+  return { db, run };
+}
+test("APOLLO · dois lotes já revisados, cinco margens N/D, duas referências reutilizadas, nenhum débito", async (t) => {
+  const { db, run } = reviewLab(t);
+  for (const supplier of [true, false]) {
+    const item = offlineTask();
+    const initial = JSON.parse(item.result);
+    const labels = supplier ? ["Alfa", "Beta"] : ["Gama", "Delta", "Zeta"];
+    const entries = labels.map((x) =>
+      supplier
+        ? {
+            supplier: "Oficina " + x,
+            origin: "nacional_declarado",
+            evidence:
+              "Oficina " + x + " oferece produção sob demanda no Brasil.",
+          }
+        : {
+            ...observation,
+            name: "Organizador " + x,
+            sku: null,
+            priceKind: "varejo",
+            evidence:
+              "Organizador " + x + " Marca Exemplo Brasil em estoque R$ 19,90.",
+          },
+    );
+    const actor = supplier ? atlas : topic;
+    const data = parseResult(actor, response(entries), 1);
+    assert.equal(data.research.observations.length, labels.length);
+    for (const x of [...data.research.observations, ...data.sources]) {
+      if ("observedAt" in x) x.observedAt = item.updated;
+      else x.at = item.updated;
+    }
+    item.actor = actor.actor;
+    item.kind = actor.kind;
+    item.result = JSON.stringify({
+      ...initial,
+      ...data,
+      observedAt: item.updated,
+      skill: { actor: item.actor, channel: "offline" },
+    });
+    saveBatch(db, item);
+    assert.equal((await run(item.id, "reviewResearch")).status, 200);
+    const prior = db
+      .prepare(
+        "SELECT id,result FROM tasks WHERE actor='APOLLO' AND json_extract(result,'$.reviewOf')=?",
+      )
+      .get(item.id)!;
+    const analysis = JSON.parse(String(prior.result)).apolloResearch;
+    assert.equal(analysis.length, labels.length);
+    assert.ok(
+      analysis.every((v: any) => v.contributionCents === null && !v.approved),
+    );
+    const ledger = db.prepare("SELECT * FROM ledger").all();
+    assert.equal((await run(item.id, "routeResearch", false)).status, 403);
+    db.exec("UPDATE operators SET enabled=0 WHERE name='APOLLO'");
+    assert.equal((await run(item.id)).status, 409);
+    db.exec("UPDATE operators SET enabled=1");
+    const results = await Promise.all([run(item.id), run(item.id)]);
+    assert.deepEqual(results.map((x) => x.status).sort(), [200, 409]);
+    const routed = (await results.find((x) => x.ok)!.json()) as any;
+    assert.equal(routed.created, 5);
+    assert.equal(routed.reusedApollo, true);
+    const receipt = db
+      .prepare(
+        "SELECT parents,result FROM tasks WHERE actor='SENTINEL' AND run=?",
+      )
+      .get(routed.run)!;
+    assert.deepEqual(JSON.parse(String(receipt.parents)), [
+      routed.run + ":2",
+      prior.id,
+    ]);
+    assert.equal(JSON.parse(String(receipt.result)).reusedApollo, prior.id);
+    assert.equal((await run(item.id, "reviewResearch")).status, 409);
+    assert.deepEqual(
+      db
+        .prepare(
+          "SELECT id,result FROM tasks WHERE actor='APOLLO' AND json_extract(result,'$.reviewOf')=?",
+        )
+        .all(item.id),
+      [prior],
+    );
+    assert.deepEqual(db.prepare("SELECT * FROM ledger").all(), ledger);
+  }
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM tasks WHERE mode='Local'").get()?.n,
+    12,
+  );
+});
+test("Releitura · lote vencido, citação ausente ou análise adulterada bloqueia ambos os caminhos", async (t) => {
+  const { db, run } = reviewLab(t);
+  const expired = offlineTask(observation, Date.now() - 86400001),
+    missing = offlineTask();
+  const r = JSON.parse(missing.result);
+  r.sources = [];
+  missing.result = JSON.stringify(r);
+  for (const x of [expired, missing]) {
+    saveBatch(db, x);
+    for (const op of ["routeResearch", "reviewResearch"])
+      assert.equal((await run(x.id, op)).status, 409);
+  }
+  const x = offlineTask();
+  saveBatch(db, x);
+  assert.equal((await run(x.id, "reviewResearch")).status, 200);
+  db.exec(
+    "UPDATE tasks SET result=json_set(result,'$.apolloResearch[0].contributionCents',99) WHERE actor='APOLLO'",
+  );
+  assert.equal((await run(x.id)).status, 409);
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM tasks WHERE mode='Local'").get()?.n,
+    1,
+  );
+});
+test("Corrida entre revisão individual e grupo · no máximo um APOLLO e seis recibos ao final", async (t) => {
+  const { db, run } = reviewLab(t);
+  const item = offlineTask();
+  saveBatch(db, item);
+  const [solo, group] = await Promise.all([
+    run(item.id, "reviewResearch"),
+    run(item.id),
+  ]);
+  assert.ok(solo.ok || group.ok);
+  if (!group.ok) assert.ok((await run(item.id)).ok);
+  assert.equal((await run(item.id, "reviewResearch")).status, 409);
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM tasks WHERE mode='Local'").get()?.n,
+    6,
+  );
+  assert.equal(
+    db.prepare("SELECT count(*) n FROM tasks WHERE actor='APOLLO'").get()?.n,
+    1,
+  );
+  assert.equal(db.prepare("SELECT count(*) n FROM ledger").get()?.n, 1);
+});

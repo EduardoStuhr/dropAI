@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Row } from "../core";
 import { fields, requirements } from "./monitor";
 const date = (v: number) =>
@@ -81,6 +82,21 @@ function CardReview({ monitor: m }: { monitor: Row }) {
   );
 }
 export function DossierList({ view }: { view: Row }) {
+  const [term, setTerm] = useState(""),
+    [filter, setFilter] = useState("");
+  const needle = term.trim().toLocaleLowerCase("pt-BR");
+  const matches = view.cards.filter(
+    (c: Row) =>
+      [c.name, c.supplier, c.sku].some((x) =>
+        x?.toLocaleLowerCase("pt-BR").includes(needle),
+      ) &&
+      (!filter ||
+        (filter === "alert"
+          ? c.monitor?.flags.length
+          : filter === "missing"
+            ? c.kind === "product" && !c.sku
+            : c.observations.some((o: Row) => o.actor === filter))),
+  );
   return (
     <details
       className="research-files"
@@ -102,7 +118,36 @@ export function DossierList({ view }: { view: Row }) {
           comerciais N/D.
         </p>
       )}
-      {view.cards.map((x: Row, i: number) => (
+      {view.cards.length > 0 && (
+        <div className="triage">
+          <label>
+            Pesquisar nas fichas exibidas · sem IA ou web
+            <input
+              type="search"
+              maxLength={90}
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+              placeholder="Produto, fornecedor ou SKU"
+            />
+          </label>
+          <label>
+            Filtrar por origem ou lacuna
+            <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="">Todas as fichas</option>
+              {["ATLAS", "MERCURY", "TITAN"].map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+              <option value="alert">Com alerta</option>
+              <option value="missing">Produtos sem SKU</option>
+            </select>
+          </label>
+          <span role="status">
+            {matches.length} de {view.cards.length} fichas · pesquisa neste
+            dispositivo
+          </span>
+        </div>
+      )}
+      {matches.map((x: Row, i: number) => (
         <details key={JSON.stringify([x.supplier, x.name, x.sku, x.kind])}>
           <summary>
             {i + 1}. {x.name} ·{" "}
@@ -119,6 +164,35 @@ export function DossierList({ view }: { view: Row }) {
               Conferir divergência de {x.conflicts.join(", ")} antes de
               comparar.
             </p>
+          )}
+          {x.validation && (
+            <section className="triage">
+              <b>
+                Conferência de fontes · {x.validation.distinctHosts} domínio(s)
+              </b>
+              <small>
+                Domínios distintos não comprovam independência. Página original
+                não revalidada.
+              </small>
+              {x.validation.journalAt ? (
+                <p>
+                  Mesmo SKU e URL no diário manual revisado em{" "}
+                  {date(x.validation.journalAt)}. Preço de varejo{" "}
+                  {x.validation.retailAgreement === null
+                    ? "não comparável"
+                    : x.validation.retailAgreement
+                      ? "coincidente"
+                      : "divergente"}
+                  . SKU no rascunho Shopify{" "}
+                  {x.validation.draftAt ? date(x.validation.draftAt) : "N/D"}.
+                </p>
+              ) : (
+                <p>
+                  Sem correspondência vigente e inequívoca no diário
+                  compartilhado ou leitura indisponível.
+                </p>
+              )}
+            </section>
           )}
           {x.monitor && <CardReview monitor={x.monitor} />}
           <ol>

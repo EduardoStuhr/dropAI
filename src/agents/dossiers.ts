@@ -1,5 +1,6 @@
 // A private, rebuildable view. No row from a caller; no stock or price promotion.
 import type { Row } from "../core.ts";
+import type { researchReference } from "../desk/registry.ts";
 import { watchCard } from "./monitor.ts";
 import { ensure, exact } from "./tools.ts";
 import {
@@ -54,6 +55,12 @@ export function checkedBatch(
       isResearch(t) &&
       t.id === t.run + ":0" &&
       /^[a-f0-9-]{36}$/.test(t.run) &&
+      Number.isSafeInteger(t.created) &&
+      t.created > 0 &&
+      Number.isSafeInteger(t.updated) &&
+      Number.isSafeInteger(t.sent) &&
+      Number.isSafeInteger(t.inputs) &&
+      Number.isSafeInteger(t.outputs) &&
       t.inputs > 0 &&
       t.outputs > 0 &&
       t.model === "gpt-6-luna" &&
@@ -71,6 +78,7 @@ export function checkedBatch(
       r.model === t.model &&
       r.verdict === "sem_prova" &&
       r.origin === "Externo • QA" &&
+      Number.isSafeInteger(r.observedAt) &&
       r.observedAt >= t.sent &&
       r.observedAt <= t.updated &&
       r.observedAt > now - day &&
@@ -160,7 +168,12 @@ export function checkedBatch(
   return b.observations;
 }
 
-export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
+export function dossiers(
+  tasks: Row[],
+  offline: boolean,
+  now = Date.now(),
+  reference: Awaited<ReturnType<typeof researchReference>> = null,
+) {
   const index = new Map<string, Row>();
   const recent: Record<string, { run: string; accepted: number; at: number }> =
     {};
@@ -221,6 +234,7 @@ export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
         });
       const card = index.get(key)!;
       card.observations.push({
+        subject,
         actor: task.actor,
         run: task.run.slice(0, 8),
         page: r.sourceUrls.length === 1 ? r.sourceUrls[0] : null,
@@ -265,6 +279,34 @@ export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
     entries.sort((a, b) => b.at - a.at);
     card.name = entries[0].name;
     card.monitor = watchCard(card, now);
+    const last = entries[0];
+    const checked =
+      card.kind === "product" &&
+      card.sku &&
+      last.page &&
+      !card.conflicts.length &&
+      entries[1]?.at !== last.at
+        ? reference?.(card.sku, last.page)
+        : null;
+    const comparable =
+      checked?.cents != null &&
+      last.cents != null &&
+      checked.method === "match" &&
+      last.priceKind === "varejo";
+    card.validation = {
+      runs: entries.length,
+      distinctHosts: new Set(entries.flatMap((x) => x.hosts)).size,
+      journalAt: checked?.reviewed ?? null,
+      observed: checked?.observed ?? null,
+      expires: checked?.until ?? null,
+      draftAt: checked?.draftAt ?? null,
+      draftUntil: checked?.draftUntil ?? null,
+      retailAgreement: comparable ? checked!.cents === last.cents : null,
+      pageVerified: false,
+      commercial: false,
+    };
+    if (card.validation.retailAgreement === false)
+      card.monitor.flags.push("Preço divergente do diário revisado");
     card.observations = entries.slice(0, 4).map(({ page, ...safe }) => safe);
   }
   return {
