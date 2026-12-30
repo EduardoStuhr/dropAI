@@ -20,6 +20,7 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
     import {createRoot} from "react-dom/client";
     import {flushSync} from "react-dom";
     import {GuboPanel} from "./src/operations/GuboPanel.tsx";
+    import {OfficialResearch} from "./src/agents/OfficialResearch.tsx";
     import {Pilot} from "./src/agents/Pilot.tsx";
     import {LaunchPanel} from "./src/editorial/LaunchPanel.tsx";
     const root=createRoot(document.querySelector("main")), calls=[];
@@ -75,6 +76,19 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
       window.confirm=()=>false;find("Triar e cotar").click();if(calls.length!==1)return;
       window.confirm=()=>true;find("Triar e cotar").click();await tick();
       if(calls.length!==2||calls[1].confirmation!=="GUBO_REGIONAL_TEST_ONCE"||calls[1].scenario!=="NE"||!fits())return;
+      const requests=[];
+      const production=(paused,level)=>flushSync(()=>root.render(<OfficialResearch
+        data={{control:{paused,scheduled:false,level},pilot:{phase:"PRONTO",enabled:true},catalog:{phase:"DESLIGADO"}}}
+        act={async(op,b)=>{requests.push({op,...b})}} pause={()=>{}}/>));
+      production(true,2);await tick();
+      if(!find("Autorizar uma busca").disabled||find("Consultar catálogo oficial")||!fits())return;
+      production(false,1);await tick();if(!find("Autorizar uma busca").disabled)return;
+      production(false,2);await tick();
+      const permission=find("Autorizar uma busca");
+      permission.focus();if(document.activeElement!==permission)return;
+      window.confirm=()=>false;permission.click();if(requests.length!==0)return;
+      window.confirm=()=>true;permission.click();permission.click();await tick();
+      if(requests.length!==1||requests[0].op!=="tavilyBasic"||!fits())return;
       document.body.dataset.pass=String(window.innerWidth);
     }
     exercise();
@@ -188,7 +202,7 @@ test("Triagem e agenda • confirmação, fluxo local e expiração", async () =
     for (const w of [390, 1440])
       assert.ok(out.includes('data-result="' + w + '"'), "Triagem QA " + w);
     console.log(
-      "Triagem QA • Chrome 390/1440 • confirmação, clique duplo, agenda e expiração",
+      "Triagem QA e oficial • Chrome 390/1440 • nível, foco, confirmação, clique duplo e expiração",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });

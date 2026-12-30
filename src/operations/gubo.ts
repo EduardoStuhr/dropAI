@@ -89,10 +89,11 @@ function safeStandardSku(v: Row) {
 }
 const cents = (x: unknown): x is number =>
   typeof x === "number" && Number.isSafeInteger(x) && x > 0 && x <= 100000000;
-export async function body(res: Response) {
+export const body = (res: Response) => guboBody(res, "teste");
+export async function guboBody(res: Response, mode: "teste" | "producao") {
   check(
     !res.redirected &&
-      res.headers.get("Gubo-Modo") === "teste" &&
+      res.headers.get("Gubo-Modo") === mode &&
       /^application\/json(?:;|$)/i.test(
         res.headers.get("content-type") || "",
       ) &&

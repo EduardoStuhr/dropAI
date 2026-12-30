@@ -1,0 +1,51 @@
+# Offline template. Bindings for owner and providers belong only in the official secret store.
+name = "dropai"
+main = "src/official.ts"
+compatibility_date = "2026-07-01"
+compatibility_flags = ["fetch_redirect_error"]
+workers_dev = true
+preview_urls = false
+keep_vars = true
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+[[d1_databases]]
+binding = "DB"
+database_name = "dropai"
+database_id = "CHECK_PRODUCTION_ID"
+[triggers]
+crons = []
+[vars]
+AGENT_ENV = "production"
+PROD_DATABASE_PIN = "CHECK_DATABASE_PIN"
+PROD_ACCESS_AUTH_ENABLED = "true"
+QA_ACCESS_AUTH_ENABLED = "false"
+MAX_LEVEL = 2
+PROD_TAVILY_ENABLED = "false"
+PROD_TAVILY_KEY_CAP = "30"
+PROD_GUBO_CATALOG_ENABLED = "false"
+TAVILY_QA_ENABLED = "false"
+GUBO_SANDBOX_ENABLED = "false"
+GUBO_FLOW_ENABLED = "false"
+GUBO_FLOW_CREATE_ENABLED = "false"
+GUBO_FLOW_PAY_ENABLED = "false"
+GUBO_QA_QUOTE_ENABLED = "false"
+AI_ENABLED = "false"
+AI_WEB_ENABLED = "false"
+AI_ASSISTED_ENABLED = "false"
+LEGACY_AI_ENABLED = "false"
+AI_MAX_CALLS_PER_DAY = "0"
+AI_DAILY_BUDGET = "0.15"
+AI_MONTHLY_BUDGET = "4.50"
+AI_TASK_USD = "0"
+AI_RUN_USD = "0"
+AI_MODEL_USD = "0"
+AI_WEB_USD = "0"
+SHOP_READ_ENABLED = "false"
+SHOP_ORDERS_READ_ENABLED = "false"
+CJ_AUTH_ENABLED = "false"
+CJ_READ_ENABLED = "false"
+CJ_STOCK_ENABLED = "false"
+CJ_LINK_ENABLED = "false"
+BCB_READ_ENABLED = "false"

@@ -9,6 +9,13 @@ import { uuid } from "../sources/readers.ts";
 
 export type PilotEnv = {
   DB: D1Database;
+  PROD_DATABASE_PIN?: string;
+  PROD_ACCESS_AUTH_ENABLED?: string;
+  PROD_TAVILY_ENABLED?: string;
+  PROD_TAVILY_API_KEY?: string;
+  PROD_TAVILY_ACCOUNT_ATTESTATION?: string;
+  PROD_TAVILY_RESEARCHER_CHECKED_AT?: string;
+  PROD_TAVILY_KEY_CAP?: string;
   AGENT_ENV?: string;
   QA_ACCESS_AUTH_ENABLED?: string;
   MAX_LEVEL?: string | number;
@@ -17,7 +24,16 @@ export type PilotEnv = {
   TAVILY_RESEARCHER_CHECKED_AT?: string;
   TAVILY_ACCOUNT_ATTESTATION?: string;
 };
-const slot = "qa/research/tavily/basic-v1"; // singleton for this DB, not per client/day/key
+const address = (e: PilotEnv) =>
+  e.AGENT_ENV === "production"
+    ? "production/research/tavily/basic-v1"
+    : "qa/research/tavily/basic-v1";
+const keyFor = (e: PilotEnv) =>
+  e.AGENT_ENV === "production" ? e.PROD_TAVILY_API_KEY : e.TAVILY_API_KEY;
+const scoped = (e: PilotEnv) =>
+  e.AGENT_ENV === "production"
+    ? e.PROD_ACCESS_AUTH_ENABLED === "true"
+    : e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true"; // singleton for this DB, not per client/day/key
 const endpoint = "https://api.tavily.com/search";
 const max = 10,
   cap = 65536,
@@ -28,18 +44,41 @@ const query =
   " impressão sob demanda catálogo políticas de troca site:com.br";
 const statement = "RESEARCHER_PAYG_OFF_NO_CARD_FREE_CREDIT";
 const workforce = `(SELECT count(*) FROM operators WHERE enabled=1 AND name IN ('ATLAS','MERCURY','TITAN','APOLLO','NEXUS','SENTINEL'))=6`;
-const allowed = `${live} AND (SELECT json_extract(value,'$.scheduled')=0 AND json_extract(value,'$.level')=2 FROM records WHERE name='control') AND ${workforce}`;
+const readersReady = `${live} AND (SELECT json_extract(value,'$.scheduled')=0 AND json_extract(value,'$.level')=2 FROM records WHERE name='control') AND ${workforce}`;
+export const productionPin =
+  "aa5c16d970817d076b3c3dba3c9e39b2bd6d0df3dc32988583fc085e7171a139";
+export function condition(e: PilotEnv) {
+  if (e.AGENT_ENV !== "production") return readersReady;
+  const pin = e.PROD_DATABASE_PIN;
+  if (!pin || !/^[a-f0-9]{64}$/.test(pin)) return "0";
+  // Only the pinned release fingerprint may become part of this SQL literal.
+  if (pin !== productionPin) return "0";
+  return (
+    readersReady +
+    " AND EXISTS(SELECT 1 FROM records WHERE name='release/official/v1' AND value='" +
+    productionPin +
+    "') AND NOT EXISTS(SELECT 1 FROM records WHERE name LIKE 'qa/%')"
+  );
+}
 function config(e: PilotEnv, now = Date.now()) {
-  const checked = e.TAVILY_RESEARCHER_CHECKED_AT || "";
+  const prod = e.AGENT_ENV === "production",
+    key = keyFor(e);
+  const checked =
+    (prod
+      ? e.PROD_TAVILY_RESEARCHER_CHECKED_AT
+      : e.TAVILY_RESEARCHER_CHECKED_AT) || "";
   const at = Date.parse(checked);
   return (
-    e.AGENT_ENV === "qa" &&
-    e.QA_ACCESS_AUTH_ENABLED === "true" &&
+    scoped(e) &&
     Number(e.MAX_LEVEL) === 2 &&
-    e.TAVILY_QA_ENABLED === "true" &&
-    e.TAVILY_ACCOUNT_ATTESTATION === statement &&
-    typeof e.TAVILY_API_KEY === "string" &&
-    /^tvly-[A-Za-z0-9_-]{16,192}$/.test(e.TAVILY_API_KEY) &&
+    (prod
+      ? e.PROD_TAVILY_ENABLED === "true" &&
+        e.PROD_TAVILY_KEY_CAP === "30" &&
+        e.PROD_TAVILY_ACCOUNT_ATTESTATION === statement
+      : e.TAVILY_QA_ENABLED === "true" &&
+        e.TAVILY_ACCOUNT_ATTESTATION === statement) &&
+    typeof key === "string" &&
+    /^tvly-[A-Za-z0-9_-]{16,192}$/.test(key) &&
     /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(checked) &&
     Number.isFinite(at) &&
     new Date(at).toISOString() === checked.replace("Z", ".000Z") &&
@@ -212,7 +251,9 @@ function review(hits: Row[], recent: Row[]) {
 
 export async function pilotStatus(e: PilotEnv) {
   const { stmt, get } = repo(e);
-  const ready = config(e);
+  const ready = config(e),
+    slot = address(e),
+    allowed = condition(e);
   const base = {
     configured: ready,
     enabled: false,
@@ -304,8 +345,10 @@ export async function pilot(
   owner: boolean,
   send: typeof fetch = fetch,
 ) {
-  if (!owner || e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true")
-    return reply({ error: "Exige Access e titular QA." }, 403);
+  const slot = address(e),
+    allowed = condition(e);
+  if (!owner || !scoped(e))
+    return reply({ error: "Exige Access e titular." }, 403);
   if (
     !exact(b, ["op", "id", "confirmation"]) ||
     b.op !== "tavilyBasic" ||
@@ -352,7 +395,7 @@ export async function pilot(
         409,
       );
     await guard();
-    const v = await receive(send, e.TAVILY_API_KEY!);
+    const v = await receive(send, keyFor(e)!);
     ensure(Date.now() - at < timeout);
     id = requestId(v.request_id);
     used = id ? credits(v.usage?.credits) : null;
@@ -369,7 +412,7 @@ export async function pilot(
         (v.auto_parameters == null ||
           v.auto_parameters.search_depth === "basic"),
     );
-    hits = project(v.results, e.TAVILY_API_KEY!);
+    hits = project(v.results, keyFor(e)!);
     count = v.results.length;
     phase = "CONCLUIDO";
   } catch {

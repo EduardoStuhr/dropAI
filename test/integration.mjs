@@ -989,3 +989,4 @@ try {
 // Fresh isolate, separate DB, real asset router.
 const { accessHTTP } = await import("./access-http.mjs");
 await accessHTTP(migrations);
+await import("./official-http.mjs");

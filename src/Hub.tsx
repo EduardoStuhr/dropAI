@@ -1,3 +1,4 @@
+import { OfficialResearch } from "./agents/OfficialResearch";
 import { Connect, Composer, Step } from "./agents/Control";
 import { Cable, GraduationCap } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -331,6 +332,29 @@ export function Hub({ api, read, refresh, fail, control, nav }: Row) {
     }
   }
   if (!s) return <section>Consultando fila e memória…</section>;
+  if (s.official)
+    return (
+      <OfficialResearch
+        data={s}
+        locked={busy || read}
+        act={act}
+        message={error || msg}
+        pause={async () => {
+          try {
+            if (
+              s.control.paused &&
+              !confirm("Retomar somente a pesquisa manual autorizada?")
+            )
+              return;
+            await api("control", { key: "paused", value: !s.control.paused });
+            await refresh();
+            S(await load());
+          } catch (x) {
+            E((x as Error).message);
+          }
+        }}
+      />
+    );
   const { ops, config, usage, tasks, limits: l, latest } = s,
     o = ops.find((i: Row) => i.name === a),
     p = profiles[a],

@@ -722,41 +722,43 @@ function App() {
           {[
             0, 1, 21, 22, 2, 3, 4, 5, 17, 6, 7, 8, 16, 20, 18, 19, 9, 10, 11,
             12, 13, 14, 15,
-          ].map((i) => {
-            const a = pages[i];
-            const Icon = icons[i];
-            return (
-              <React.Fragment key={a}>
-                {[0, 2, 6, 9, 11].includes(i) && (
-                  <small>
-                    {
-                      (
-                        {
-                          0: "Central",
-                          2: "Pesquisa",
-                          6: "Loja",
-                          9: "Resultados",
-                          11: "Controle",
-                        } as Row
-                      )[i]
-                    }
-                  </small>
-                )}
-                <button
-                  className={page === i ? "active" : ""}
-                  onClick={() => {
-                    if (i === 1) {
-                      M(false);
-                      location.hash = "agentes";
-                    } else nav(i);
-                  }}
-                >
-                  <Icon size={16} />
-                  {a}
-                </button>
-              </React.Fragment>
-            );
-          })}
+          ]
+            .filter((i) => !state.official || [0, 1, 10, 14, 15].includes(i))
+            .map((i) => {
+              const a = pages[i];
+              const Icon = icons[i];
+              return (
+                <React.Fragment key={a}>
+                  {[0, 2, 6, 9, 11].includes(i) && (
+                    <small>
+                      {
+                        (
+                          {
+                            0: "Central",
+                            2: "Pesquisa",
+                            6: "Loja",
+                            9: "Resultados",
+                            11: "Controle",
+                          } as Row
+                        )[i]
+                      }
+                    </small>
+                  )}
+                  <button
+                    className={page === i ? "active" : ""}
+                    onClick={() => {
+                      if (i === 1) {
+                        M(false);
+                        location.hash = "agentes";
+                      } else nav(i);
+                    }}
+                  >
+                    <Icon size={16} />
+                    {a}
+                  </button>
+                </React.Fragment>
+              );
+            })}
         </nav>
         <button onClick={() => action("logout")}>
           <LogOut size={16} />
@@ -802,7 +804,9 @@ function App() {
             </p>
           )}
           {note && <p role="status">{note}</p>}
-          {[0, 6, 7, 8, 13].includes(page) && <Snapshot shop={shop} />}
+          {!state.official && [0, 6, 7, 8, 13].includes(page) && (
+            <Snapshot shop={shop} />
+          )}
           {page === 0 && (
             <>
               <div className="cards">
@@ -817,9 +821,16 @@ function App() {
                       ? "Agenda configurada"
                       : "Agenda desligada"}
                   </p>
-                  <button onClick={() => nav(6)}>
-                    Ver catálogo <ChevronRight size={14} />
-                  </button>
+                  {state.official ? (
+                    <p>
+                      Pesquisa privada oficial. Comércio, agenda e publicação
+                      bloqueados.
+                    </p>
+                  ) : (
+                    <button onClick={() => nav(6)}>
+                      Ver catálogo <ChevronRight size={14} />
+                    </button>
+                  )}
                 </section>
                 <section>
                   <h2>Resultados comerciais</h2>
@@ -966,8 +977,9 @@ function App() {
                 </select>
               </label>
               <p>
-                Diagnósticos de Shopify, CJ e OpenAI em Central de agentes →
-                Conectividade.
+                {state.official
+                  ? "Somente pesquisa oficial. O nível 2 permite uma consulta confirmada, sem ativar a agenda."
+                  : "Diagnósticos de Shopify, CJ e OpenAI em Central de agentes → Conectividade."}
               </p>
             </section>
           )}
