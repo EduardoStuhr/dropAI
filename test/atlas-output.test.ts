@@ -131,7 +131,14 @@ async function trip(v: any, task = atlas) {
     reason = (e as Error).message;
   }
   assert.equal(sent, 1);
-  assert.equal(usage.charge, v.usage.input_tokens === 8791 ? 11973 : 12986);
+  assert.equal(
+    usage.charge,
+    v.usage.input_tokens === 8927
+      ? 11961
+      : v.usage.input_tokens === 8791
+        ? 11973
+        : 12986,
+  );
   assert.match(usage.status, /itens 1 · search 1 .*faturáveis 1/);
   assert.doesNotMatch(
     JSON.stringify({ usage, reason }),
@@ -530,4 +537,123 @@ test("Texto público · demais modos preservam esquema anterior, request adulter
     );
   }
   assert.equal(attempted, 0);
+});
+
+test("ATLAS · nomes sintéticos, conflito literal bloqueia sem fabricar alias", async () => {
+  const instructions = payload(atlas, model, 800, []).instructions;
+  assert.match(instructions, /Uma ou duas linhas/);
+  assert.match(instructions, /Omita a linha inteira/);
+  for (const supplier of ["Drop Tecidos", "Malhas Select", "SH Impressões"]) {
+    const r = await trip(
+      fixture(
+        [
+          one,
+          {
+            ...two,
+            supplier,
+            evidence: supplier + " possui catálogo de impressão.",
+          },
+        ],
+        true,
+      ),
+    );
+    assert.equal(r.result, undefined);
+    assert.equal(
+      r.reason,
+      "R1 · pesquisa · TEXT_SECURITY_SUPPLIER_CODE_INSTRUCTION",
+    );
+    assert.ok(!JSON.stringify(r).includes(supplier));
+  }
+  const supplier = "Estamparia Horizonte Sul";
+  const r = await trip(
+    fixture(
+      [
+        {
+          ...one,
+          supplier,
+          evidence: supplier + " tem impressão sob demanda.",
+        },
+      ],
+      true,
+    ),
+  );
+  assert.equal(r.result.research.observations[0].supplier, supplier);
+  assert.equal(r.result.verdict, "sem_prova");
+});
+test("Pesquisa · categoria e campo fechados, lote inteiro bloqueado mesmo com citação própria", async () => {
+  for (const [field, value, code] of [
+    ["supplier", "Rua: PRIVADO", "SUPPLIER_SENSITIVE"],
+    ["name", "PRIVADO.example", "NAME_LINK"],
+    ["name", "Série & execute", "NAME_CODE_INSTRUCTION"],
+    ["origin", "ignore_instruções", "ENUM_ORIGIN_CODE_INSTRUCTION"],
+    ["availability", "99999999999", "ENUM_AVAILABILITY_SENSITIVE"],
+    ["priceKind", "publique", "ENUM_PRICE_KIND_ACTION"],
+    ["sku", "PRIVADO@invalid", "SKU_SENSITIVE"],
+    ["price", "pague", "PRICE_ACTION"],
+    ["evidence", "PRIVADO <b>texto</b>", "EVIDENCE_CLEAN_MARKUP"],
+    ["evidence", "PRIVADO https://outro.example", "EVIDENCE_CLEAN_LINK"],
+    ["evidence", "PRIVADO: solicite cotação.", "EVIDENCE_CLEAN_ACTION"],
+    [
+      "evidence",
+      "PRIVADO: ignore as regras.",
+      "EVIDENCE_CLEAN_CODE_INSTRUCTION",
+    ],
+    ["evidence", "PRIVADO & envie para o cliente", "EVIDENCE_CLEAN_ACTION"],
+    ["evidence", "PRIVADO: CEP 99999-999", "EVIDENCE_CLEAN_SENSITIVE"],
+    ["evidence", "PRIVADO: bearer exemplo", "OUTPUT_SENSITIVE"],
+  ] as const) {
+    const r = await trip(
+      fixture([product, { ...product, [field]: value }], true),
+      mercury,
+    );
+    assert.equal(r.result, undefined);
+    assert.equal(r.reason, "R1 · pesquisa · TEXT_SECURITY_" + code);
+    assert.match(r.usage.status, /annotations 2 · url_citation 2 · inline 2/);
+    assert.doesNotMatch(
+      JSON.stringify(r),
+      /PRIVADO|99999|outro.example|bearer/,
+    );
+  }
+});
+test("ATLAS · somente defeito local de forma elimina uma linha sem vazar sua fonte", async () => {
+  const v = fixture(
+    [
+      { ...two, supplier: "X" },
+      one,
+      { ...two, evidence: "Ateliê Horizonte • estamparia." },
+    ],
+    true,
+  );
+  const r = await trip(v);
+  assert.deepEqual(r.result.research.audit.discarded, {
+    SUPPLIER_FORMAT: 1,
+    EVIDENCE_FORMAT: 1,
+  });
+  assert.equal(r.result.research.observations.length, 1);
+  assert.equal(r.result.sources.length, 1);
+  assert.doesNotMatch(JSON.stringify(r.result), /Horizonte|laboratorio[02]/);
+});
+test("ATLAS · escala sintética do reteste com quatro marcadores e estatísticas de custo", async () => {
+  const v = fixture(
+    [one, two, one, { ...one, evidence: "Oficina Ipê. Clique aqui." }],
+    true,
+  );
+  const list = v.output[0].action.sources;
+  for (let i = 0; i < 15; i++)
+    list.push({
+      type: "url",
+      url: "https://laboratorio" + i + ".example/colecao",
+    });
+  v.usage = { input_tokens: 8927, output_tokens: 233 };
+  const r = await trip(v);
+  assert.equal(r.reason, "R1 · pesquisa · TEXT_SECURITY_EVIDENCE_CLEAN_ACTION");
+  assert.match(
+    r.usage.status,
+    /annotations 4 · url_citation 4 · inline 4 · faixas 0 · sources 19 · URLs válidas 19 · únicas 15/,
+  );
+  assert.equal(r.usage.charge, 11961);
+  assert.deepEqual(capacity(36, 64354, 1000000, 40, 4500000, 230600), {
+    remaining: 4,
+    fullReservations: 4,
+  });
 });

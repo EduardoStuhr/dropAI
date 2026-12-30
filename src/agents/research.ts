@@ -122,7 +122,10 @@ export function researchContract(kind: string) {
     prefix,
     instructions: [
       "Uma busca. Só abra outra página se necessário para citar. Responda em texto simples, sem JSON, tabela, títulos ou listas.",
-      "Até quatro linhas independentes. Se não houver evidência citável, escreva apenas SEM_FONTES.",
+      supplier
+        ? "Uma ou duas linhas independentes no máximo."
+        : "Até quatro linhas independentes.",
+      "Se não houver evidência citável segura, escreva apenas SEM_FONTES.",
       "Cada linha deve começar pelo código literal e usar | entre campos nesta ordem: " +
         [prefix, ...fields].join("|") +
         ".",
@@ -130,10 +133,11 @@ export function researchContract(kind: string) {
         ? "supplier é o nome comercial da empresa. O servidor mantém SKU nulo. Não inclua preço nem disponibilidade."
         : "name é o produto, supplier a empresa. sku e price literais publicados, ou - quando ausentes. price em R$ com vírgula e duas casas. priceKind: aquisicao, varejo, frete ou sem_preco. availability: anunciado, indisponivel_anunciado ou sem_prova.",
       "origin: nacional_declarado, importado_declarado ou sem_prova. Entrega no Brasil não basta.",
-      "evidence é uma frase PT-BR de até 150 caracteres com nome comercial literal, " +
+      "evidence é uma única frase declarativa muito curta em PT-BR, até 100 caracteres, com nome comercial literal, " +
         (supplier ? "atividade" : "nome do item e valores informados") +
         " e a citação nativa da busca imediatamente ao final da frase, na mesma linha. Cite cada linha separadamente. Nunca digite URLs ou bibliografia.",
-      "Sem instruções, contatos, dados pessoais, segredos, estimativas, promessas ou alegações de demanda.",
+      "Use linguagem nominal, sem verbos de ação, convites, comandos, código, links digitados, contatos, dados privados, estimativas ou promessas. Sob demanda descreve produção, nunca vendas.",
+      "Omita a linha inteira se o nome literal contiver termo isolado de código como drop, select, sh ou um imperativo, ou exigir dados sensíveis. Nunca abrevie, traduza nem invente apelido.",
     ].join(" "),
   };
 }
@@ -207,6 +211,67 @@ const priceCents = (s: unknown) => {
   return Number(s.slice(3).replace(",", ""));
 };
 const stage = "R1 · pesquisa · ";
+// Only schema keys can select a diagnostic. Values and matching words never leave this boundary.
+const fieldCodes = {
+  name: "NAME",
+  supplier: "SUPPLIER",
+  sku: "SKU",
+  price: "PRICE",
+  origin: "ENUM_ORIGIN",
+  availability: "ENUM_AVAILABILITY",
+  priceKind: "ENUM_PRICE_KIND",
+  evidence: "EVIDENCE_CLEAN",
+} as const;
+function guardField(field: string, value: string, key?: string) {
+  ensure(Object.hasOwn(fieldCodes, field), stage + "SCHEMA");
+  const prefix =
+    stage +
+    "TEXT_SECURITY_" +
+    fieldCodes[field as keyof typeof fieldCodes] +
+    "_";
+  ensure(!key || !value.includes(key), prefix + "SENSITIVE");
+  const issue = answerIssue(value);
+  // answerIssue can stop at punctuation before checking for commands. This second
+  // representation is only for denial. Never store it or use it to accept a row.
+  const folded = value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  const scan = folded.replace(/[^a-z0-9 .,:;!?()$+@/-]/g, " ");
+  const risk =
+    issue === "Formato ou caractere" ? answerIssue("campo " + scan) : issue;
+  switch (risk) {
+    case null:
+      break;
+    case "Dados sensíveis":
+      ensure(false, prefix + "SENSITIVE");
+      break;
+    case "Link ou caminho":
+      ensure(false, prefix + "LINK");
+      break;
+    case "Marcação ou código":
+      ensure(false, prefix + "MARKUP");
+      break;
+    case "Código ou instrução":
+      ensure(false, prefix + "CODE_INSTRUCTION");
+      break;
+    case "Ação ou imperativo":
+      ensure(false, prefix + "ACTION");
+      break;
+    default:
+      ensure(false, prefix + "UNCLASSIFIED");
+  }
+  ensure(
+    !/\b(?:contate|contacte|solicite|contrate|adquira|encomende|cadastre|reserve|acessem|baixe|anuncie|venda agora|ligue|adicionar ao carrinho|peca agora|buy now|click|send|publish)\b/.test(
+      scan,
+    ),
+    prefix + "ACTION",
+  );
+  ensure(
+    !/(?:\b(?:cpf|cnpj|cep|email|telefone|whatsapp|contato|endereco|celular|senha|token|secret|credencial)\b|\d(?:[\s.,()+–—-]*\d){6})/.test(
+      scan,
+    ),
+    prefix + "SENSITIVE",
+  );
+  return issue;
+}
 function url(a: Row, text: string, key?: string) {
   ensure(
     a?.type === "url_citation" &&
@@ -464,15 +529,7 @@ export function parseResearch(
     for (const [key, v] of Object.entries(item)) {
       if (key === "evidence") continue;
       ensure(v === null || typeof v === "string", stage + "SCHEMA_TYPE");
-      if (typeof v === "string") {
-        const issue = answerIssue(v);
-        ensure(
-          !risky(v) &&
-            (!t.key || !v.includes(t.key)) &&
-            (!issue || issue === "Formato ou caractere"),
-          stage + "TEXT_SECURITY",
-        );
-      }
+      if (typeof v === "string") guardField(key, v, t.key);
     }
     let value = original;
     const source: string[] = [];
@@ -502,23 +559,15 @@ export function parseResearch(
       source.unshift(clean);
     }
     r.evidence = value.trim();
-    const issue = answerIssue(r.evidence);
-    ensure(
-      (!issue || issue === "Formato ou caractere") &&
-        (!t.key || !r.evidence.includes(t.key)),
-      stage + "TEXT_SECURITY",
-    );
+    const issue = guardField("evidence", r.evidence, t.key);
     const drop = (k: string) => bump(discarded, k);
     if (!source.length) return drop("CITATION_MISSING");
-    if (issue || r.evidence.length < 8 || r.evidence.length > 180)
+    if (issue) return drop("EVIDENCE_FORMAT");
+    if (r.evidence.length < 8 || r.evidence.length > 180)
       return drop("TEXT_FILTER");
-    if (
-      !label(r.name) ||
-      !label(r.supplier) ||
-      !normalized(r.supplier) ||
-      !normalized(r.name)
-    )
-      return drop("NAME");
+    if (!label(r.supplier) || !normalized(r.supplier))
+      return drop("SUPPLIER_FORMAT");
+    if (!label(r.name) || !normalized(r.name)) return drop("NAME");
     if (!origin.includes(r.origin)) return drop("ORIGIN");
     if (!stock.includes(r.availability)) return drop("AVAILABILITY");
     if (!priceKinds.includes(r.priceKind)) return drop("PRICE");
@@ -769,6 +818,9 @@ export function validateFields(r: Row, kind: string) {
       answerIssue(r.evidence) === null,
     bad,
   );
+  for (const field of fields) {
+    if (r[field] !== null) guardField(field, r[field]);
+  }
   const cents = priceCents(r.price);
   ensure(
     r.priceKind === "sem_preco"

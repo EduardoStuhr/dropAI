@@ -325,10 +325,16 @@ export function parseResult(t: Row, v: Row, round: number) {
     "length",
   );
   const creative = !!creativeProfile(t);
-  check(
-    !risky(text) && (!t.key || !text.includes(t.key)),
-    creative ? "sensitive" : "security",
-  );
+  if (isResearch(t))
+    ensure(
+      !risky(text) && (!t.key || !text.includes(t.key)),
+      "R1 · pesquisa · TEXT_SECURITY_OUTPUT_SENSITIVE",
+    );
+  else
+    check(
+      !risky(text) && (!t.key || !text.includes(t.key)),
+      creative ? "sensitive" : "security",
+    );
   const annotations = part.annotations === undefined ? [] : part.annotations;
   if (isResearch(t)) {
     check(Array.isArray(annotations), "sources");
@@ -576,7 +582,11 @@ export async function roundTrip(
     );
     ensure(
       !t.key || !JSON.stringify(v.output).includes(t.key),
-      creativeProfile(t) ? contract.sensitive : contract.security,
+      batch
+        ? "TEXT_SECURITY_OUTPUT_SENSITIVE"
+        : creativeProfile(t)
+          ? contract.sensitive
+          : contract.security,
     );
     if (round === 2) ensure(t.evidence, "Evidência ausente");
     const result = parseResult(t, v, round);
