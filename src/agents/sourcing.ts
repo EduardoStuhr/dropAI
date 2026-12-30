@@ -14,7 +14,7 @@ import {
 } from "./tavily-search.ts";
 import { collect, discards, projectEvidence } from "./index-evidence.ts";
 import { uuid } from "../sources/readers.ts";
-import { screening } from "./primary-policy.ts";
+import { excluded, screening } from "./primary-policy.ts";
 import { researchSubjects } from "./research.ts";
 
 const prefix = "production/research/tavily/v2/";
@@ -129,6 +129,8 @@ async function read(e: PilotEnv, now: number) {
     if (finiteId(x.request_id)) seen.add(x.request_id);
     if (!valid || ["RESERVADO", "INCERTO", "DIVERGENTE"].includes(x.phase))
       blocked = true;
+    // Reset accounting at the UTC boundary, never reopen a completed topic.
+    if (x.phase === "CONCLUIDO") topics.add(x.batch);
     if (x.month !== cycle) {
       // Keep older ambiguous attempts visible even though they are not
       // part of the current UTC total.
@@ -156,10 +158,17 @@ async function read(e: PilotEnv, now: number) {
       ensure(
         Array.isArray(x.sources) &&
           x.sources.length <= 10 &&
+          new Set(x.sources.map((s: Row) => s.rank)).size ===
+            x.sources.length &&
+          new Set(x.sources.map((s: Row) => s.url)).size === x.sources.length &&
+          (x.reason === "OK") === x.sources.length > 0 &&
           exact(x.rejected, [...discards]) &&
           discards.every(
             (k) => Number.isSafeInteger(x.rejected[k]) && x.rejected[k] >= 0,
           ) &&
+          (x.reason === "OK" ||
+            (x.reason === "EMPTY") ===
+              discards.every((k) => x.rejected[k] === 0)) &&
           x.sources.length + discards.reduce((n, k) => n + x.rejected[k], 0) <=
             10,
       );
@@ -182,10 +191,7 @@ async function read(e: PilotEnv, now: number) {
         ? x.sources.map((s: Row) => {
             const indexed = projectEvidence(s, x.at, x.request_id, x.batch);
             const triage = screening(s);
-            if (
-              triage === "NO_GO_CUSTO_PERMISSAO" ||
-              triage === "REFERENCIA_EDITORIAL"
-            )
+            if (excluded(triage))
               indexed.NEXUS.next = "Excluir da qualificação";
             else if (triage === "REVISAR_API" || triage === "REVISAR_CATALOGO")
               indexed.NEXUS.next =
@@ -224,6 +230,7 @@ async function read(e: PilotEnv, now: number) {
       reported: uncertain ? null : reported,
       cap,
       status,
+      readers,
       revision: rows.length,
       history,
       options,

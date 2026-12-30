@@ -322,6 +322,7 @@ export async function podStatus(e: CatalogEnv, requireShopReceipt = false) {
     return {
       revision: s.revision,
       legacyAt: s.v1.at,
+      catalogRevision: cat?.revision ?? null,
       last: last ? { at: last.at, op: last.op, phase: last.phase } : null,
       phase: s.fresh
         ? "LIDO"
@@ -345,6 +346,7 @@ export async function podStatus(e: CatalogEnv, requireShopReceipt = false) {
       freight: {
         sku,
         reason,
+        revision: q?.revision ?? null,
         referenceAt: q?.sourceAt ?? null,
         sameCatalog: !!q && q.catalogId === cat?.id,
         cep: regions.SE,

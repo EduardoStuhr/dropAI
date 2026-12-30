@@ -29,9 +29,19 @@ export const refusal = {
 function denied(host: string) {
   return host === refusal.domain || host.endsWith("." + refusal.domain);
 }
+// Operator exclusions (30 Dec). A label match may exclude, never grant access.
+const softwareHost = (host: string) =>
+  /(?:^|[.-])(?:afflux|hoxus|saas|erp|software)(?:[.-]|$)/i.test(host);
+export const excluded = (triage: string) =>
+  ["NO_GO_CUSTO_PERMISSAO", "NO_GO_SOFTWARE", "REFERENCIA_EDITORIAL"].includes(
+    triage,
+  );
 export function screening(s: Row) {
   const u = new URL(s.url);
   if (denied(u.hostname)) return "NO_GO_CUSTO_PERMISSAO";
+  if (softwareHost(u.hostname) || s.tags.includes("software"))
+    return "NO_GO_SOFTWARE";
+  if (s.tags.includes("editorial")) return "REFERENCIA_EDITORIAL";
   if (
     /(?:^|[\/.\-])(blog|lista|guia|melhores|artigo|post|fornecedores)(?:$|[\/.\-])/i.test(
       u.pathname,
@@ -63,7 +73,7 @@ export function grantFor(
   )
     return null;
   const u = new URL(url);
-  if (denied(u.hostname)) return null;
+  if (denied(u.hostname) || softwareHost(u.hostname)) return null;
   const hits = map.filter(
     (g) => g.origin === u.origin && g.path === u.pathname,
   );

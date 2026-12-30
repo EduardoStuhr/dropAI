@@ -5,7 +5,7 @@ import { ensure, exact } from "./contracts.ts";
 import { condition, type PilotEnv } from "./tavily.ts";
 import { batchStatus } from "./sourcing.ts";
 import { approved } from "./primary-registry.ts";
-import { grantFor, type Grant } from "./primary-policy.ts";
+import { excluded, grantFor, type Grant } from "./primary-policy.ts";
 import { parsePage, restricted, routeFacts } from "./primary-facts.ts";
 
 type Env = PilotEnv & {
@@ -54,9 +54,10 @@ function selected(row: Row) {
       row.sources.length
   )
     return null;
-  for (const { evidence } of [...row.sources].sort(
+  for (const { evidence, triage } of [...row.sources].sort(
     (a, b) => a.evidence.rank - b.evidence.rank,
   )) {
+    if (excluded(triage)) continue;
     const route = grantFor(approved, evidence.url, row.batch);
     if (route) return { route, evidence };
   }

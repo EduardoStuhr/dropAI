@@ -8,6 +8,8 @@ const triage = {
   REVISAR_CATALOGO:
     "Indício de catálogo · conferir origem e direito de leitura",
   SEM_VINCULO: "Origem e autorização pendentes",
+  NO_GO_SOFTWARE:
+    "NO-GO · sinal de software, ERP ou SaaS. Excluído como fornecedor.",
   REFERENCIA_EDITORIAL:
     "Possível lista ou artigo · fora da seleção de fornecedores",
   NO_GO_CUSTO_PERMISSAO:
@@ -141,8 +143,8 @@ export function Sourcing({ data: d, act, locked }: Row) {
             Confirmar lote · 1 crédito
           </button>
           <p>
-            Uma busca manual por tema neste mês. Sem IA paga. A triagem expira
-            em 24 h. A conferência da conta gratuita vale por 30 min.
+            Cada tema concluído fica encerrado. Sem IA paga. A triagem expira em
+            24 h. A conferência da conta gratuita vale por 30 min.
           </p>
         </>
       )}
@@ -156,6 +158,14 @@ export function Sourcing({ data: d, act, locked }: Row) {
             {when(x.at)} BRT · Crédito reportado {x.credits ?? "N/D"} · Reserva{" "}
             {x.reserved} · Recibo {x.request_id ?? "N/D"}
           </p>
+          {x.reason === "FILTERED" && x.rejected && (
+            <p>
+              Filtro total · nenhuma página passou pela triagem local. Os
+              contadores abaixo mostram a primeira regra de descarte de cada
+              resultado.
+            </p>
+          )}
+          {x.reason === "EMPTY" && <p>O índice retornou uma lista vazia.</p>}
           {x.rejected && (
             <p>
               Descartes por endereço {x.rejected.URL}, privacidade{" "}

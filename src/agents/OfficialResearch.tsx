@@ -1,3 +1,4 @@
+import { ReceiptReview } from "./ReceiptReview";
 import { OfficialShop } from "./OfficialShop";
 import { Primary } from "./Primary";
 import { OfficialPod } from "./OfficialPod";
@@ -34,6 +35,7 @@ export function OfficialResearch({ data, act, pause, message, locked }: Row) {
         </p>
       )}
       {message && <p role="status">{message}</p>}
+      {data.review && <ReceiptReview review={data.review} />}
       <Sourcing data={data.sourcing} act={act} locked={disabled} />
       <Primary data={data.primary} act={act} locked={disabled} />
       <details>

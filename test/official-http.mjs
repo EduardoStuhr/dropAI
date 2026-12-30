@@ -427,6 +427,27 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
       const x = await view();
       assert.equal(x.revision, 2);
       assert.equal(x.freight.result.days, 9);
+      const review = async () =>
+        (await (await call(path + "?actor=NEXUS")).json()).review;
+      const report = await review();
+      assert.equal(report.status, "NO-GO");
+      assert.equal(
+        report.cards[0].APOLLO.quotedFreightCents,
+        x.freight.result.cents,
+      );
+      assert.equal(report.cards[0].APOLLO.landedCents, null);
+      assert.equal(report.cards[0].MERCURY.draft, null);
+      assert.equal(report.IRIS.marketShipping, "BLOQUEADO");
+      assert.deepEqual(report.NEXUS.finalists, []);
+      assert.equal(
+        (await call(path, { op: "review", approved: true })).status,
+        403,
+      );
+      assert.deepEqual(await review(), report);
+      assert.doesNotMatch(
+        JSON.stringify(report),
+        /PRIVATE|cot_|gubo_live_|con_LAB/,
+      );
       assert.equal(x.APOLLO.margin, null);
       assert.doesNotMatch(JSON.stringify(x), /PRIVATE|cot_|gubo_live_|con_LAB/);
       assert.equal(
@@ -594,7 +615,11 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
     const raw = await (await call(path + "?actor=NEXUS")).text();
     for (const text of [key, password, "PRIVATE", jwt, env.ACCESS_OWNER_EMAIL])
       assert.ok(!raw.includes(text));
-    const { pilot: p, catalog, sourcing } = JSON.parse(raw);
+    const { pilot: p, catalog, sourcing, review } = JSON.parse(raw);
+    assert.equal(review.ATLAS.pages, 1);
+    assert.equal(review.ATLAS.demand, null);
+    assert.deepEqual(review.cards, []);
+    assert.deepEqual(review.NEXUS.shortlist, []);
     assert.equal(catalog.enabled, false);
     assert.equal(p.request_id, JSON.parse(legacy).request_id);
     assert.equal(p.phase, "INVALIDO");
