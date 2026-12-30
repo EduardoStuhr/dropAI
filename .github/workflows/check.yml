@@ -19,6 +19,7 @@ on:
       - feat/05b12-verified-commercial-sources
       - fix/05b11-real-only-shopify
       - main
+      - fix/atlas-field-security
       - fix/05b10-nexus-plan-compiler
       - fix/05b9-nexus-plan-routes
       - fix/05b8-creative-text-contract

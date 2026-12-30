@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
+import { watchCard } from "../src/agents/monitor.ts";
 import type { Row } from "../src/core.ts";
 
 export async function checkDelivery(result: Row) {
@@ -45,6 +46,14 @@ export async function checkDelivery(result: Row) {
     total: 1,
     asOf: 1,
     held: 0,
+    monitor: {
+      expired: 0,
+      invalid: 0,
+      duplicate: 0,
+      products: 1,
+      flagged: 1,
+      nextExpiry: 9000,
+    },
     cards: [
       {
         kind: "product",
@@ -52,6 +61,15 @@ export async function checkDelivery(result: Row) {
         supplier: "Laboratório",
         sku: null,
         revisions: 2,
+        monitor: watchCard(
+          {
+            kind: "product",
+            sku: null,
+            conflicts: ["varejo"],
+            observations: [{ at: 1, until: 9000 }],
+          },
+          1,
+        ),
         conflicts: ["varejo"],
         observations: [
           {
@@ -72,6 +90,26 @@ export async function checkDelivery(result: Row) {
   });
   assert.match(files, /Laboratório offline/);
   assert.match(files, /Sem prova comercial/);
+  assert.match(files, /seleção bloqueada/);
+  assert.match(files, /Vínculo Shopify N.D/);
+  assert.equal(files.match(/<dt>/g)?.length, 15);
+  assert.match(
+    fileMarkup({
+      total: 0,
+      held: 0,
+      offline: true,
+      asOf: 1,
+      cards: [],
+      monitor: {
+        products: 0,
+        expired: 1,
+        invalid: 0,
+        duplicate: 0,
+        flagged: 0,
+      },
+    }),
+    /Sem fichas recentes/,
+  );
   assert.doesNotMatch(files, /<(?:a |button|input|img|form)/);
   assert.match(html, /Regra determinística/);
   assert.match(html, /Evidência disponível/);
@@ -92,6 +130,7 @@ export async function checkDelivery(result: Row) {
     const frame =
       "<style>" +
       readFileSync("src/style.css", "utf8") +
+      readFileSync("src/agents/control.css", "utf8") +
       '</style><main class="hub"><div class="entry">' +
       html +
       files +
@@ -112,12 +151,13 @@ export async function checkDelivery(result: Row) {
         if(d.documentElement.scrollWidth>width || f.contentWindow.innerWidth!==width)return;
         s.click();
         const folders=d.querySelectorAll(".research-files summary");
-        if(folders.length!==2)return;
+        if(folders.length!==4)return;
         for(const folder of folders){
           folder.focus();if(d.activeElement!==folder)return;
           folder.click();if(!folder.parentElement.open)return;
         }
         if(!d.querySelector(".research-files li").innerText.includes("Preço N/D"))return;
+        if(d.querySelectorAll(".triage dl dt").length!==15 || d.querySelectorAll(".triage-rule").length!==7)return;
         const rows=[...d.querySelectorAll(".grounded li")];
         if(rows.length===4 && rows.every(x=>x.offsetHeight && x.querySelector(".suggestion").innerText.includes("Recomendação")) && d.documentElement.scrollWidth<=width)
           f.setAttribute("data-verified",width);
@@ -150,7 +190,7 @@ export async function checkDelivery(result: Row) {
         "Layout " + width,
       );
     console.log(
-      "11.9 • Chromium • 390/1440 • quatro verificações e evidências sem overflow e fichas com foco",
+      "11.9 • Chromium • 390/1440 • quatro verificações e evidências sem overflow e fichas com foco, 15 campos e 7 critérios",
       execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim(),
     );
   } finally {

@@ -1,5 +1,6 @@
 // A private, rebuildable view. No row from a caller; no stock or price promotion.
 import type { Row } from "../core.ts";
+import { watchCard } from "./monitor.ts";
 import { ensure, exact } from "./tools.ts";
 import {
   isResearch,
@@ -163,13 +164,36 @@ export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
   const index = new Map<string, Row>();
   const recent: Record<string, { run: string; accepted: number; at: number }> =
     {};
-  let held = 0;
+  let held = 0,
+    expired = 0,
+    duplicate = 0;
+  const receipts = new Set<string>(),
+    repeated = new Set<string>();
   for (const task of tasks) {
+    if (receipts.has(task.id)) repeated.add(task.id);
+    receipts.add(task.id);
+  }
+  for (const task of tasks) {
+    if (repeated.has(task.id)) {
+      held++;
+      duplicate++;
+      continue;
+    }
     let rows: Row[];
     try {
       rows = checkedBatch(task, offline, now);
     } catch {
       held++;
+      // Separate structurally valid but expired receipts from invalid ones.
+      // Never return stale observations or use them for comparisons.
+      if (Number.isSafeInteger(task.updated) && task.updated <= now) {
+        try {
+          checkedBatch(task, offline, task.updated);
+          expired++;
+        } catch {
+          /* quarantine */
+        }
+      }
       continue;
     }
     const subject = task.kind.slice(4);
@@ -199,6 +223,7 @@ export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
       card.observations.push({
         actor: task.actor,
         run: task.run.slice(0, 8),
+        page: r.sourceUrls.length === 1 ? r.sourceUrls[0] : null,
         at: r.observedAt,
         until: r.observedAt + day,
         name: r.name,
@@ -237,15 +262,35 @@ export function dossiers(tasks: Row[], offline: boolean, now = Date.now()) {
         card.conflicts.push(k);
     }
     card.revisions = entries.length;
-    card.observations = entries.slice(0, 4);
+    entries.sort((a, b) => b.at - a.at);
+    card.name = entries[0].name;
+    card.monitor = watchCard(card, now);
+    card.observations = entries.slice(0, 4).map(({ page, ...safe }) => safe);
   }
   return {
     version: 1,
+    monitor: {
+      expired,
+      duplicate,
+      invalid: held - expired - duplicate,
+      flagged: cards.filter((x) => x.monitor.flags.length).length,
+      products: cards.filter((x) => x.kind === "product").length,
+      nextExpiry: cards.length
+        ? Math.min(...cards.map((x) => x.monitor.reviewBy))
+        : null,
+      automatic: false,
+    },
     recent,
     held,
     offline,
     total: cards.length,
     asOf: now,
-    cards: cards.slice(0, 60),
+    cards: cards
+      .sort(
+        (a, b) =>
+          Number(!!b.monitor.flags.length) - Number(!!a.monitor.flags.length) ||
+          a.monitor.reviewBy - b.monitor.reviewBy,
+      )
+      .slice(0, 60),
   };
 }

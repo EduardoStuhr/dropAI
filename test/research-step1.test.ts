@@ -208,6 +208,12 @@ test("Etapa 1 · tarefa real interceptada, reserva e resultado D1, APOLLO sem re
   const before = (await (await run(null)).json()) as any;
   assert.equal(before.connectivity.dossiers.total, 1);
   assert.equal(before.connectivity.dossiers.offline, true);
+  const watch = before.connectivity.dossiers.cards[0].monitor;
+  assert.equal(watch.approved, false);
+  assert.equal(watch.sheet.acquisition, null);
+  assert.equal(watch.mapping, null);
+  assert.equal(before.connectivity.dossiers.monitor.products, 1);
+  assert.equal(before.connectivity.dossiers.monitor.automatic, false);
   assert.equal(before.connectivity.dossiers.cards[0].contributionCents, null);
   assert.equal(
     ((await (await run(null, false)).json()) as any).connectivity.dossiers,
@@ -675,4 +681,178 @@ test("1.8 · revisões com SKU exato, preços separados por tipo e conflito sem 
     /https:|catalogo\/organizador|em estoque/,
   );
   assert.deepEqual(dossiers([x, z], true).cards[0].conflicts, []);
+});
+
+test("1.4–1.10 · comparação restrita e quinze campos sem promoção", () => {
+  const now = Date.now(),
+    lower = {
+      ...observation,
+      price: "R$ 17,50",
+      evidence: observation.evidence.replace("19,90", "17,50"),
+    };
+  const past = offlineTask(observation, now - 1000),
+    latest = offlineTask(lower, now);
+  const view = dossiers([past, latest], true, now),
+    card = view.cards[0],
+    m = card.monitor;
+  assert.equal(card.observations[0].cents, 1750);
+  assert.equal(m.priceSignal.differenceCents, -240);
+  assert.equal(m.priceSignal.kind, "aquisicao");
+  assert.equal(Object.keys(m.sheet).length, 15);
+  assert.deepEqual(Object.values(m.sheet).filter(Boolean), [
+    "citado",
+    "citado",
+    "citado",
+  ]);
+  for (const key of [
+    "demand",
+    "acquisition",
+    "freight",
+    "availability",
+    "contribution",
+    "fiscal",
+    "sale",
+    "returns",
+    "logistics",
+  ])
+    assert.equal(m.sheet[key], null);
+  for (const key of ["approved", "shortlist", "automation"])
+    assert.equal(m[key], false);
+  assert.equal(m.supplierHealth, null);
+  assert.equal(m.mapping, null);
+  assert.doesNotMatch(
+    JSON.stringify(view),
+    /https:|catalogo\/organizador|em estoque/,
+  );
+  const page2 = {
+    ...latest,
+    result: latest.result.replaceAll("/catalogo/organizador", "/outra"),
+  };
+  for (const tasks of [
+    [past, page2],
+    [past, offlineTask({ ...lower, priceKind: "varejo" }, now)],
+    [past, offlineTask({ ...lower, priceKind: "frete" }, now)],
+    [past, offlineTask(lower, now - 1000)],
+    [past, latest, offlineTask(observation, now - 1000)],
+    [
+      past,
+      latest,
+      offlineTask(
+        { ...observation, price: null as any, priceKind: "sem_preco" },
+        now - 500,
+      ),
+    ],
+    [past, offlineTask({ ...lower, sku: null as any }, now)],
+  ])
+    for (const x of dossiers(tasks, true, now).cards)
+      assert.equal(x.monitor.priceSignal, null);
+});
+test("1.4 · indisponibilidade ou lacuna nova impede inferir estoque pelo anúncio anterior", () => {
+  const now = Date.now(),
+    past = offlineTask(observation, now - 2000);
+  const negative = offlineTask(
+    {
+      ...observation,
+      availability: "indisponivel_anunciado",
+      evidence: observation.evidence.replace("em estoque", "esgotado"),
+    },
+    now - 1000,
+  );
+  const missing = offlineTask(
+    {
+      ...observation,
+      availability: "sem_prova",
+      priceKind: "sem_preco",
+      price: null as any,
+      evidence: "Organizador Flex FX-2 Marca Exemplo Brasil.",
+    },
+    now,
+  );
+  const card = dossiers([negative, past], true, now).cards[0];
+  assert.ok(card.monitor.flags.includes("Indisponibilidade anunciada"));
+  assert.ok(card.conflicts.includes("disponibilidade"));
+  assert.equal(card.stock, null);
+  const lost = dossiers([negative, missing, past], true, now).cards[0];
+  assert.match(lost.monitor.flags.join(), /sem informação de disponibilidade/);
+  assert.match(lost.monitor.flags.join(), /sem preço/);
+  assert.equal(lost.monitor.priceSignal, null);
+  assert.equal(lost.monitor.capacity, null);
+  assert.equal(lost.monitor.sheet.availability, null);
+  assert.equal(lost.eligible, false);
+});
+test("1.10 · TTL exato, pré-aviso, recibos repetidos e inválidos sem consulta ou dados antigos", () => {
+  const now = Date.now(),
+    day = 86400000;
+  const t = offlineTask(observation, now);
+  const before = dossiers([t], true, now + day - 3600001);
+  assert.equal(before.monitor.flagged, 0);
+  assert.equal(before.monitor.nextExpiry, now + day);
+  const warning = dossiers([t], true, now + day - 3600000);
+  assert.equal(warning.monitor.flagged, 1);
+  const dup = offlineTask(observation, now + day);
+  const view = dossiers(
+    [t, dup, dup, { ...offlineTask(observation, now), receipt: "Falhou" }],
+    true,
+    now + day,
+  );
+  assert.deepEqual(view.monitor, {
+    expired: 1,
+    duplicate: 2,
+    invalid: 1,
+    products: 0,
+    flagged: 0,
+    nextExpiry: null,
+    automatic: false,
+  });
+  assert.equal(view.held, 4);
+  assert.equal(view.cards.length, 0);
+  assert.deepEqual(view.recent, {});
+  assert.doesNotMatch(JSON.stringify(view), /Marca Exemplo|FX-2|example.com/);
+  assert.equal(dossiers([t], false, now + day).monitor.invalid, 1);
+});
+test("1.8 · ficha de fornecedor não cria produto, monitor verifica conflitos antes de cortar o histórico", () => {
+  const now = Date.now();
+  const lead = offlineTask(observation, now);
+  const r = JSON.parse(lead.result);
+  const supplier = {
+    supplier: "Estamparia Norte",
+    origin: "sem_prova",
+    evidence: "Estamparia Norte oferece impressão.",
+  };
+  const cited: any = parseResult(atlas, response([supplier] as any), 1);
+  cited.research.observations[0].observedAt = now;
+  cited.sources[0].at = now;
+  const batch = {
+    ...lead,
+    actor: "ATLAS",
+    kind: atlas.kind,
+    result: JSON.stringify({
+      ...r,
+      ...cited,
+      skill: { actor: "ATLAS", channel: "offline" },
+    }),
+  };
+  const view = dossiers([batch], true, now);
+  assert.equal(view.total, 1);
+  assert.equal(view.cards[0].monitor.sheet, null);
+  assert.equal(view.monitor.products, 0);
+  const history = Array.from({ length: 5 }, (_, i) =>
+    offlineTask(observation, now - i),
+  );
+  history.push(
+    offlineTask(
+      {
+        ...observation,
+        price: "R$ 87,90",
+        evidence: observation.evidence.replace("19,90", "87,90"),
+      },
+      now - 500,
+    ),
+  );
+  const card = dossiers(history, true, now).cards[0];
+  assert.equal(card.observations.length, 4);
+  assert.equal(card.revisions, 6);
+  assert.equal(card.monitor.priceSignal, null);
+  assert.equal(card.monitor.reviewBy, now - 500 + 86400000);
+  assert.deepEqual(card.conflicts, ["aquisicao"]);
 });
