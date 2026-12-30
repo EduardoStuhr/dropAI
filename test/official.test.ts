@@ -99,7 +99,7 @@ test("48 • conta, chave, confirmação, limite e D1 de produção independente
   assert.ok(!(await pilot(e, basic, true, send)).ok);
   assert.equal(calls, 0);
 });
-test("48 • sem recibo oficial, consumo N/D, bloqueio permanente mesmo com nova chave", async (t) => {
+test("49 • piloto oficial encerrado mesmo sem registro ou com nova chave", async (t) => {
   const { e } = isolated(t);
   let calls = 0;
   const send = async () => {
@@ -119,9 +119,9 @@ test("48 • sem recibo oficial, consumo N/D, bloqueio permanente mesmo com nova
     409,
   );
   const receipt = await pilotStatus(e);
-  assert.equal(receipt.phase, "INCERTO");
+  assert.equal(receipt.phase, "BLOQUEADO");
   assert.equal(receipt.credits, null);
-  assert.equal(calls, 1);
+  assert.equal(calls, 0);
 });
 test("48 • Gubo comercial restrita a duas leituras, concorrência e origem sem prova de saldo", async (t) => {
   const { e } = isolated(t);

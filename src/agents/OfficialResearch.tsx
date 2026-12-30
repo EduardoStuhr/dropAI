@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Sourcing } from "./Sourcing";
 import { Pilot } from "./Pilot";
 import type { Row } from "../core";
 export function OfficialResearch({ data, act, pause, message, locked }: Row) {
@@ -63,7 +64,11 @@ export function OfficialResearch({ data, act, pause, message, locked }: Row) {
         </p>
       )}
       {message && <p role="status">{message}</p>}
-      <Pilot status={pilot} locked={disabled} act={act} />
+      <Sourcing data={data.sourcing} act={act} locked={disabled} />
+      <details>
+        <summary>Recibo do piloto encerrado · histórico</summary>
+        <Pilot status={pilot} locked={true} act={act} />
+      </details>
       <section>
         <h3>MERCURY e TITAN · catálogo Gubo em produção</h3>
         <p>

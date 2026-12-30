@@ -267,3 +267,6 @@ export async function identity(r: Request, e: IdentityBindings) {
     ? "mtls"
     : "unverified";
 }
+
+// Strict UTF-8 JSON object parser. Shares only duplicate-key rejection, no identity state.
+export { object as uniqueObject };

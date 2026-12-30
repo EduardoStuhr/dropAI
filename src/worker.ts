@@ -3,6 +3,7 @@ import {
   officialCatalogStatus,
   type CatalogEnv,
 } from "./operations/official-catalog.ts";
+import { batchStatus, runBatch } from "./agents/sourcing.ts";
 import { productionHost } from "./access.ts";
 import { pilot, pilotStatus, type PilotEnv } from "./agents/tavily.ts";
 import { service } from "./operations/service.ts";
@@ -252,11 +253,12 @@ async function route(r: Request, e: Env) {
         official: true,
         control: await get("control"),
         pilot: await pilotStatus(e),
+        sourcing: await batchStatus(e),
         catalog: await officialCatalogStatus(e),
       });
     if (!(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
-    if (b.op === "tavilyBasic") return pilot(e, b, access && titular);
+    if (b.op === "tavilyBatch") return runBatch(e, b, access && titular);
     if (b.op === "officialCatalog")
       return officialCatalog(e, b, access && titular);
     return fail("Ação indisponível nesta publicação", 403);
