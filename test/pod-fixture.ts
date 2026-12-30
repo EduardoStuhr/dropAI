@@ -3,6 +3,28 @@ import { randomUUID } from "node:crypto";
 import { sku } from "../src/operations/gubo-contract.ts";
 const token = () => "gubo_live_" + randomUUID().replaceAll("-", "");
 export const alias = "LAB-ECO-TEST";
+// Sanitized regression, not a historical receipt. Prices and Pax 7+2 were
+// reported by the operator. The remaining transit times are synthetic.
+export function sevenOptions(q: any) {
+  q.itens[0].cor = { codigo: "ALG", nome: "Algodão Cru" };
+  const options: [string, number, number][] = [
+    ["pax", 1282, 2],
+    ["jet", 1666, 3],
+    ["correios-sedex", 1747, 1],
+    ["loggi", 1896, 4],
+    ["imile", 1608, 5],
+    ["jadlog", 1764, 6],
+    ["gfl", 2201, 7],
+  ];
+  q.opcoes = options.map(([servico, preco_centavos, transit]) => ({
+    servico,
+    preco_centavos,
+    prazo_producao_dias_uteis: 7,
+    prazo_transporte_dias_uteis: transit,
+    prazo_total_dias_uteis: 7 + transit,
+  }));
+  q.escolha.preco_centavos = 1282;
+}
 export const legacy = () =>
   JSON.stringify({
     at: Date.now() - 310000,
