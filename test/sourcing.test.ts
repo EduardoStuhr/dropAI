@@ -524,7 +524,7 @@ test("50 • lotes Basic inalterados em quantidade, foco documental e triagem lo
   );
 });
 
-test("55 • quatro lotes encerrados mantêm recibos, filtros e veto a replay", async (t) => {
+test("58 • sete lotes encerrados mantêm recibos, filtros e veto a replay", async (t) => {
   const { e, b, insert, db, send, count } = setup(t);
   // Synthetic rows, mirroring only the aggregate distribution of discard codes.
   const completed = [
@@ -532,6 +532,10 @@ test("55 • quatro lotes encerrados mantêm recibos, filtros e veto a replay", 
     ["nacionais-utilidades", 0, 7, 3],
     ["nacionais-casa", 2, 4, 4],
     ["produtos-viagem", 0, 9, 1],
+    ["nacionais-tech", 0, 8, 2],
+    ["produtos-mesa", 0, 8, 2],
+    // Synthetic counters for the remaining six results, not supplied by the operator.
+    ["produtos-pod", 4, 0, 0],
   ] as const;
   for (const [batch, accepted, URL, PRIVACY] of completed) {
     const id = randomUUID();
@@ -565,15 +569,17 @@ test("55 • quatro lotes encerrados mantêm recibos, filtros e veto a replay", 
   const before = snapshot();
   const status = await batchStatus(e);
   assert.equal(status?.status, "PRONTO");
-  assert.equal(status?.held, 5);
-  assert.equal(status?.options.length, 9);
+  assert.equal(status?.held, 8);
+  assert.equal(status?.options.length, 6);
+  for (const { query } of status!.options)
+    assert.match(query, /unitári[ao]|sem lote mínimo|envio direto/);
   for (const [batch, accepted, URL, PRIVACY] of completed) {
     assert.ok(!status?.options.some((o) => o.id === batch));
     const h = status!.history.find((x) => x.batch === batch)!;
     assert.equal(h.sources.length, accepted);
     assert.deepEqual(h.rejected, { URL, PRIVACY, CONTENT: 0, DUPLICATE: 0 });
     assert.equal(
-      (await runBatch(e, { ...b, batch, revision: 4, used: 5 }, true, send()))
+      (await runBatch(e, { ...b, batch, revision: 7, used: 8 }, true, send()))
         .status,
       409,
     );

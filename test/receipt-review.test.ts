@@ -16,7 +16,12 @@ import { legacySlot, productionPin } from "../src/agents/tavily.ts";
 import { officialReview } from "../src/agents/official-review.ts";
 import { batchStatus } from "../src/agents/sourcing.ts";
 import { collect } from "../src/agents/index-evidence.ts";
-import { grantFor } from "../src/agents/primary-policy.ts";
+import { primaryStatus } from "../src/agents/primary.ts";
+import {
+  excluded,
+  grantFor,
+  minimumObservation,
+} from "../src/agents/primary-policy.ts";
 let escapes = 0;
 globalThis.fetch = async () => {
   escapes++;
@@ -293,4 +298,82 @@ test("53 • conflito de recibos, leitor inativo e filtros inconsistentes retêm
   db.exec("UPDATE operators SET enabled=1 WHERE name='APOLLO'");
   add("nacionais-pod", [], { reason: "FILTERED" });
   assert.equal((await review()).status, "REVISÃO INDISPONÍVEL");
+});
+
+test("58 • quatro páginas, três observações do operador, sem autorização ou alteração de recibos", async (t) => {
+  const { add, e, db, review } = setup(t);
+  const urls = [
+    "https://argecobag.com.br/",
+    "https://www.argecobag.com.br/ecobags-para-lojas",
+    "https://lsconfex.com.br/ecobags-personalizadas.html",
+    "https://bagpacks.com.br/ecobags",
+  ];
+  add(
+    "produtos-pod",
+    urls.map((url) => hit(url, "catálogo API envio direto")),
+  );
+  const snapshot = () =>
+    db.prepare("SELECT * FROM records ORDER BY name").all();
+  const original = snapshot();
+  const s = await batchStatus(e);
+  const rows = s!.history[0].sources;
+  assert.deepEqual(
+    rows.map((x: any) => x.evidence.url),
+    urls,
+  );
+  assert.deepEqual(
+    rows.map((x: any) => x.observation.units),
+    [30, 30, 20, 100],
+  );
+  assert.deepEqual(
+    rows.map((x: any) => x.observation.url),
+    [
+      "https://www.argecobag.com.br/",
+      "https://www.argecobag.com.br/",
+      "https://www.lsconfex.com.br/",
+      "https://www.bagpacks.com.br/",
+    ],
+  );
+  assert.equal(rows[2].observation.basis, "por modelo/cor");
+  assert.match(rows[3].observation.basis, /FAQ/);
+  for (const x of rows) {
+    assert.equal(x.triage, "BLOQUEADO_LOTE_MINIMO");
+    assert.ok(excluded(x.triage));
+    assert.equal(x.observation.date, "2026-12-30");
+    assert.match(x.observation.method, /operador/);
+    assert.equal(x.observation.unitSupply, null);
+    assert.equal(x.observation.directDispatch, null);
+    assert.equal(x.NEXUS.status, "NO-GO");
+    assert.equal(x.NEXUS.reason, x.triage);
+    assert.equal(x.NEXUS.shortlisted, false);
+    assert.equal(x.NEXUS.finalist, false);
+    assert.equal(x.ATLAS.supplierConfirmed, false);
+    assert.equal(x.SENTINEL.verdict, "sem_prova");
+    assert.equal(x.APOLLO.margin, null);
+  }
+  const r = await review();
+  assert.equal(r.ATLAS.excluded, 4);
+  assert.deepEqual(r.NEXUS, { shortlist: [], finalists: [] });
+  assert.equal(r.status, "NO-GO");
+  assert.deepEqual(await primaryStatus(e, s), []);
+  assert.deepEqual(snapshot(), original);
+  db.exec("UPDATE operators SET enabled=0 WHERE name='TITAN'");
+  assert.deepEqual((await batchStatus(e))!.history[0].sources, []);
+});
+
+test("58 • bloqueio de personalização não se estende a outros temas, produtos ou origens", () => {
+  assert.equal(
+    minimumObservation("produtos-casa", "https://www.argecobag.com.br/"),
+    null,
+  );
+  for (const url of [
+    "https://argecobag.com.br/produtos",
+    "https://bagpacks.com.br/",
+    "https://lsconfex.com.br/catalogo",
+    "https://outra-argecobag.com.br/",
+    "https://www.bagpacks.com.br.evil.com.br/ecobags",
+    "http://www.bagpacks.com.br/ecobags",
+    "https://www.argecobag.com.br/?private",
+  ])
+    assert.equal(minimumObservation("produtos-pod", url), null);
 });

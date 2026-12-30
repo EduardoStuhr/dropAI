@@ -58,8 +58,8 @@ export function ReceiptReview({ review: r }: Row) {
             ) : (
               <p>
                 {a.pages} páginas únicas vigentes, {a.excluded} excluídas por
-                software, conteúdo editorial ou permissão. Nenhuma comprova
-                fornecedor ou demanda.
+                software, conteúdo editorial, lote mínimo ou permissão. Nenhuma
+                comprova fornecedor ou demanda.
               </p>
             )}
             {a.filtered.map((h: Row) => (

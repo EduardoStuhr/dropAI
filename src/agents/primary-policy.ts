@@ -32,10 +32,56 @@ function denied(host: string) {
 // Operator exclusions (30 Dec). A label match may exclude, never grant access.
 const softwareHost = (host: string) =>
   /(?:^|[.-])(?:afflux|hoxus|saas|erp|software)(?:[.-]|$)/i.test(host);
-export const excluded = (triage: string) =>
-  ["NO_GO_CUSTO_PERMISSAO", "NO_GO_SOFTWARE", "REFERENCIA_EDITORIAL"].includes(
-    triage,
+// Operator notes on customization only. These links are citations, never grants.
+const minimums = [
+  {
+    host: "argecobag.com.br",
+    paths: ["/", "/ecobags-para-lojas"],
+    units: 30,
+    basis: "para personalização",
+  },
+  {
+    host: "lsconfex.com.br",
+    paths: ["/ecobags-personalizadas.html"],
+    units: 20,
+    basis: "por modelo/cor",
+  },
+  {
+    host: "bagpacks.com.br",
+    paths: ["/ecobags"],
+    units: 100,
+    basis: "para personalização (FAQ)",
+  },
+];
+export function minimumObservation(batch: string, url: string) {
+  if (batch !== "produtos-pod") return null;
+  // Called after projectEvidence validates the exact stored URL.
+  const match = minimums.find((x) =>
+    x.paths.some(
+      (path) =>
+        url === "https://" + x.host + path ||
+        url === "https://www." + x.host + path,
+    ),
   );
+  if (!match) return null;
+  return {
+    method: "Conferência manual do operador",
+    date: "2026-12-30",
+    url: "https://www." + match.host + "/",
+    scope: "Personalização de ecobags",
+    units: match.units,
+    basis: match.basis,
+    unitSupply: null,
+    directDispatch: null,
+  };
+}
+export const excluded = (triage: string) =>
+  [
+    "NO_GO_CUSTO_PERMISSAO",
+    "NO_GO_SOFTWARE",
+    "REFERENCIA_EDITORIAL",
+    "BLOQUEADO_LOTE_MINIMO",
+  ].includes(triage);
 export function screening(s: Row) {
   const u = new URL(s.url);
   if (denied(u.hostname)) return "NO_GO_CUSTO_PERMISSAO";
