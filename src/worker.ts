@@ -1,8 +1,9 @@
 import {manualGubo,podStatus} from "./operations/official-pod.ts";
-import type {CatalogEnv} from "./operations/official-catalog.ts";
+import {officialShopStatus,readOfficialShop,type OfficialShop} from "./operations/official-shop.ts";
+import {store as officialStore} from "./operations/shop-snapshot.ts";
 import { primaryStatus, verifyPrimary } from "./agents/primary.ts";
 import { batchStatus, runBatch } from "./agents/sourcing.ts";
-import { productionHost } from "./access.ts";
+import { productionHost, uniqueObject } from "./access.ts";
 import { pilot, pilotStatus, type PilotEnv } from "./agents/tavily.ts";
 import { service } from "./operations/service.ts";
 import { board } from "./readiness/board.ts";
@@ -31,7 +32,7 @@ interface Env
   extends
     Runtime,
     PilotEnv,
-    CatalogEnv,
+    OfficialShop,
     IdentityBindings,
     CJBindings,
     OrderBindings,
@@ -190,7 +191,9 @@ async function route(r: Request, e: Env) {
   );
   if (post && Number(r.headers.get("Content-Length")) > 5000)
     return fail("Requisição extensa");
-  const b = post ? await r.json<Row>().catch(() => null) : {};
+  const b = !post ? {} : official && path === "/api/engine"
+    ? await r.arrayBuffer().then(raw => raw.byteLength <= 5000 ? uniqueObject(new Uint8Array(raw)) : null).catch(() => null)
+    : await r.json<Row>().catch(() => null);
   if (!b || typeof b !== "object") return fail("Dados inválidos");
   if (path === "/api/login" && post) {
     const ip = r.headers.get("cf-connecting-ip") || "local";
@@ -255,11 +258,13 @@ async function route(r: Request, e: Env) {
         pilot: await pilotStatus(e),
         sourcing,
         primary: await primaryStatus(e, sourcing),
-        catalog: await podStatus(e),
+        shop: await officialShopStatus(e),
+        catalog: await podStatus({...e, PROD_SNAPSHOT_DOMAIN:officialStore},true),
       });
     }
     if (!(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
+    if (b.op === "shopSnapshot") return readOfficialShop(e,b,access && titular);
     if (b.op === "primaryRead") return verifyPrimary(e, b, access && titular);
     if (b.op === "tavilyBatch") return runBatch(e, b, access && titular);
     if (["renewCatalog","quoteFreight","pollFreight"].includes(b.op))

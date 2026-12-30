@@ -286,7 +286,7 @@ function resultView(q: Row) {
     expires: v.expires,
   };
 }
-export async function podStatus(e: CatalogEnv) {
+export async function podStatus(e: CatalogEnv, requireShopReceipt = false) {
   const off = { phase: "SEM_RECIBO_VALIDO", enabled: false };
   if (!official(e)) return off;
   try {
@@ -299,7 +299,7 @@ export async function podStatus(e: CatalogEnv) {
       e.PROD_SNAPSHOT_DOMAIN &&
       /^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/.test(e.PROD_SNAPSHOT_DOMAIN)
         ? await matchDrafts(
-            { DB: e.DB, SHOP_DOMAIN: e.PROD_SNAPSHOT_DOMAIN },
+            { DB: e.DB, SHOP_DOMAIN: e.PROD_SNAPSHOT_DOMAIN, requireShopReceipt },
             variants,
             now,
           )
