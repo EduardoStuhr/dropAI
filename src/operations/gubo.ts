@@ -1,3 +1,4 @@
+import { uniqueObject } from "../access.ts";
 import { regions, freight, quoteView, sku } from "./gubo-contract.ts";
 import { matchDrafts } from "./variant-stock.ts";
 import { localIndex } from "../agents/dossiers.ts";
@@ -65,7 +66,7 @@ const safeCode = (x: unknown): x is string =>
 // The standard SKU is product-color-size (Gubo catalog contract).
 // The observed provider size ÚNICO is exactly NFC and uppercase. Do not
 // admit general Unicode letters, combining marks or normalized substitutes.
-function safeStandardSku(v: Row) {
+export function safeStandardSku(v: Row) {
   if (
     !safeCode(v.produto) ||
     !safeCode(v.cor?.codigo) ||
@@ -114,9 +115,14 @@ export async function guboBody(res: Response, mode: "teste" | "producao") {
   } finally {
     await reader.cancel().catch(() => {});
   }
-  const v = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, n)),
-  );
+  const v =
+    mode === "producao"
+      ? uniqueObject(buffer.subarray(0, n))
+      : JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            buffer.subarray(0, n),
+          ),
+        );
   check(v && typeof v === "object" && !Array.isArray(v));
   return v;
 }

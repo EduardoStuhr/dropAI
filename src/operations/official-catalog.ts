@@ -8,13 +8,17 @@ import { check, uuid } from "../sources/readers.ts";
 import type { Row } from "../core.ts";
 export type CatalogEnv = PilotEnv & {
   PROD_SNAPSHOT_DOMAIN?: string;
+  PROD_GUBO_FREIGHT_ENABLED?: string;
+  PROD_GUBO_FREIGHT_KEY?: string;
+  PROD_GUBO_FREIGHT_CONFIRMED?: string;
+  PROD_PRIMARY_READ_ENABLED?: string;
   PROD_GUBO_CATALOG_ENABLED?: string;
   PROD_GUBO_CATALOG_KEY?: string;
   PROD_GUBO_READ_CONFIRMED?: string;
 };
-const slot = "production/gubo/catalog-v1";
+export const slot = "production/gubo/catalog-v1";
 const root = "https://api.gubo.com.br/v1";
-const active = (e: CatalogEnv) =>
+export const active = (e: CatalogEnv) =>
   e.AGENT_ENV === "production" &&
   e.PROD_ACCESS_AUTH_ENABLED === "true" &&
   Number(e.MAX_LEVEL) === 2 &&
@@ -26,6 +30,40 @@ const reject = () =>
     { error: "Leitura oficial retida. Sem repetição automática." },
     { status: 409 },
   );
+export function verifyConnection(
+  c: Row,
+  token: string,
+  scope: "catalogo:ler" | "fretes:cotar",
+) {
+  const k = c.chave;
+  check(
+    c.objeto === "conexao" &&
+      c.modo === "producao" &&
+      c.situacao === "ativa" &&
+      c.pagamento === "aguardar" &&
+      Array.isArray(k?.escopos) &&
+      k.escopos.length === 1 &&
+      k.escopos[0] === scope &&
+      typeof k.prefixo === "string" &&
+      /^gubo_live_[A-Za-z0-9_-]+$/.test(k.prefixo) &&
+      token.startsWith(k.prefixo) &&
+      (k.expira_em === null ||
+        (typeof k.expira_em === "string" &&
+          Date.parse(k.expira_em) > Date.now() + 30000)),
+  );
+}
+export function page(v: Row) {
+  const rows = catalog(v);
+  const skus = new Map<string, string>();
+  for (const row of rows)
+    for (const id of [row.boundSku, row.standardSku]) {
+      const key = id.toUpperCase();
+      check(!skus.has(key) || skus.get(key) === row.standardSku);
+      skus.set(key, row.standardSku);
+    }
+  return rows;
+}
+// Retained for offline regression of v1. No longer routed by the release worker.
 export async function officialCatalog(
   e: CatalogEnv,
   b: Row,
@@ -88,32 +126,9 @@ export async function officialCatalog(
       start,
     ).run();
     if (reservation.meta.changes !== 1) return reject();
-    const c = await read("/conexao"),
-      k = c.chave;
-    check(
-      c.objeto === "conexao" &&
-        c.modo === "producao" &&
-        c.situacao === "ativa" &&
-        c.pagamento === "aguardar" &&
-        Array.isArray(k?.escopos) &&
-        k.escopos.length === 1 &&
-        k.escopos[0] === "catalogo:ler" &&
-        typeof k.prefixo === "string" &&
-        /^gubo_live_[A-Za-z0-9_-]+$/.test(k.prefixo) &&
-        token.startsWith(k.prefixo) &&
-        (k.expira_em === null ||
-          (typeof k.expira_em === "string" &&
-            Date.parse(k.expira_em) > Date.now() + 30000)),
-    );
+    verifyConnection(await read("/conexao"), token, "catalogo:ler");
     const v = await read("/catalogo/variantes?limite=10");
-    const rows = catalog(v);
-    const skus = new Map<string, string>();
-    for (const row of rows)
-      for (const id of [row.boundSku, row.standardSku]) {
-        const key = id.toUpperCase();
-        check(!skus.has(key) || skus.get(key) === row.standardSku);
-        skus.set(key, row.standardSku);
-      }
+    const rows = page(v);
     const value = JSON.stringify({
       at: started,
       phase: "LIDO",
