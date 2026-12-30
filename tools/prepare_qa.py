@@ -28,7 +28,7 @@ def render(template, qa, prod):
     if (flags.get("AGENT_ENV") != "qa" or flags.get("QA_ACCESS_AUTH_ENABLED") != "true"
             or type(flags.get("MAX_LEVEL")) is not int or flags["MAX_LEVEL"] != 1
             or any(flags.get(key) != "false" for key in (
-                "AI_ENABLED", "AI_ROTATED", "AI_SPEND_CONFIRMED", "AI_ASSISTED_ENABLED", "AI_WEB_ENABLED", "LEGACY_AI_ENABLED",
+                "AI_ENABLED", "AI_ROTATED", "AI_SPEND_CONFIRMED", "AI_ASSISTED_ENABLED", "AI_WEB_ENABLED", "LEGACY_AI_ENABLED", "TAVILY_QA_ENABLED",
                 "GUBO_FLOW_ENABLED", "GUBO_FLOW_SCOPE_CONFIRMED", "GUBO_FLOW_CREATE_ENABLED", "GUBO_FLOW_PAY_ENABLED", "GUBO_FLOW_WEBHOOKS_OFF_CONFIRMED", "GUBO_FLOW_SHARE_ENABLED",
                 "SHOP_READ_ENABLED", "SHOP_ORDERS_READ_ENABLED", "SHOP_ORDERS_PROTECTED_APPROVED", "GUBO_SANDBOX_ENABLED", "GUBO_SCOPE_CONFIRMED", "CJ_READ_ENABLED", "CJ_AUTH_ENABLED", "CJ_ROTATED"))
             or any(flags.get(key) != "0" for key in (

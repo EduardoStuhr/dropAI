@@ -1,3 +1,4 @@
+import { pilot, pilotStatus, type PilotEnv } from "./agents/tavily.ts";
 import { service } from "./operations/service.ts";
 import { board } from "./readiness/board.ts";
 import { updateControl } from "./control.ts";
@@ -22,7 +23,7 @@ import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
 interface Env
-  extends Runtime, IdentityBindings, CJBindings, OrderBindings, FlowBindings {
+  extends Runtime, PilotEnv, IdentityBindings, CJBindings, OrderBindings, FlowBindings {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_HASH: string;
@@ -346,6 +347,10 @@ async function route(r: Request, e: Env) {
   if (path === "/api/engine" && (!post || role === "Admin")) {
     if (post && !(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
+    if (post && b.op==="tavilyBasic") {
+      if(u.search) return fail("Consulta indisponível",400);
+      return pilot(e,b,access && titular);
+    }
     const legacyLocked = !(
       titular &&
       qa(e) &&
@@ -354,6 +359,7 @@ async function route(r: Request, e: Env) {
       e.AI_SPEND_CONFIRMED === "true"
     );
     const {
+      TAVILY_API_KEY,
       CJ_API_KEY,
       CJ_VAULT_KEY,
       SHOP_ORDERS_CLIENT_ID,
@@ -366,7 +372,8 @@ async function route(r: Request, e: Env) {
       ? { status: vault.status, change: vault.change, variant: vault.variant }
       : undefined;
     return engine(
-      { ...rest, viewer: role !== "Admin", legacyLocked, cjVault },
+      { ...rest, viewer: role !== "Admin", legacyLocked, cjVault,
+        pilotView: !post && access && titular && e.AGENT_ENV==="qa" ? await pilotStatus(e) : undefined },
       post ? b : null,
       u.searchParams,
       titular,

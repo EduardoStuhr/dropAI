@@ -53,11 +53,13 @@ export async function accessHTTP(migrations) {
     reads = 0;
   const orderId=randomUUID(), orderSecret=randomUUID(), orderToken=randomUUID();
   let orderCalls=0;
+  const pilotSecret="tvly-"+randomUUID(), receiptId=randomUUID();
+  let pilotCalls=0;
   const flowSecret=guboKey(), flow=labFlow(flowSecret);
   const guboSecret=guboKey(), gubo=guboTransport(guboSecret,{accented:true});
   const clean = (text) => {
     for (const s of [
-      apiKey,
+      pilotSecret,apiKey,
       vault,
       accessToken,
       refreshToken,
@@ -105,6 +107,9 @@ export async function accessHTTP(migrations) {
         SHOP_SECRET: randomUUID(),
         SHOP_READ_ENABLED: "false",
         ...flowFlags,GUBO_FLOW_TEST_KEY:flowSecret,
+        TAVILY_QA_ENABLED:"true",TAVILY_API_KEY:pilotSecret,
+        TAVILY_ACCOUNT_ATTESTATION:"RESEARCHER_PAYG_OFF_NO_CARD_FREE_CREDIT",
+        TAVILY_RESEARCHER_CHECKED_AT:new Date().toISOString().slice(0,19)+"Z",
         GUBO_SANDBOX_ENABLED:"true",GUBO_SCOPE_CONFIRMED:"true",GUBO_TEST_API_KEY:guboSecret,
         SHOP_ORDERS_READ_ENABLED: "true",
         SHOP_ORDERS_PROTECTED_APPROVED: "true",
@@ -113,6 +118,17 @@ export async function accessHTTP(migrations) {
         SHOP_SCOPE_CONFIRMED: "true",
       },
       outboundService: async (req) => {
+        if(req.url==="https://api.tavily.com/search"){
+          pilotCalls++;
+          assert.equal(req.method,"POST");
+          assert.ok(req.headers.get("authorization")==="Bearer "+pilotSecret);
+          const input=await req.json();
+          assert.equal(input.search_depth,"basic");
+          assert.equal(input.auto_parameters,false);
+          assert.equal(input.include_usage,true);
+          return Response.json({request_id:receiptId,usage:{credits:1},query:input.query,
+            results:[{url:"https://teste-laboratorio.com.br/PRIVATE",content:"catálogo",title:"PRIVATE"}]});
+        }
         if(req.url.startsWith("https://api.gubo.com.br/v1/")) return req.headers.get("authorization")==="Bearer "+flowSecret?flow.mock(req):gubo.mock(req);
         if(req.url === "https://isolated.myshopify.com/admin/oauth/access_token" && req.method==="POST"){
           const form=new URLSearchParams(await req.text());
@@ -1106,6 +1122,34 @@ export async function accessHTTP(migrations) {
       assert.deepEqual(await types(),{p:"integer",s:"integer"});
       assert.ok((await request("/api/control",jwt,session,{key:"level",value:2})).ok);
       assert.deepEqual(await types(),{p:"true",s:"false"});
+      assert.equal(outbound,0);
+    });
+    await test("Fase 1 • Access, sessão e D1 reservam um único Basic, sem modelo e sem compras",async()=>{
+      const route="/api/engine",cmd={op:"tavilyBasic",id:randomUUID(),confirmation:"ONE_BASIC_FREE_ONLY"};
+      const send=(b)=>request(route,jwt,session,b);
+      const pause=(value)=>request("/api/control",jwt,session,{key:"paused",value});
+      const counts=()=>db.prepare("SELECT (SELECT count(*) FROM ledger) l,(SELECT count(*) FROM tasks) t,(SELECT count(*) FROM supplier_reads) s").first();
+      const before=await counts();
+      assert.equal((await request(route,"",session,cmd)).status,403);
+      assert.equal((await request(route,jwt,"",cmd)).status,401);
+      assert.equal((await request(route,jwt,session,cmd,"https://example.invalid")).status,403);
+      assert.equal((await send(cmd)).status,409);
+      assert.equal(pilotCalls,0);
+      assert.ok((await pause(false)).ok);
+      const pair=await Promise.all([send(cmd),send({...cmd,id:randomUUID()})]);
+      assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+      assert.equal((await send(cmd)).status,409);
+      assert.ok((await pause(true)).ok);
+      const raw=await (await send()).text();
+      clean(raw);
+      assert.ok(!raw.includes("/PRIVATE"));
+      const r=JSON.parse(raw).connectivity.pilot;
+      assert.equal(r.request_id,receiptId);
+      assert.equal(r.credits,1);
+      assert.equal(r.results[0].NEXUS.shortlisted,false);
+      assert.equal(r.results[0].APOLLO.margin,null);
+      assert.equal(pilotCalls,1);
+      assert.deepEqual(await counts(),before);
       assert.equal(outbound,0);
     });
     await test("05B.2 • JWT válido não eleva papel nem reabre sessão vencida, zero provedores", async () => {

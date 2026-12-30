@@ -1,3 +1,4 @@
+import { Pilot } from "./Pilot";
 import { DossierList } from "./DossierList";
 import { useState } from "react";
 import {
@@ -274,6 +275,7 @@ export function Connect({ s, off, act, open }: Row) {
           );
         })}
       </div>
+      <Pilot status={c.pilot} locked={locked || s.control.scheduled!==false} act={act}/>
       <section>
         <h2>Antes de uma chamada externa</h2>
         <p>

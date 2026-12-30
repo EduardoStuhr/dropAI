@@ -74,6 +74,7 @@ export type Runtime = Lab &
     viewer?: boolean;
     testTransport?: () => boolean;
     fixtureSearch?: typeof fetch;
+    pilotView?: Row;
   };
 const restricted = "mode IN ('Assistida','Proposta','Sonda','Pesquisa')";
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -189,6 +190,7 @@ export async function readiness(e: Runtime, authorized: boolean) {
     batchRates: Object.fromEntries(
       models.map((m) => [m, quote("Pesquisa", m, l.output, true).total]),
     ),
+    pilot: authorized ? e.pilotView : undefined,
     webBlock: intercepted(e) ? null : searchBlock,
     billingBlock: blocked ? billingBlock : null,
     researchSubjects,
