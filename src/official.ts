@@ -49,6 +49,14 @@ export default {
       PROD_GUBO_CATALOG_ENABLED: e.PROD_GUBO_CATALOG_ENABLED,
       PROD_GUBO_CATALOG_KEY: e.PROD_GUBO_CATALOG_KEY,
       PROD_GUBO_READ_CONFIRMED: e.PROD_GUBO_READ_CONFIRMED,
+      // Leitura de pedidos com o app dedicado. Desligada enquanto a flag não for "true".
+      // Não repassa nenhuma flag de escrita de fulfillment.
+      SHOP_DOMAIN: e.SHOP_DOMAIN,
+      PROD_FULFILLMENT_READ_ENABLED: e.PROD_FULFILLMENT_READ_ENABLED,
+      SHOP_FULFILLMENT_CLIENT_ID:
+        e.PROD_FULFILLMENT_READ_ENABLED === "true" ? e.SHOP_FULFILLMENT_CLIENT_ID : undefined,
+      SHOP_FULFILLMENT_CLIENT_SECRET:
+        e.PROD_FULFILLMENT_READ_ENABLED === "true" ? e.SHOP_FULFILLMENT_CLIENT_SECRET : undefined,
     });
   },
 };

@@ -7,6 +7,12 @@ import {
   receiveC7Tracking,
   simulateQaFulfillment,
 } from "./shopify-fulfillment.ts";
+import {
+  readCancellationState,
+  recordCancellationObservation,
+  cancellationProcedure,
+} from "./cancellation.ts";
+import { deliverOutbox } from "../agents/activation.ts";
 import { guboRead, guboStatus } from "./gubo.ts";
 import { flowStatus, guboFlow, type FlowBindings } from "./gubo-flow.ts";
 import { exercise } from "./exercise.ts";
@@ -92,6 +98,37 @@ export async function operations(
     );
     return reply(result, result.ok ? 200 : 422);
   }
+  if (b?.op === "agentOutboxFlush") {
+    if (Object.keys(b).some((k) => k !== "op"))
+      return reply({ error: "Pedido inválido." }, 400);
+    const env = e as unknown as ActivationEnv;
+    const delivery = await deliverOutbox(env, Date.now());
+    return reply({ ok: true, delivery });
+  }
+  if (b?.op === "cancellationRead") {
+    if (Object.keys(b).some((k) => !["op", "orderId"].includes(k)))
+      return reply({ error: "Leitura inválida." }, 400);
+    const result = await readCancellationState(e, b.orderId, send);
+    return reply(result, result.ok ? 200 : 422);
+  }
+  if (b?.op === "cancellationRecord") {
+    if (
+      Object.keys(b).some(
+        (k) =>
+          ![
+            "op",
+            "orderId",
+            "cancelled",
+            "refunded",
+            "refundAmountCents",
+            "note",
+          ].includes(k),
+      )
+    )
+      return reply({ error: "Registro inválido." }, 400);
+    const result = await recordCancellationObservation(e, b);
+    return reply(result, result.ok ? 200 : 422);
+  }
   if (b?.op === "logisticsTracking") {
     if (
       Object.keys(b).some(
@@ -171,6 +208,8 @@ export async function operations(
         ...fulfillmentPolicy(e),
         liveConfigured: liveFulfillmentConfigured(e),
         credentialsPresent: fulfillmentCredentialsPresent(e),
+        writesFlag: (e as unknown as { SHOP_FULFILLMENT_WRITES_ENABLED?: string }).SHOP_FULFILLMENT_WRITES_ENABLED === "true",
+        cancellationProcedure,
       };
       const logistics = {
         ...baseLogistics,

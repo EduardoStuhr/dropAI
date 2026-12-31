@@ -76,7 +76,7 @@ test("8.10 • painel oficial restringe navegação e o Worker declara estado co
   const official = readFileSync("src/official.ts", "utf8");
   assert.match(ui, /officialPage/);
   assert.match(ui, /state\.commercial\?\.reason/);
-  assert.match(worker, /commercial: official \? commercialEmpty\(\) : undefined/);
+  assert.match(worker, /commercial: official \? await productionOrdersSummary\(e\) : undefined/);
   assert.match(
     worker,
     /\["\/api\/state", "\/api\/engine"\]/,

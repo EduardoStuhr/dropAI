@@ -40,6 +40,7 @@ import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
 import { commercialEmpty } from "./production-view.ts";
+import { productionOrdersSummary } from "./operations/shopify-fulfillment.ts";
 import { c7CheckAllowed, runC7Checks } from "./operations/c7-check.ts";
 interface Env
   extends
@@ -58,6 +59,10 @@ interface Env
   MAX_LEVEL?: string | number;
   FEED_URL?: string;
   C7_CHECK_ENABLED?: string;
+  PROD_FULFILLMENT_READ_ENABLED?: string;
+  SHOP_FULFILLMENT_CLIENT_ID?: string;
+  SHOP_FULFILLMENT_CLIENT_SECRET?: string;
+  SHOP_FULFILLMENT_WRITES_ENABLED?: string;
 }
 const json = (v: unknown, status = 200, headers = {}) =>
   Response.json(v, {
@@ -431,7 +436,7 @@ async function route(r: Request, e: Env) {
       events,
       usage,
       busy: !!lock,
-      commercial: official ? commercialEmpty() : undefined,
+      commercial: official ? await productionOrdersSummary(e) : undefined,
       level: maxLevel(e),
       connected: sync.allowed,
       feed: lab && !!e.FEED_URL,

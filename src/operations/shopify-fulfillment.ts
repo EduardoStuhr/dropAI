@@ -7,6 +7,8 @@ import { VERSION } from "../shopify.ts";
 export type FulfillmentEnv = {
   AGENT_ENV?: string;
   QA_ACCESS_AUTH_ENABLED?: string;
+  PROD_ACCESS_AUTH_ENABLED?: string;
+  PROD_FULFILLMENT_READ_ENABLED?: string;
 };
 
 export const configuredFulfillment = Object.freeze({
@@ -94,6 +96,7 @@ export async function syncTracking(
   event: TrackingEvent,
   graphql: Graphql,
   ledger: FulfillmentLedger,
+  options: { realStore?: boolean } = {},
 ) {
   const fail = (error: string, extra: Record<string, unknown> = {}) => ({
     ok: false as const,
@@ -130,6 +133,9 @@ export async function syncTracking(
   const order = data?.order;
   if (!order || order.id !== event.orderId) return fail("PEDIDO_AUSENTE");
   if (order.cancelledAt) return fail("PEDIDO_CANCELADO");
+  // Pedido de teste da Shopify nunca recebe fulfillment real.
+  if (options.realStore && order.test === true)
+    return fail("PEDIDO_DE_TESTE_SEM_ESCRITA_REAL");
   if (
     !Array.isArray(order.fulfillments) ||
     !Array.isArray(order.fulfillmentOrders?.nodes) ||
@@ -405,11 +411,15 @@ export type LiveFulfillmentEnv = FulfillmentEnv & {
   SHOP_DOMAIN?: string;
   SHOP_FULFILLMENT_CLIENT_ID?: string;
   SHOP_FULFILLMENT_CLIENT_SECRET?: string;
+  SHOP_FULFILLMENT_WRITES_ENABLED?: string;
+  PROD_ACCESS_AUTH_ENABLED?: string;
+  PROD_FULFILLMENT_READ_ENABLED?: string;
 };
 
-// Escrita real desligada até o teste de ponta a ponta deixado pelo titular para o final.
-// A simples presença das credenciais não libera escrita.
-export const REAL_FULFILLMENT_WRITES_ENABLED = false;
+// Escrita real liberada pelo titular em 31/12/2026 (item 4.2), somente por flag explícita.
+// A simples presença das credenciais não libera escrita. Só vale no QA.
+// A escrita acontece apenas quando o titular registra o rastreio de um pedido real.
+export const FULFILLMENT_WRITES_FLAG = "SHOP_FULFILLMENT_WRITES_ENABLED";
 
 // Credencial dedicada do Worker. Não reutiliza o aplicativo de leitura do catálogo.
 export function fulfillmentCredentialsPresent(e: LiveFulfillmentEnv) {
@@ -424,8 +434,15 @@ export function fulfillmentCredentialsPresent(e: LiveFulfillmentEnv) {
   );
 }
 
+export function fulfillmentWritesEnabled(e: LiveFulfillmentEnv) {
+  return (
+    fulfillmentPolicy(e).enabled &&
+    e.SHOP_FULFILLMENT_WRITES_ENABLED === "true"
+  );
+}
+
 export function liveFulfillmentConfigured(e: LiveFulfillmentEnv) {
-  return REAL_FULFILLMENT_WRITES_ENABLED && fulfillmentCredentialsPresent(e);
+  return fulfillmentWritesEnabled(e) && fulfillmentCredentialsPresent(e);
 }
 
 export async function receiveC7Tracking(
@@ -503,7 +520,9 @@ export async function receiveC7Tracking(
       throw new Error("ESCRITA_REAL_FULFILLMENT_DESLIGADA");
     return graphql(query, variables);
   };
-  const result = await syncTracking(e, event, guarded, d1Ledger(e.DB!));
+  const result = await syncTracking(e, event, guarded, d1Ledger(e.DB!), {
+    realStore: true,
+  });
   return { ...result, mode: "qa-shopify-real" as const };
 }
 
@@ -518,10 +537,10 @@ export async function readDedicatedFulfillment(
   send: typeof fetch = fetch,
 ) {
   const fail = (error: string) => ({ ok: false as const, error, realStoreWrite: false as const });
-  if (!fulfillmentPolicy(e).enabled) return fail("FULFILLMENT_DESLIGADO");
+  if (!fulfillmentReadAllowed(e)) return fail("FULFILLMENT_DESLIGADO");
   const single = input.orderId !== undefined;
   if (single && !gid(input.orderId, "Order")) return fail("PEDIDO_INVALIDO");
-  if (!fulfillmentCredentialsPresent(e)) return fail("CREDENCIAL_DE_FULFILLMENT_AUSENTE");
+  if (!fulfillmentReadCredentialsPresent(e)) return fail("CREDENCIAL_DE_FULFILLMENT_AUSENTE");
   try {
     const grant = await send("https://" + e.SHOP_DOMAIN + "/admin/oauth/access_token", {
       method: "POST",
@@ -595,4 +614,74 @@ export async function readDedicatedFulfillment(
   } catch {
     return fail("LEITURA_SHOPIFY_FALHOU");
   }
+}
+
+// Leitura de pedidos em produção, preparada para o lançamento e desligada por padrão.
+// Só leitura com a credencial dedicada. Não habilita escrita: liveFulfillmentConfigured continua exigindo QA.
+export function productionFulfillmentReadAllowed(e: LiveFulfillmentEnv) {
+  return (
+    e.AGENT_ENV === "production" &&
+    e.PROD_ACCESS_AUTH_ENABLED === "true" &&
+    e.PROD_FULFILLMENT_READ_ENABLED === "true"
+  );
+}
+
+export function fulfillmentReadAllowed(e: LiveFulfillmentEnv) {
+  return fulfillmentPolicy(e).enabled || productionFulfillmentReadAllowed(e);
+}
+
+export function fulfillmentReadCredentialsPresent(e: LiveFulfillmentEnv) {
+  if (fulfillmentCredentialsPresent(e)) return true;
+  return (
+    productionFulfillmentReadAllowed(e) &&
+    !!e.DB &&
+    e.SHOP_DOMAIN === "ap0ph9-tw.myshopify.com" &&
+    typeof e.SHOP_FULFILLMENT_CLIENT_ID === "string" &&
+    e.SHOP_FULFILLMENT_CLIENT_ID.length > 0 &&
+    typeof e.SHOP_FULFILLMENT_CLIENT_SECRET === "string" &&
+    e.SHOP_FULFILLMENT_CLIENT_SECRET.length > 0
+  );
+}
+
+export async function productionOrdersSummary(
+  e: LiveFulfillmentEnv,
+  send: typeof fetch = fetch,
+) {
+  if (!productionFulfillmentReadAllowed(e))
+    return {
+      orders: null,
+      revenueCents: null,
+      marginCents: null,
+      profitCents: null,
+      empty: true as const,
+      reason: "Pedidos não integrados · receita e margem N/D.",
+    };
+  const read = await readDedicatedFulfillment(e, {}, send);
+  if (!read.ok)
+    return {
+      orders: null,
+      revenueCents: null,
+      marginCents: null,
+      profitCents: null,
+      empty: true as const,
+      reason: "Leitura de pedidos indisponível (" + read.error + ") · N/D.",
+    };
+  const real = read.orders.filter((o) => o.test !== true);
+  return {
+    orders: real.length,
+    revenueCents: null,
+    marginCents: null,
+    profitCents: null,
+    empty: real.length === 0,
+    reason: real.length
+      ? real.length + " pedido(s) recente(s) lido(s) na Shopify. Receita e margem N/D até a conciliação."
+      : "Nenhum pedido real recente na Shopify · receita e margem N/D.",
+    recent: real.map((o) => ({
+      name: o.name,
+      financial: o.displayFinancialStatus,
+      fulfillment: o.displayFulfillmentStatus,
+      cancelled: !!o.cancelledAt,
+    })),
+    realStoreWrite: false as const,
+  };
 }
