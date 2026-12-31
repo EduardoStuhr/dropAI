@@ -3,6 +3,7 @@ import { flowStatus, guboFlow, type FlowBindings } from "./gubo-flow.ts";
 import { exercise } from "./exercise.ts";
 import { titanC7Board } from "./c7-order.ts";
 import { logisticsBoard } from "./logistics.ts";
+import { agentsBoard } from "../agents/governance.ts";
 import { C7_MAP_SQL, c7LaunchMaps, mapFromRow } from "./c7-catalog.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
@@ -74,6 +75,7 @@ export async function operations(
         },
         titanC7,
         logistics,
+        agents: agentsBoard(),
         steps: Object.entries(procedures).map(([stage, s]) => {
           const history = all.filter((r) => r.stage === stage).slice(0, 5);
           return {
