@@ -1,4 +1,5 @@
 import { ServicePanel } from "./ServicePanel";
+import { LogisticsDecisionPanel } from "./LogisticsDecisionPanel";
 import { readNotice, readFailure } from "./read-stage";
 import { GuboFlowPanel } from "./GuboFlowPanel";
 import { GuboPanel } from "./GuboPanel";
@@ -168,10 +169,11 @@ export function Operations({
             <h2>Logística C7 · QA</h2>
             <p>
               Simulação. Pedidos reais · N/D. Postagem em até{" "}
-              {state.logistics.dispatchSlaBusinessDays} dias úteis. Rastreio vira
-              rascunho de fulfillment sem escrita na Shopify e sem aviso ao
-              cliente. Compra, pagamento e mensagens continuam bloqueados.
+              {state.logistics.dispatchSlaBusinessDays} dias úteis. Rastreio e e-mail de envio são
+              executados somente na Shopify simulada do QA. Compra, pagamento e
+              demais mensagens continuam bloqueados.
             </p>
+            <LogisticsDecisionPanel logistics={state.logistics} api={api} read={!!read} />
             <h3>Transportadora por destino</h3>
             {state.logistics.carriers.map((c: Row) => (
               <div key={c.uf + String(c.quoteKey)}>
@@ -191,6 +193,7 @@ export function Operations({
                     ? " · diferença R$ " + ((Number(c.freightMarginCents) / 100).toFixed(2).replace(".", ","))
                     : ""}
                 </small>
+                {c.noCarrierNext && <small>{c.noCarrierNext}</small>}
               </div>
             ))}
             <h3>Custo no fornecedor (1 unidade, sem frete)</h3>
