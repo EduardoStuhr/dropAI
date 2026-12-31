@@ -287,6 +287,18 @@ print(json.dumps(dict(release=tomllib.loads(s),stmts=stmts)))
       scheduled: false,
       level: 1,
     });
+    assert.deepEqual(first.commercial, {
+      orders: null,
+      revenueCents: null,
+      marginCents: null,
+      profitCents: null,
+      empty: true,
+      reason: "Pedidos não integrados · receita e margem N/D.",
+    });
+    assert.doesNotMatch(
+      JSON.stringify(first),
+      /base_demo|Pompilu|Véora|DEMO-SKU|DEMO-PROJECT|Fixture interceptada/i,
+    );
     for (const route of [
       "/api/webhook",
       "/api/run",
