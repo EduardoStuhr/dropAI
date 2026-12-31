@@ -1,6 +1,7 @@
 import { c7PaymentApi, c7PaymentList, type C7PaymentEnv as PaymentEnv } from "./c7-payment-request.ts";
 import {
   fulfillmentPolicy,
+  liveFulfillmentConfigured,
   receiveC7Tracking,
   simulateQaFulfillment,
 } from "./shopify-fulfillment.ts";
@@ -16,7 +17,7 @@ import {
   runDailyCycle,
   type ActivationEnv,
 } from "../agents/activation.ts";
-import { C7_MAP_SQL, c7LaunchMaps, mapFromRow } from "./c7-catalog.ts";
+import { C7_MAP_SQL, mapFromRow } from "./c7-catalog.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
 import { live, type Store } from "../sources/registry.ts";
@@ -139,24 +140,26 @@ export async function operations(
         ).all<Row>()
       ).results;
       let titanC7: ReturnType<typeof titanC7Board> = [];
-      try {
-        titanC7 = titanC7Board(
-          (await stmt(C7_MAP_SQL).all<Row>()).results.map(mapFromRow),
-        );
-      } catch {
-        titanC7 = [];
-      }
       let baseLogistics: ReturnType<typeof logisticsBoard>;
+      let supplierData: "d1" | "indisponivel" = "d1";
       try {
-        baseLogistics = logisticsBoard(
-          (await stmt(C7_MAP_SQL).all<Row>()).results.map(mapFromRow),
+        const maps = (await stmt(C7_MAP_SQL).all<Row>()).results.map(
+          mapFromRow,
         );
+        titanC7 = titanC7Board(maps);
+        baseLogistics = logisticsBoard(maps);
       } catch {
-        baseLogistics = logisticsBoard(c7LaunchMaps);
+        supplierData = "indisponivel";
+        titanC7 = [];
+        baseLogistics = logisticsBoard([]);
       }
-      const fulfillment = fulfillmentPolicy(e);
+      const fulfillment = {
+        ...fulfillmentPolicy(e),
+        liveConfigured: liveFulfillmentConfigured(e),
+      };
       const logistics = {
         ...baseLogistics,
+        supplierData,
         gates: {
           ...baseLogistics.gates,
           shopifyFulfillmentWrite: fulfillment.enabled,
@@ -178,6 +181,7 @@ export async function operations(
           automatic: false,
         },
         titanC7,
+        supplierData,
         logistics,
         agents: agentsBoard(),
         activation: await activationBoard(e as unknown as ActivationEnv).catch(

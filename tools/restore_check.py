@@ -15,6 +15,20 @@ def check(db):
               "engine_config", "ledger", "approvals", "activity", "quota", "events", "sessions", "locks",
               "shop_runs", "shop_pages", "shop_rows", "shop_active", "product_decisions", "design_reviews", "marketing_reviews",
               "demo_runs", "demo_events", "demo_lines", "demo_rejections", "provider_checks", "supplier_reads", "cj_auth","source_facts","source_reviews","source_attempts","cj_links","candidate_checks","atelier_drafts","editorial_versions","editorial_decisions","procedure_reviews","sku_journal","suppliers","supplier_skus","supplier_checks")
+    agent_tables = ("agent_runs", "agent_approvals", "agent_audit",
+                    "agent_ai_ledger", "agent_outbox", "agent_shop_sim",
+                    "agent_reply_sim")
+    existing = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+    present = tuple(name for name in agent_tables if name in existing)
+    if present and len(present) != len(agent_tables):
+        raise RuntimeError("Esquema dos agentes incompleto")
+    tables = tables + present
+    unknown = {name for name in existing
+               if not name.startswith(("sqlite_", "_cf_"))
+               and name != "d1_migrations"} - set(tables)
+    if unknown:
+        raise RuntimeError("Tabelas não cobertas pela verificação de restauração")
     counts = {name: db.execute("SELECT count(*) FROM " + name).fetchone()[0]
               for name in tables}
     counts["study"] = db.execute(

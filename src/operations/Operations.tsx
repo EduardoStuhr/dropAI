@@ -164,6 +164,13 @@ export function Operations({
             ))}
           </section>
         )}
+        {state?.supplierData === "indisponivel" && (
+          <p role="alert">
+            Vínculos do C7 indisponíveis · N/D. Os custos e as tarefas do TITAN
+            não foram substituídos por dados anteriores. Atualize para tentar
+            novamente.
+          </p>
+        )}
         {state?.logistics && (
           <section aria-label="Painel logístico QA">
             <h2>Logística C7 · QA</h2>
@@ -175,6 +182,10 @@ export function Operations({
             </p>
             <LogisticsDecisionPanel logistics={state.logistics} api={api} read={!!read} />
             <h3>Transportadora por destino</h3>
+            <small>
+              Cotações anteriores registradas, usadas como referência. Confirmar
+              a cotação do pedido no C7.
+            </small>
             {state.logistics.carriers.map((c: Row) => (
               <div key={c.uf + String(c.quoteKey)}>
                 <b>
@@ -197,6 +208,13 @@ export function Operations({
               </div>
             ))}
             <h3>Custo no fornecedor (1 unidade, sem frete)</h3>
+            {state.logistics.costs.length === 0 && (
+              <p>
+                {state.logistics.supplierData === "indisponivel"
+                  ? "Custos indisponíveis · N/D."
+                  : "Nenhum produto C7 ativo no banco."}
+              </p>
+            )}
             {state.logistics.costs.map((c: Row) => (
               <div key={c.sku}>
                 <b>{c.sku}</b>
@@ -206,7 +224,7 @@ export function Operations({
                 </small>
               </div>
             ))}
-            <h3>Trocas e devoluções</h3>
+            <h3>Trocas e devoluções · exemplos</h3>
             {state.logistics.returns.map((r: Row) => (
               <div key={r.reason}>
                 <b>
@@ -228,9 +246,14 @@ export function Operations({
             <h2>Agentes de IA · QA</h2>
             <p>
               Simulação com dados sanitizados. Cada agente só faz leitura e
-              rascunho dentro do seu papel. Ações externas viram pedido de
-              aprovação do titular e não são executadas. Rotinas diárias
-              desligadas; cron de produção continua vazio.
+              rascunho dentro do seu papel. Ações viram pedido de aprovação do
+              titular. Estado da rotina diária no QA:{" "}
+              {state.activation
+                ? state.activation.enabled
+                  ? "ligada"
+                  : "desligada"
+                : "N/D"}
+              . Produção continua sem rotina diária.
             </p>
             <h3>Papéis e permissões</h3>
             {state.agents.roles.map((r: Row) => (
@@ -254,7 +277,7 @@ export function Operations({
                 </li>
               ))}
             </ul>
-            <h3>Rotinas diárias propostas (desligadas)</h3>
+            <h3>Rotinas do ciclo diário</h3>
             <ul>
               {state.agents.routines.map((r: Row) => (
                 <li key={r.at + r.actor}>
@@ -277,21 +300,31 @@ export function Operations({
             </ul>
           </section>
         )}
+        {state && !state.activation && (
+          <p role="alert">Ativação dos agentes indisponível · N/D.</p>
+        )}
         {state?.activation && (
           <section aria-label="Ativação dos agentes QA">
             <h2>Ativação dos agentes · QA</h2>
             <p>
-              Rotina diária {state.activation.enabled ? "ligada" : "desligada"} no
-              QA (cron {state.activation.cron}, 07:00 BRT). IA:{" "}
+              Rotina diária {state.activation.enabled ? "ligada" : "desligada"}{" "}
+              no QA (cron {state.activation.cron}, 07:00 BRT). IA:{" "}
               {state.activation.flags.ai ? "ligada" : "desligada"} · teto R 
               {state.activation.budget.monthlyBrl}/mês (US 
               {(state.activation.budget.monthlyMicroUsd / 1e6).toFixed(2)} a R 
               {state.activation.budget.brlPerUsd}/US$), teto diário US 
-              {(state.activation.budget.dailyMicroUsd / 1e6).toFixed(2)}. Gasto no
-              mês: US 
-              {(state.activation.budget.spentMonthMicroUsd / 1e6).toFixed(4)}.
-              Execução após aprovação:{" "}
-              {state.activation.flags.execution ? "ligada (simulada)" : "desligada"}
+              {(state.activation.budget.dailyMicroUsd / 1e6).toFixed(2)}. Gasto
+              no mês:{" "}
+              {typeof state.activation.budget.spentMonthMicroUsd === "number"
+                ? "US" +
+                  "$" +
+                  " " +
+                  (state.activation.budget.spentMonthMicroUsd / 1e6).toFixed(4)
+                : "N/D"}
+              . Execução após aprovação:{" "}
+              {state.activation.flags.execution
+                ? "ligada (simulada)"
+                : "desligada"}
               . E-mail: {state.activation.flags.email ? "ligado" : "desligado"}.
               Produção continua desligada.
             </p>
@@ -304,7 +337,9 @@ export function Operations({
                     await api("procedures", { op: "agentCycle" });
                     await load();
                   } catch {
-                    warn("Ciclo não executado.");
+                    warn(
+                      "Ciclo não confirmado. Atualize o painel para conferir o registro.",
+                    );
                   } finally {
                     wait(false);
                   }
@@ -313,8 +348,21 @@ export function Operations({
                 Rodar ciclo diário agora (QA)
               </button>
             )}
-            <h3>Aprovações</h3>
-            {state.activation.approvals.length === 0 && <p>Nenhum pedido.</p>}
+            {state.activation.unavailable?.length > 0 && (
+              <p role="alert">
+                Dados indisponíveis · N/D:{" "}
+                {(state.activation.unavailable as string[]).join(", ")}.
+                Atualize para tentar novamente.
+              </p>
+            )}
+            <h3>Aprovações do QA · simulação</h3>
+            {state.activation.approvals.length === 0 && (
+              <p>
+                {state.activation.unavailable?.includes("aprovações")
+                  ? "Aprovações indisponíveis · N/D."
+                  : "Nenhum pedido."}
+              </p>
+            )}
             {state.activation.approvals.map((a: Row) => (
               <div key={a.id}>
                 <b>
@@ -333,7 +381,9 @@ export function Operations({
                           await api("procedures", { op: "agentApproval", id: a.id, decision: "aprovar" });
                           await load();
                         } catch {
-                          warn("Decisão não registrada.");
+                          warn(
+                            "Decisão não confirmada. Atualize o painel para conferir o registro.",
+                          );
                         } finally {
                           wait(false);
                         }
@@ -349,7 +399,9 @@ export function Operations({
                           await api("procedures", { op: "agentApproval", id: a.id, decision: "recusar" });
                           await load();
                         } catch {
-                          warn("Decisão não registrada.");
+                          warn(
+                            "Decisão não confirmada. Atualize o painel para conferir o registro.",
+                          );
                         } finally {
                           wait(false);
                         }
@@ -362,7 +414,13 @@ export function Operations({
               </div>
             ))}
             <h3>Caixa de saída de e-mail</h3>
-            {state.activation.outbox.length === 0 && <p>Nenhum e-mail.</p>}
+            {state.activation.outbox.length === 0 && (
+              <p>
+                {state.activation.unavailable?.includes("e-mails")
+                  ? "E-mails indisponíveis · N/D."
+                  : "Nenhum e-mail."}
+              </p>
+            )}
             {state.activation.outbox.map((m: Row) => (
               <div key={m.id}>
                 <b>
@@ -375,6 +433,13 @@ export function Operations({
               </div>
             ))}
             <h3>Últimos ciclos</h3>
+            {state.activation.runs.length === 0 && (
+              <p>
+                {state.activation.unavailable?.includes("ciclos")
+                  ? "Ciclos indisponíveis · N/D."
+                  : "Nenhum ciclo registrado."}
+              </p>
+            )}
             <ul>
               {state.activation.runs.map((r: Row) => (
                 <li key={r.day}>
@@ -384,7 +449,12 @@ export function Operations({
             </ul>
             <p>
               Auditoria:{" "}
-              {state.activation.audit?.ok ? "cadeia íntegra" : "cadeia com falha"}.
+              {state.activation.unavailable?.includes("auditoria")
+                ? "indisponível · N/D"
+                : state.activation.audit?.ok
+                  ? "cadeia íntegra"
+                  : "cadeia com falha"}
+              .
             </p>
           </section>
         )}

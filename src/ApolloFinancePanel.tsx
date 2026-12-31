@@ -44,21 +44,21 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
     freight: {
       sul_sudeste_centro_oeste: {
         ...defaultApolloFinanceConfig.freight.sul_sudeste_centro_oeste,
-        realCostCents:
-          zone1 ??
-          defaultApolloFinanceConfig.freight.sul_sudeste_centro_oeste
-            .realCostCents,
+        realCostCents: zone1 ?? 0,
       },
       norte_nordeste: {
         ...defaultApolloFinanceConfig.freight.norte_nordeste,
-        realCostCents:
-          zone2 ??
-          defaultApolloFinanceConfig.freight.norte_nordeste.realCostCents,
+        realCostCents: zone2 ?? 0,
       },
     },
     shopifyMonthlyCents: monthly,
     meiDasEnabled: meiOn,
   };
+  const invalid =
+    zone1 === null ||
+    zone2 === null ||
+    (shopifyMonthly.trim() !== "" && monthly === null);
+  // Este resultado só é exibido quando todos os campos preenchidos são válidos.
   const board = apolloFinanceBoard(undefined, config);
 
   return (
@@ -68,9 +68,12 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
           <h2>APOLLO · controle financeiro</h2>
         </div>
         <p>
-          Decisões da fase 2, somente leitura de cálculo. Taxas sobre preço +
-          frete cobrado. NF 4% sempre. Reserva de devolução 5% do preço. Nada é
-          gravado nem enviado ao gateway.
+          Estimativa do QA, com preços e custos do cadastro inicial do C7. Não
+          representa vendas, receita ou lucro realizado. Os fretes iniciais são
+          cotações anteriores e precisam ser confirmados. Decisões da fase 2,
+          somente leitura de cálculo. Taxas sobre preço + frete cobrado. NF 4%
+          sempre. Reserva de devolução 5% do preço. Nada é gravado nem enviado
+          ao gateway.
         </p>
         <div className="fields">
           <label>
@@ -84,7 +87,7 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
             </select>
           </label>
           <label>
-            Custo real Sul, Sudeste e Centro-Oeste (R$)
+            Frete estimado Sul, Sudeste e Centro-Oeste (R$)
             <input
               inputMode="decimal"
               maxLength={16}
@@ -93,7 +96,7 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
             />
           </label>
           <label>
-            Custo real Norte e Nordeste (R$)
+            Frete estimado Norte e Nordeste (R$)
             <input
               inputMode="decimal"
               maxLength={16}
@@ -120,15 +123,24 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
           </label>
         </div>
       </section>
+      {invalid && (
+        <p role="alert">
+          N/D · Informe valores válidos para os fretes e, se preenchido, para o
+          plano Shopify mensal. Nenhum valor padrão foi aplicado.
+        </p>
+      )}
+      {!invalid && (
+        <>
       <section>
-        <h2>Lucro por produto, pagamento e zona</h2>
+            <h2>Estimativa de lucro por produto, pagamento e zona</h2>
         <p>
-          Zona 1 Sul, Sudeste e Centro-Oeste: cobrado {money(2750)}, prazo 5–10
-          dias úteis, folga {money(board.freightGaps.sul_sudeste_centro_oeste)}.
-          Pior caso ES; PAC R$ 22,86 para Porto Alegre, Belo Horizonte e
-          Brasília. Zona 2 Norte e Nordeste: cobrado {money(3500)}, prazo 7–21
-          dias úteis, folga {money(board.freightGaps.norte_nordeste)}. Pior caso
-          Manaus; Recife R$ 28,56.
+              Zona 1 Sul, Sudeste e Centro-Oeste: cobrado {money(2750)}, prazo
+              5–10 dias úteis, folga{" "}
+              {money(board.freightGaps.sul_sudeste_centro_oeste)}. Pior caso ES;
+              PAC R$ 22,86 para Porto Alegre, Belo Horizonte e Brasília. Zona 2
+              Norte e Nordeste: cobrado {money(3500)}, prazo 7–21 dias úteis,
+              folga {money(board.freightGaps.norte_nordeste)}. Pior caso Manaus;
+              Recife R$ 28,56.
         </p>
         <table>
           <thead>
@@ -207,6 +219,8 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
         </dl>
         <p>{board.breakEven.reason}</p>
       </section>
+    </>
+      )}
     </>
   );
 }

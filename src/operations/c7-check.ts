@@ -220,11 +220,20 @@ export async function runC7Checks(
   };
 }
 
-export async function readLatestC7Alerts(db: D1Database): Promise<Alert[]> {
+export function readLatestC7Alerts(db: D1Database): Promise<Alert[]>;
+export function readLatestC7Alerts(
+  db: D1Database,
+  strict: true,
+): Promise<Alert[]>;
+export async function readLatestC7Alerts(
+  db: D1Database,
+  strict = false,
+): Promise<Alert[]> {
   try {
     const rows = await db.prepare(LATEST_SQL).all<Record<string, unknown>>();
     return alertsFromRows(rows.results ?? []);
-  } catch {
+  } catch (err) {
+    if (strict) throw err;
     return [];
   }
 }

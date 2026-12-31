@@ -88,12 +88,11 @@ export async function readSpend(db: D1Database, now: number): Promise<Spend> {
   const day = brtDay(now);
   const month = brtMonth(now);
   const sum = async (sql: string, key: string) => {
-    try {
       const r = await db.prepare(sql).bind(key).first<{ v: number | null }>();
-      return Number(r?.v ?? 0) || 0;
-    } catch {
-      return 0;
-    }
+    const v = r?.v;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0)
+      throw new Error("Gasto de IA indisponível");
+    return v;
   };
   // Soma o livro existente dos agentes (ledger) e o livro novo, para o teto valer para a conta toda.
   const own = (col: string) =>
@@ -158,8 +157,20 @@ export async function aiSummary(
       chargeMicroUsd: 0,
     };
   const req = buildAiRequest(context);
+  const id = "ai-" + brtDay(now) + "-" + now + "-" + crypto.randomUUID();
+  // A reserva confere os dois tetos na mesma instrução que grava, inclusive
+  // entre execuções concorrentes. Falha de leitura nunca libera a chamada.
+  const total = (col: "day" | "month") =>
+    "(SELECT coalesce(sum(CASE WHEN charge_micro IS NULL THEN reserved_micro ELSE charge_micro END),0) FROM agent_ai_ledger WHERE " +
+    col +
+    "=?) + (SELECT coalesce(sum(CASE WHEN charge IS NULL THEN reserved ELSE charge END),0) FROM ledger WHERE " +
+    col +
+    "=?)";
+  try {
   const spend = await readSpend(e.DB, now);
   const b = budgetDecision(spend, req.reserved);
+    if (!Number.isSafeInteger(req.reserved) || req.reserved < 0)
+      throw new Error("Reserva de IA inválida");
   if (!b.allowed)
     return {
       status: "sem_ia_teto",
@@ -167,22 +178,54 @@ export async function aiSummary(
       reason: b.reason,
       chargeMicroUsd: 0,
     };
-  const id = "ai-" + brtDay(now) + "-" + now;
-  // Reserva antes da chamada: mesmo sem resposta, o valor reservado conta no teto.
-  await e.DB.prepare(
-    "INSERT INTO agent_ai_ledger(id,day,month,actor,model,reserved_micro,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
+    const day = brtDay(now),
+      month = brtMonth(now);
+    const reservation = await e.DB.prepare(
+      "INSERT INTO agent_ai_ledger(id,day,month,actor,model,reserved_micro,status,created_at) SELECT ?,?,?,?,?,?,?,? WHERE " +
+        total("day") +
+        " + ? <= ? AND " +
+        total("month") +
+        " + ? <= ?",
   )
     .bind(
       id,
-      brtDay(now),
-      brtMonth(now),
+        day,
+        month,
       "NEXUS",
       AI_BUDGET.model,
       req.reserved,
       "reservado",
       now,
+        day,
+        day,
+        req.reserved,
+        AI_BUDGET.dailyMicroUsd,
+        month,
+        month,
+        req.reserved,
+        AI_BUDGET.monthlyMicroUsd,
     )
     .run();
+    if (reservation.meta.changes !== 1) {
+      const current = budgetDecision(await readSpend(e.DB, now), req.reserved);
+      return {
+        status: "sem_ia_teto",
+        text: null,
+        reason: current.allowed
+          ? "Reserva de IA não confirmada."
+          : current.reason,
+        chargeMicroUsd: 0,
+      };
+    }
+  } catch {
+    return {
+      status: "sem_ia_falha",
+      text: null,
+      reason:
+        "Não foi possível confirmar o gasto de IA. Nenhuma chamada foi feita.",
+      chargeMicroUsd: 0,
+    };
+  }
   try {
     const r = await send("https://api.openai.com/v1/responses", {
       method: "POST",
@@ -196,23 +239,29 @@ export async function aiSummary(
     });
     const v: any = await r.json().catch(() => ({}));
     if (!r.ok) {
+      // 4xx é recusa conhecida. Em erro do servidor, conserva a reserva.
+      const rejected = r.status >= 400 && r.status < 500 && r.status !== 408;
       await e.DB.prepare(
-        "UPDATE agent_ai_ledger SET status=?, charge_micro=0 WHERE id=?",
+        "UPDATE agent_ai_ledger SET status=?, charge_micro=? WHERE id=?",
       )
-        .bind("falha_http_" + r.status, id)
+        .bind("falha_http_" + r.status, rejected ? 0 : null, id)
         .run();
       return {
         status: "sem_ia_falha",
         text: null,
         reason: "OpenAI respondeu HTTP " + r.status + ".",
-        chargeMicroUsd: 0,
+        chargeMicroUsd: rejected ? 0 : req.reserved,
       };
     }
     const inputs = v?.usage?.input_tokens;
     const outputs = v?.usage?.output_tokens;
-    const known = Number.isSafeInteger(inputs) && Number.isSafeInteger(outputs);
+    const known =
+      Number.isSafeInteger(inputs) &&
+      Number.isSafeInteger(outputs) &&
+      inputs >= 0 &&
+      outputs >= 0;
     const charge = known
-      ? Math.min(req.reserved, price(AI_BUDGET.model, inputs, outputs, 0))
+      ? price(AI_BUDGET.model, inputs, outputs, 0)
       : req.reserved;
     const text = (Array.isArray(v?.output) ? v.output : [])
       .flatMap((o: any) => o.content || [])
@@ -250,7 +299,8 @@ export async function aiSummary(
     // Sem confirmação de uso: mantém a reserva como gasto.
     await e.DB.prepare("UPDATE agent_ai_ledger SET status=? WHERE id=?")
       .bind("falha_rede", id)
-      .run();
+      .run()
+      .catch(() => {});
     return {
       status: "sem_ia_falha",
       text: null,
@@ -275,6 +325,8 @@ export async function appendAudit(
   at: number,
   d: { actor: string; action: string; outcome: string; reason: string },
 ) {
+  // Only retry when another writer took this sequence number.
+  for (let attempt = 0; ; attempt++) {
   const last = await lastAudit(db);
   const body = {
     seq: last.seq + 1,
@@ -285,6 +337,7 @@ export async function appendAudit(
     reason: findPii(d.reason).length ? "[removido: dado pessoal]" : d.reason,
   };
   const hash = chainHash(last.hash + JSON.stringify(body));
+    try {
   await db
     .prepare(
       "INSERT INTO agent_audit(seq,day,at,actor,action,outcome,reason,prev,hash) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -301,7 +354,14 @@ export async function appendAudit(
       hash,
     )
     .run();
+    } catch (err) {
+      if (attempt >= 12) throw err;
+      const current = await lastAudit(db);
+      if (current.seq === last.seq) throw err;
+      continue;
+    }
   return { ...body, day, prev: last.hash, hash };
+  }
 }
 
 export async function readAudit(db: D1Database): Promise<AuditEntry[]> {
@@ -472,6 +532,12 @@ export async function deliverOutbox(e: ActivationEnv, now: number) {
     else if (row.recipient !== OWNER_EMAIL)
       detail = "Destinatário fora da lista permitida.";
     else {
+      const claimed = await e.DB.prepare(
+        "UPDATE agent_outbox SET status='enviando', detail='' WHERE id=? AND status IN ('pendente','bloqueado_configuracao','falhou')",
+      )
+        .bind(row.id)
+        .run();
+      if (claimed.meta.changes !== 1) continue;
       try {
         await e.EMAIL.send({
           to: OWNER_EMAIL,
@@ -480,13 +546,17 @@ export async function deliverOutbox(e: ActivationEnv, now: number) {
           text: row.body,
         });
         status = "enviado";
-      } catch (err: any) {
-        status = "falhou";
-        detail = String(err?.code ?? err?.message ?? "erro").slice(0, 200);
+      } catch {
+        // A resposta perdida pode ocultar um envio concluído: não reenviar sozinho.
+        status = "incerto";
+        detail = "Envio não confirmado. Conferir antes de reenviar.";
       }
     }
     await e.DB.prepare(
-      "UPDATE agent_outbox SET status=?, detail=?, sent_at=? WHERE id=?",
+      "UPDATE agent_outbox SET status=?, detail=?, sent_at=? WHERE id=? AND status NOT IN ('enviado')" +
+        (status === "bloqueado_configuracao"
+          ? " AND status IN ('pendente','bloqueado_configuracao','falhou')"
+          : ""),
     )
       .bind(status, detail, status === "enviado" ? now : null, row.id)
       .run();
@@ -520,8 +590,15 @@ export async function runDailyCycle(
   if (!claim.meta.changes)
     return { ran: false as const, reason: "Ciclo do dia já executado.", day };
 
+  try {
   // A pausa do motor legado não bloqueia a rotina do QA: ela tem flag própria.
-  const c7 = await readLatestC7Alerts(e.DB).catch(() => []);
+    const c7 = await readLatestC7Alerts(e.DB, true).catch(() => [
+      {
+        code: "C7_INDISPONIVEL",
+        actor: "SENTINEL",
+        text: "Não foi possível ler as conferências do C7. Estoque e custo N/D.",
+      },
+    ]);
   const sim = simulateDay({ now, paused: false });
 
   // Rascunhos e pedidos de aprovação do dia.
@@ -560,7 +637,9 @@ export async function runDailyCycle(
         actor: "MERCURY",
         action: "escrever_shopify",
         summary:
-          "Atualizar descrição de " + lum.draft.sku + " (rascunho do dia)",
+            "Simulação QA · Atualizar descrição de " +
+            lum.draft.sku +
+            " (rascunho do dia)",
         payload: {
           sku: lum.draft.sku,
           title: lum.draft.title,
@@ -575,20 +654,30 @@ export async function runDailyCycle(
       proposals.push({
         actor: "IRIS",
         action: "enviar_mensagem_cliente",
-        summary: "Responder mensagem sanitizada " + m.id + " (" + m.topic + ")",
+          summary:
+            "Simulação QA · Responder mensagem sanitizada " +
+            m.id +
+            " (" +
+            m.topic +
+            ")",
         payload: { messageId: m.id, draft: m.draft },
       });
     proposals.push({
       actor: "TITAN",
       action: "comprar_fornecedor",
-      summary: "Compra C7 do pedido sanitizado PED-SAN-001 com NF 4%",
+        summary:
+          "Simulação QA · Compra C7 do pedido sanitizado PED-SAN-001 com NF 4%",
       payload: {},
     });
   }
   let n = 0;
   for (const p of proposals) {
     n++;
-    const d = decide({ actor: p.actor, action: p.action, payload: p.payload });
+      const d = decide({
+        actor: p.actor,
+        action: p.action,
+        payload: p.payload,
+      });
     const id = "apr-" + day + "-" + String(n).padStart(2, "0");
     if (d.outcome === "aguardando_aprovacao")
       await e.DB.prepare(
@@ -640,8 +729,13 @@ export async function runDailyCycle(
         "SELECT id,actor,action,summary FROM agent_approvals WHERE status='pendente' ORDER BY id",
       ).all<{ id: string; actor: string; action: string; summary: string }>()
     ).results ?? [];
-  const spend = await readSpend(e.DB, now);
+    const spend = await readSpend(e.DB, now).catch(() => null);
   const alerts = [
+      ...(!spend
+        ? [
+            "IA_GASTO_INDISPONIVEL · Gasto de IA N/D. Conferir o livro de gastos.",
+          ]
+        : []),
     ...sim.report.alerts.map((a) => a.code + " · " + a.text),
     ...c7.map((a) => a.code + " · " + a.text),
     ...(ai.status === "sem_ia_teto"
@@ -655,6 +749,8 @@ export async function runDailyCycle(
   const reportText = [
     "DROP-AI QA · Relatório diário dos agentes · " + day + " (BRT)",
     "",
+      "Simulação com dados sanitizados: rotinas e aprovações não representam pedidos ou mensagens reais.",
+      "",
     "Rotinas:",
     ...sim.steps.map(
       (s) => "- " + s.at + " " + s.actor + ": " + s.routine + " → " + s.outcome,
@@ -669,9 +765,9 @@ export async function runDailyCycle(
     ),
     "",
     "Gasto de IA hoje: " +
-      brl(spend.dayMicroUsd) +
+        (spend ? brl(spend.dayMicroUsd) : "N/D") +
       " · no mês: " +
-      brl(spend.monthMicroUsd) +
+        (spend ? brl(spend.monthMicroUsd) : "N/D") +
       " · teto mensal R$ 20 (US$ 3,00).",
     "Pedidos, receita e margem reais: N/D.",
     "",
@@ -714,13 +810,31 @@ export async function runDailyCycle(
     .bind(Date.now(), "concluido", ai.status, JSON.stringify(summary), day)
     .run();
   return { ran: true as const, day, ...summary };
+  } catch (err) {
+    // Não repete automaticamente: a execução pode já ter chamado a IA ou enviado e-mail.
+    await e.DB.prepare(
+      "UPDATE agent_runs SET finished_at=?, status='falhou', summary=? WHERE day=? AND status='em_execucao'",
+    )
+      .bind(
+        Date.now(),
+        JSON.stringify({
+          error:
+            "Ciclo interrompido. Conferir auditoria, gastos e caixa de saída antes de qualquer nova execução.",
+        }),
+        day,
+      )
+      .run()
+      .catch(() => {});
+    throw err;
+  }
 }
 
 // ---------- Painel e decisões do titular ----------
 
 export async function activationBoard(e: ActivationEnv, now = Date.now()) {
   if (qaOnly(e)) await ensureActivationSchema(e.DB).catch(() => {});
-  const q = async <T>(sql: string, ...args: unknown[]) => {
+  const unavailable: string[] = [];
+  const q = async <T>(label: string, sql: string, ...args: unknown[]) => {
     try {
       return ((
         await e.DB.prepare(sql)
@@ -728,6 +842,7 @@ export async function activationBoard(e: ActivationEnv, now = Date.now()) {
           .all<T>()
       ).results ?? []) as T[];
     } catch {
+      unavailable.push(label);
       return [] as T[];
     }
   };
@@ -737,9 +852,29 @@ export async function activationBoard(e: ActivationEnv, now = Date.now()) {
     .bind(now)
     .run()
     .catch(() => {});
-  const spend = await readSpend(e.DB, now);
+  const spend = await readSpend(e.DB, now).catch(() => null);
+  if (!spend) unavailable.push("gasto de IA");
+  const audit = await readAudit(e.DB)
+    .then((entries) => verifyAuditLog(entries))
+    .catch(() => {
+      unavailable.push("auditoria");
+      return { ok: false, brokenAt: null };
+    });
+  const runs = await q(
+    "ciclos",
+    "SELECT day,trigger,status,ai_status,summary FROM agent_runs ORDER BY day DESC LIMIT 7",
+  );
+  const approvals = await q(
+    "aprovações",
+    "SELECT id,day,actor,action,summary,status,decided_by,executed,execution FROM agent_approvals ORDER BY created_at DESC LIMIT 40",
+  );
+  const outbox = await q(
+    "e-mails",
+    "SELECT id,day,kind,recipient,subject,status,detail FROM agent_outbox ORDER BY created_at DESC LIMIT 14",
+  );
   return {
     mode: "qa" as const,
+    unavailable,
     enabled: routinesAllowed(e),
     flags: {
       routines: e.QA_AGENT_ROUTINES_ENABLED === "true",
@@ -750,19 +885,13 @@ export async function activationBoard(e: ActivationEnv, now = Date.now()) {
     cron: QA_DAILY_CRON,
     budget: {
       ...AI_BUDGET,
-      spentTodayMicroUsd: spend.dayMicroUsd,
-      spentMonthMicroUsd: spend.monthMicroUsd,
+      spentTodayMicroUsd: spend ? spend.dayMicroUsd : null,
+      spentMonthMicroUsd: spend ? spend.monthMicroUsd : null,
     },
-    runs: await q(
-      "SELECT day,trigger,status,ai_status,summary FROM agent_runs ORDER BY day DESC LIMIT 7",
-    ),
-    approvals: await q(
-      "SELECT id,day,actor,action,summary,status,decided_by,executed,execution FROM agent_approvals ORDER BY created_at DESC LIMIT 40",
-    ),
-    outbox: await q(
-      "SELECT id,day,kind,recipient,subject,status,detail FROM agent_outbox ORDER BY created_at DESC LIMIT 14",
-    ),
-    audit: verifyAuditLog(await readAudit(e.DB).catch(() => [])),
+    runs,
+    approvals,
+    outbox,
+    audit,
     requirements: executionRequirements,
   };
 }
