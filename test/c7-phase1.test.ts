@@ -284,8 +284,20 @@ test("1.10 • checker grava leitura, alerta estoque/custo/parse e não roda em 
   const ran = await runC7Checks(env, send, 1_700_000_000_000);
   assert.equal(ran.ran, true);
   assert.equal(ran.checks.length, 3);
-  assert.equal(ran.alerts?.length ?? 0, 0);
+  // A Linha Dyneema tem manageStock=false: leitura ok, com nota de estoque não controlado.
+  assert.deepEqual(
+    (ran.alerts ?? []).map((a) => a.code),
+    ["C7_ESTOQUE_NAO_CONTROLADO"],
+  );
   assert.equal(db.prepare("SELECT count(*) n FROM supplier_checks").get()!.n, 3);
+  const dyneema = db
+    .prepare(
+      "SELECT c.detail, c.alert, c.parse_ok FROM supplier_checks c JOIN supplier_skus s ON s.id=c.map_id WHERE s.sku='LINHA-MULTIFILAMENTO-DYNEEMA'",
+    )
+    .get()!;
+  assert.equal(dyneema.parse_ok, 1);
+  assert.equal(dyneema.alert, "C7_ESTOQUE_NAO_CONTROLADO");
+  assert.equal(dyneema.detail, "OK;ESTOQUE_NAO_CONTROLADO");
 
   const risen = alertsForOffer(c7LaunchMaps[0], {
     parseOk: true,
