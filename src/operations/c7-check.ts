@@ -8,6 +8,7 @@ import {
   type C7Map,
 } from "./c7-catalog.ts";
 import { parseC7Html, parseC7Json, type C7Offer } from "./c7-parse.ts";
+import { c7Slug } from "./c7-catalog.ts";
 import type { Alert } from "./daily-report.ts";
 
 export const C7_CHECK_FLAG = "C7_CHECK_ENABLED";
@@ -48,7 +49,9 @@ export function alertsForOffer(map: C7Map, offer: C7Offer): Alert[] {
       text:
         "Falha ao ler a página C7 de " +
         map.sku +
-        ". Conferir HTML e margem manualmente.",
+        " (" +
+        offer.reason +
+        "). Conferir HTML e margem manualmente.",
     });
     return alerts;
   }
@@ -59,6 +62,19 @@ export function alertsForOffer(map: C7Map, offer: C7Offer): Alert[] {
       text: "C7 sem estoque para " + map.sku + ". Suspender oferta até repor.",
     });
   const observed = offer.dropshipPriceCents ?? offer.priceCents;
+  if (observed !== null && observed !== map.costCents)
+    alerts.push({
+      code: "C7_PRECO_MUDOU",
+      actor: "APOLLO",
+      text:
+        "Preço C7 de " +
+        map.sku +
+        " mudou: cadastrado " +
+        money(map.costCents) +
+        ", lido " +
+        money(observed) +
+        ". Recalcular margem APOLLO.",
+    });
   if (observed !== null && costRose(map.costCents, observed))
     alerts.push({
       code: "C7_CUSTO_SUBIU",
@@ -68,7 +84,20 @@ export function alertsForOffer(map: C7Map, offer: C7Offer): Alert[] {
         map.sku +
         " subiu mais de 5%. Recalcular margem APOLLO.",
     });
+  if (offer.stockControlled === false)
+    alerts.push({
+      code: "C7_ESTOQUE_NAO_CONTROLADO",
+      actor: "SENTINEL",
+      text:
+        "C7 não controla a quantidade de " +
+        map.sku +
+        ". Disponível enquanto ativo; conferir antes de comprar.",
+    });
   return alerts;
+}
+
+function money(cents: number) {
+  return "R$ " + (cents / 100).toFixed(2).replace(".", ",");
 }
 
 async function readBody(res: Response, cap: number) {
@@ -77,51 +106,112 @@ async function readBody(res: Response, cap: number) {
   return new TextDecoder().decode(buf);
 }
 
-async function fetchC7(url: string, send: typeof fetch, cap: number) {
-  const target = new URL(url);
-  if (target.protocol !== "https:" || target.hostname !== "www.c7drop.com.br")
-    throw Error("HOST_RECUSADO");
-  const res = await send(url, {
-    method: "GET",
-    redirect: "error",
-    headers: { Accept: "text/html,application/json" },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!res.ok) throw Error("HTTP_" + res.status);
-  return readBody(res, cap);
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+class C7ReadError extends Error {
+  code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
 }
 
+export function describeFetchError(err: unknown): string {
+  if (err instanceof C7ReadError) return err.code;
+  const name = err instanceof Error ? err.name : "";
+  const msg = err instanceof Error ? err.message : String(err);
+  if (name === "TimeoutError" || name === "AbortError" || /timed? ?out|aborted/i.test(msg))
+    return "TIMEOUT";
+  if (/redirect/i.test(msg)) return "REDIRECT_RECUSADO";
+  if (/CORPO_EXCESSIVO|HOST_RECUSADO/.test(msg)) return msg;
+  return "ERRO_REDE";
+}
+
+async function fetchC7(
+  url: string,
+  send: typeof fetch,
+  cap: number,
+  browserUa: boolean,
+) {
+  const target = new URL(url);
+  if (target.protocol !== "https:" || target.hostname !== "www.c7drop.com.br")
+    throw new C7ReadError("HOST_RECUSADO");
+  let res: Response;
+  try {
+    res = await send(url, {
+      method: "GET",
+      redirect: "error",
+      headers: {
+        Accept: "text/html,application/json",
+        ...(browserUa ? { "User-Agent": BROWSER_UA } : {}),
+      },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new C7ReadError(describeFetchError(err));
+  }
+  if (!res.ok) throw new C7ReadError("HTTP_" + res.status);
+  try {
+    return await readBody(res, cap);
+  } catch (err) {
+    throw new C7ReadError(describeFetchError(err));
+  }
+}
+
+function failedOffer(map: C7Map, reason: string): C7Offer {
+  return {
+    parseOk: false,
+    source: "none",
+    slug: null,
+    sku: map.sku,
+    priceCents: null,
+    dropshipPriceCents: null,
+    inStock: null,
+    stockUnits: null,
+    stockControlled: null,
+    reason: reason.slice(0, 180),
+  };
+}
+
+// The C7 storefront answers 403 "Acesso não permitido" to the product HTML
+// when the request has no browser User-Agent (Workers send none), and that
+// HTML is only a Next.js shell. The public JSON the page itself loads is not
+// blocked, so it is read first. HTML stays as a fallback, sent with a browser
+// User-Agent. Every failure keeps its cause (HTTP status, timeout, redirect,
+// network, size) in the stored detail.
 export async function observeC7(
   map: C7Map,
   send: typeof fetch = fetch,
 ): Promise<C7Offer> {
   if (!C7_PRODUCT_URL.test(map.supplierUrl))
-    return parseC7Html("", map.supplierUrl);
+    return failedOffer(map, "URL_RECUSADA");
+  const notes: string[] = [];
+  const api = c7ApiUrl(map.supplierUrl);
+  if (api) {
+    try {
+      const raw = await fetchC7(api, send, JSON_CAP, false);
+      let parsed: C7Offer;
+      try {
+        parsed = parseC7Json(JSON.parse(raw), c7Slug(map.supplierUrl));
+      } catch {
+        parsed = parseC7Json(null, c7Slug(map.supplierUrl));
+      }
+      if (parsed.parseOk) return parsed;
+      notes.push("JSON_" + parsed.reason);
+    } catch (err) {
+      notes.push("JSON_" + describeFetchError(err));
+    }
+  }
   try {
-    const html = await fetchC7(map.supplierUrl, send, PAGE_CAP);
+    const html = await fetchC7(map.supplierUrl, send, PAGE_CAP, true);
     const fromHtml = parseC7Html(html, map.supplierUrl);
     if (fromHtml.parseOk) return fromHtml;
-    const api = c7ApiUrl(map.supplierUrl);
-    if (!api) return fromHtml;
-    const raw = await fetchC7(api, send, JSON_CAP);
-    try {
-      return parseC7Json(JSON.parse(raw), fromHtml.slug);
-    } catch {
-      return parseC7Json(null, fromHtml.slug);
-    }
-  } catch {
-    return {
-      parseOk: false,
-      source: "none",
-      slug: null,
-      sku: map.sku,
-      priceCents: null,
-      dropshipPriceCents: null,
-      inStock: null,
-      stockUnits: null,
-      reason: "FALHA_LEITURA",
-    };
+    notes.push("HTML_" + fromHtml.reason);
+  } catch (err) {
+    notes.push("HTML_" + describeFetchError(err));
   }
+  return failedOffer(map, "FALHA_LEITURA:" + (notes.join(";") || "SEM_FONTE"));
 }
 
 const CHECK_SQL =
@@ -199,7 +289,7 @@ export async function runC7Checks(
         .run();
       checks.push({ mapId: map.id, sku: map.sku, offer, alerts });
     } catch {
-      const offer = parseC7Json(null, null);
+      const offer = failedOffer(map, "FALHA_LEITURA:ERRO_INTERNO");
       const alerts = alertsForOffer(map, offer);
       try {
         await e.DB.prepare(CHECK_SQL)

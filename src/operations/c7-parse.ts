@@ -11,6 +11,7 @@ export type C7Offer = {
   dropshipPriceCents: number | null;
   inStock: boolean | null;
   stockUnits: number | null;
+  stockControlled: boolean | null;
   reason: string;
 };
 
@@ -23,6 +24,7 @@ const empty = (reason: string, slug: string | null = null): C7Offer => ({
   dropshipPriceCents: null,
   inStock: null,
   stockUnits: null,
+  stockControlled: null,
   reason,
 });
 
@@ -48,13 +50,26 @@ function stockFromFlags(
   active: unknown,
   manageStock: unknown,
   stock: unknown,
-): { inStock: boolean | null; stockUnits: number | null } {
+): {
+  inStock: boolean | null;
+  stockUnits: number | null;
+  stockControlled: boolean | null;
+} {
   const units =
     typeof stock === "number" && Number.isSafeInteger(stock) ? stock : null;
-  if (active === false) return { inStock: false, stockUnits: units };
-  if (manageStock === false) return { inStock: active !== false, stockUnits: units };
-  if (units === null) return { inStock: null, stockUnits: null };
-  return { inStock: units > 0, stockUnits: units };
+  const controlled =
+    typeof manageStock === "boolean" ? manageStock : null;
+  if (active === false)
+    return { inStock: false, stockUnits: units, stockControlled: controlled };
+  if (manageStock === false)
+    return {
+      inStock: active !== false,
+      stockUnits: units,
+      stockControlled: false,
+    };
+  if (units === null)
+    return { inStock: null, stockUnits: null, stockControlled: controlled };
+  return { inStock: units > 0, stockUnits: units, stockControlled: controlled };
 }
 
 function dropshipFromVariants(
@@ -65,7 +80,10 @@ function dropshipFromVariants(
   const labeled = variants.find((v) => {
     if (!v || typeof v !== "object") return false;
     const row = v as Record<string, unknown>;
-    return /dropshipping/i.test(String(row.value ?? row.name ?? ""));
+    return (
+      /dropshipping/i.test(String(row.tier ?? "")) ||
+      /dropshipping/i.test(String(row.value ?? row.name ?? ""))
+    );
   }) as Record<string, unknown> | undefined;
   if (labeled) return reaisToCents(labeled.price) ?? fallback;
   const prices = variants
@@ -97,6 +115,7 @@ export function parseC7Json(raw: unknown, slug: string | null = null): C7Offer {
         dropshipPriceCents,
         inStock: stock.inStock,
         stockUnits: stock.stockUnits,
+        stockControlled: stock.stockControlled,
       };
     return {
       parseOk: true,
@@ -107,7 +126,9 @@ export function parseC7Json(raw: unknown, slug: string | null = null): C7Offer {
       dropshipPriceCents,
       inStock: stock.inStock,
       stockUnits: stock.stockUnits,
-      reason: "OK",
+      stockControlled: stock.stockControlled,
+      reason:
+        stock.stockControlled === false ? "OK;ESTOQUE_NAO_CONTROLADO" : "OK",
     };
   } catch {
     return empty("JSON_INVALIDO", slug);
@@ -148,6 +169,7 @@ export function parseC7Html(html: unknown, url?: string): C7Offer {
             dropshipPriceCents: priceCents,
             inStock,
             stockUnits: null,
+            stockControlled: null,
             reason: "OK",
           };
       } catch {
@@ -177,6 +199,7 @@ export function parseC7Html(html: unknown, url?: string): C7Offer {
         dropshipPriceCents: priceCents,
         inStock,
         stockUnits: null,
+        stockControlled: null,
         reason: "OK",
       };
 
