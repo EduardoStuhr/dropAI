@@ -6,10 +6,13 @@ export const paymentMethods = ["pix", "card"] as const;
 export type PaymentMethod = (typeof paymentMethods)[number];
 export const shopifyPlans = ["advanced", "basic"] as const;
 export type ShopifyPlan = (typeof shopifyPlans)[number];
-export const freightZones = ["sul_sudeste", "demais"] as const;
+export const freightZones = [
+  "sul_sudeste_centro_oeste",
+  "norte_nordeste",
+] as const;
 export type FreightZone = (typeof freightZones)[number];
 
-export const SUL_SUDESTE_UFS = [
+export const ZONE1_UFS = [
   "SP",
   "RJ",
   "MG",
@@ -17,6 +20,28 @@ export const SUL_SUDESTE_UFS = [
   "PR",
   "SC",
   "RS",
+  "DF",
+  "GO",
+  "MT",
+  "MS",
+] as const;
+export const ZONE2_UFS = [
+  "AC",
+  "AL",
+  "AP",
+  "AM",
+  "BA",
+  "CE",
+  "MA",
+  "PA",
+  "PB",
+  "PE",
+  "PI",
+  "RN",
+  "RO",
+  "RR",
+  "SE",
+  "TO",
 ] as const;
 
 export const paymentLabels: Record<PaymentMethod, string> = {
@@ -24,13 +49,16 @@ export const paymentLabels: Record<PaymentMethod, string> = {
   card: "Cartão à vista · 4,98% · liberação imediata",
 };
 export const zoneLabels: Record<FreightZone, string> = {
-  sul_sudeste: "Sul + Sudeste",
-  demais: "Demais regiões",
+  sul_sudeste_centro_oeste: "Sul, Sudeste e Centro-Oeste",
+  norte_nordeste: "Norte e Nordeste",
 };
 
 export type FreightZoneConfig = {
   chargedCents: number;
   realCostCents: number;
+  minBusinessDays: number;
+  maxBusinessDays: number;
+  quoteNote: string;
 };
 
 export type ApolloFinanceConfig = {
@@ -55,8 +83,21 @@ export const defaultApolloFinanceConfig: ApolloFinanceConfig = {
   gatewayBps: { pix: 99, card: 498 },
   returnReserveBps: 500,
   freight: {
-    sul_sudeste: { chargedCents: 2750, realCostCents: 2731 },
-    demais: { chargedCents: 4000, realCostCents: 4000 },
+    sul_sudeste_centro_oeste: {
+      chargedCents: 2750,
+      realCostCents: 2731,
+      minBusinessDays: 5,
+      maxBusinessDays: 10,
+      quoteNote:
+        "Pior caso ES. PAC R$ 22,86 para Porto Alegre, Belo Horizonte e Brasília.",
+    },
+    norte_nordeste: {
+      chargedCents: 3500,
+      realCostCents: 3426,
+      minBusinessDays: 7,
+      maxBusinessDays: 21,
+      quoteNote: "Pior caso Manaus. Recife R$ 28,56.",
+    },
   },
   monthlyBudgetCents: 10000,
   workingCapitalShareCents: 8000,
@@ -77,9 +118,10 @@ const ceilDiv = (n: number, d: number) =>
 export function zoneForUf(uf: string): FreightZone | null {
   const key = uf.trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(key)) return null;
-  return (SUL_SUDESTE_UFS as readonly string[]).includes(key)
-    ? "sul_sudeste"
-    : "demais";
+  if ((ZONE1_UFS as readonly string[]).includes(key))
+    return "sul_sudeste_centro_oeste";
+  if ((ZONE2_UFS as readonly string[]).includes(key)) return "norte_nordeste";
+  return null;
 }
 
 export function freightGap(zone: FreightZoneConfig) {
@@ -265,8 +307,10 @@ export function apolloFinanceBoard(
     capital: workingCapitalCover(maps, config),
     breakEven: breakEven(maps, config),
     freightGaps: {
-      sul_sudeste: freightGap(config.freight.sul_sudeste),
-      demais: freightGap(config.freight.demais),
+      sul_sudeste_centro_oeste: freightGap(
+        config.freight.sul_sudeste_centro_oeste,
+      ),
+      norte_nordeste: freightGap(config.freight.norte_nordeste),
     },
     commercial: false as const,
     persisted: false as const,

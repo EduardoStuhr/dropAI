@@ -19,8 +19,8 @@ const money = (cents: number | null) =>
 
 export function ApolloFinancePanel({ official }: { official: boolean }) {
   const [plan, setPlan] = useState<ShopifyPlan>("advanced");
-  const [sulReal, setSulReal] = useState("27,31");
-  const [demaisReal, setDemaisReal] = useState("40,00");
+  const [zone1Real, setZone1Real] = useState("27,31");
+  const [zone2Real, setZone2Real] = useState("34,26");
   const [shopifyMonthly, setShopifyMonthly] = useState("");
   const [meiOn, setMeiOn] = useState(false);
 
@@ -35,21 +35,25 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
       </section>
     );
 
-  const sul = readMoney(sulReal);
-  const demais = readMoney(demaisReal);
+  const zone1 = readMoney(zone1Real);
+  const zone2 = readMoney(zone2Real);
   const monthly = shopifyMonthly.trim() ? readMoney(shopifyMonthly) : null;
   const config: ApolloFinanceConfig = {
     ...defaultApolloFinanceConfig,
     shopifyPlan: plan,
     freight: {
-      sul_sudeste: {
-        chargedCents: 2750,
-        realCostCents: sul ?? defaultApolloFinanceConfig.freight.sul_sudeste.realCostCents,
-      },
-      demais: {
-        chargedCents: 4000,
+      sul_sudeste_centro_oeste: {
+        ...defaultApolloFinanceConfig.freight.sul_sudeste_centro_oeste,
         realCostCents:
-          demais ?? defaultApolloFinanceConfig.freight.demais.realCostCents,
+          zone1 ??
+          defaultApolloFinanceConfig.freight.sul_sudeste_centro_oeste
+            .realCostCents,
+      },
+      norte_nordeste: {
+        ...defaultApolloFinanceConfig.freight.norte_nordeste,
+        realCostCents:
+          zone2 ??
+          defaultApolloFinanceConfig.freight.norte_nordeste.realCostCents,
       },
     },
     shopifyMonthlyCents: monthly,
@@ -80,21 +84,21 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
             </select>
           </label>
           <label>
-            Custo real Sul+Sudeste (R$)
+            Custo real Sul, Sudeste e Centro-Oeste (R$)
             <input
               inputMode="decimal"
               maxLength={16}
-              value={sulReal}
-              onChange={(e) => setSulReal(e.target.value)}
+              value={zone1Real}
+              onChange={(e) => setZone1Real(e.target.value)}
             />
           </label>
           <label>
-            Custo real Demais (R$)
+            Custo real Norte e Nordeste (R$)
             <input
               inputMode="decimal"
               maxLength={16}
-              value={demaisReal}
-              onChange={(e) => setDemaisReal(e.target.value)}
+              value={zone2Real}
+              onChange={(e) => setZone2Real(e.target.value)}
             />
           </label>
           <label>
@@ -119,9 +123,12 @@ export function ApolloFinancePanel({ official }: { official: boolean }) {
       <section>
         <h2>Lucro por produto, pagamento e zona</h2>
         <p>
-          Frete cobrado Sul+Sudeste {money(2750)} · Demais {money(4000)}. Folga
-          Sul {money(board.freightGaps.sul_sudeste)} · Demais{" "}
-          {money(board.freightGaps.demais)}.
+          Zona 1 Sul, Sudeste e Centro-Oeste: cobrado {money(2750)}, prazo 5–10
+          dias úteis, folga {money(board.freightGaps.sul_sudeste_centro_oeste)}.
+          Pior caso ES; PAC R$ 22,86 para Porto Alegre, Belo Horizonte e
+          Brasília. Zona 2 Norte e Nordeste: cobrado {money(3500)}, prazo 7–21
+          dias úteis, folga {money(board.freightGaps.norte_nordeste)}. Pior caso
+          Manaus; Recife R$ 28,56.
         </p>
         <table>
           <thead>

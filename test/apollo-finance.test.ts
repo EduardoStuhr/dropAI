@@ -15,8 +15,8 @@ import { c7LaunchMaps } from "../src/operations/c7-catalog.ts";
 
 test("2.10 • taxas Pix e cartão incidem sobre preço + frete cobrado", () => {
   const map = c7LaunchMaps[0];
-  const pix = saleEconomics(map, "pix", "sul_sudeste");
-  const card = saleEconomics(map, "card", "sul_sudeste");
+  const pix = saleEconomics(map, "pix", "sul_sudeste_centro_oeste");
+  const card = saleEconomics(map, "card", "sul_sudeste_centro_oeste");
   assert.equal(pix.feeBaseCents, 6599 + 2750);
   assert.equal(pix.gatewayCents, 93);
   assert.equal(pix.shopifyCents, 56);
@@ -26,7 +26,7 @@ test("2.10 • taxas Pix e cartão incidem sobre preço + frete cobrado", () => 
   assert.equal(pix.packCents, 150);
   assert.equal(pix.returnReserveCents, 330);
   assert.equal(pix.freightGapCents, 2750 - 2731);
-  const basic = saleEconomics(map, "pix", "sul_sudeste", {
+  const basic = saleEconomics(map, "pix", "sul_sudeste_centro_oeste", {
     ...defaultApolloFinanceConfig,
     shopifyPlan: "basic",
   });
@@ -34,21 +34,42 @@ test("2.10 • taxas Pix e cartão incidem sobre preço + frete cobrado", () => 
   assert.ok(card.profitCents < pix.profitCents);
 });
 
-test("2.10 • zonas, preços vigentes e luminária a R$ 49,90", () => {
-  assert.equal(zoneForUf("sp"), "sul_sudeste");
-  assert.equal(zoneForUf("BA"), "demais");
+test("2.10 • zonas finais C7, preços vigentes e luminária a R$ 49,90", () => {
+  assert.equal(zoneForUf("sp"), "sul_sudeste_centro_oeste");
+  assert.equal(zoneForUf("DF"), "sul_sudeste_centro_oeste");
+  assert.equal(zoneForUf("GO"), "sul_sudeste_centro_oeste");
+  assert.equal(zoneForUf("MT"), "sul_sudeste_centro_oeste");
+  assert.equal(zoneForUf("MS"), "sul_sudeste_centro_oeste");
+  assert.equal(zoneForUf("BA"), "norte_nordeste");
+  assert.equal(zoneForUf("AM"), "norte_nordeste");
+  assert.equal(zoneForUf("PE"), "norte_nordeste");
+  assert.equal(zoneForUf("XX"), null);
   assert.equal(zoneForUf("XX1"), null);
   assert.equal(c7LaunchMaps[2].salePriceCents, 4990);
   const board = apolloFinanceBoard();
   assert.equal(board.rows.length, 12);
-  assert.equal(board.freightGaps.sul_sudeste, 19);
-  assert.equal(board.freightGaps.demais, 0);
+  assert.equal(board.config.freight.sul_sudeste_centro_oeste.chargedCents, 2750);
+  assert.equal(board.config.freight.sul_sudeste_centro_oeste.realCostCents, 2731);
+  assert.equal(board.config.freight.sul_sudeste_centro_oeste.minBusinessDays, 5);
+  assert.equal(board.config.freight.sul_sudeste_centro_oeste.maxBusinessDays, 10);
+  assert.equal(board.config.freight.norte_nordeste.chargedCents, 3500);
+  assert.equal(board.config.freight.norte_nordeste.realCostCents, 3426);
+  assert.equal(board.config.freight.norte_nordeste.minBusinessDays, 7);
+  assert.equal(board.config.freight.norte_nordeste.maxBusinessDays, 21);
+  assert.equal(board.freightGaps.sul_sudeste_centro_oeste, 19);
+  assert.equal(board.freightGaps.norte_nordeste, 74);
   assert.equal(freightGap({ chargedCents: 2750, realCostCents: 2731 }), 19);
   const lamp = board.rows.find(
-    (r) => r.sku === "LUM-2229-0787" && r.payment === "pix" && r.zone === "demais",
+    (r) =>
+      r.sku === "LUM-2229-0787" &&
+      r.payment === "pix" &&
+      r.zone === "norte_nordeste",
   )!;
   assert.equal(lamp.salePriceCents, 4990);
   assert.equal(lamp.nfCents, 120);
+  assert.equal(lamp.freightChargedCents, 3500);
+  assert.equal(lamp.freightRealCents, 3426);
+  assert.equal(lamp.revenueCents, 4990 + 3500);
 });
 
 test("2.10 • orçamento 80/20/0, capital zero após pagamento e ponto de equilíbrio", () => {
