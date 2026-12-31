@@ -47,6 +47,15 @@ import {
 import type { Row } from "./core";
 import "./style.css";
 import { calculate, keys, unit, readValue, labels } from "./economics";
+import { officialPage } from "./production-view";
+import {
+  readMoney,
+  readRate,
+  regimeLabels,
+  regimes,
+  unitEconomics,
+  type Regime,
+} from "./unit-economics";
 const pages = [
   "Visão geral",
   "Central de agentes",
@@ -436,6 +445,129 @@ function CalculatorPanel() {
           </p>
         )}
       </section>
+      <UnitSkuPanel />
+    </>
+  );
+}
+function UnitSkuPanel() {
+  const [values, set] = use<Record<string, string>>({ taxRegime: "unset" });
+  const moneyField = (k: string) => readMoney(values[k] || "");
+  const rateField = (k: string) => readRate(values[k] || "");
+  const sale = (values.salePriceCents || "").trim();
+  const computed = unitEconomics({
+    sku: (values.sku || "").trim(),
+    acquisitionCents: moneyField("acquisitionCents"),
+    freightCents: moneyField("freightCents"),
+    packCents: moneyField("packCents"),
+    shopifyBps: rateField("shopifyBps"),
+    gatewayBps: rateField("gatewayBps"),
+    gatewayFixedCents: moneyField("gatewayFixedCents"),
+    taxRegime: regimes.includes(values.taxRegime as Regime)
+      ? (values.taxRegime as Regime)
+      : null,
+    taxBps: rateField("taxBps"),
+    cacCents: moneyField("cacCents"),
+    returnReserveBps: rateField("returnReserveBps"),
+    targetMarginBps: rateField("targetMarginBps"),
+    salePriceCents: sale ? moneyField("salePriceCents") : null,
+  });
+  const result = computed.result;
+  const field = (k: string, label: string) => (
+    <label key={k}>
+      {label}
+      <input
+        inputMode="decimal"
+        maxLength={16}
+        value={values[k] ?? ""}
+        onChange={(e) => set({ ...values, [k]: e.target.value })}
+      />
+    </label>
+  );
+  const money = (cents: number | null) =>
+    cents === null
+      ? "N/D"
+      : (cents / 100).toLocaleString("pt-BR", {
+          style: "currency",
+          currency: "BRL",
+        });
+  return (
+    <>
+      <section>
+        <div className="line">
+          <h2>Custo e margem por SKU · somente leitura</h2>
+          <button onClick={() => set({ taxRegime: "unset" })}>Limpar SKU</button>
+        </div>
+        <p>
+          APOLLO calcula em centavos. Informe todos os insumos, inclusive zeros.
+          Regime fiscal não define alíquota. Taxas de gateway, Shopify, CAC e
+          preço de venda dependem de confirmação do titular. Nada é gravado,
+          enviado ou tratado como cotação vigente.
+        </p>
+        <div className="fields">
+          {field("sku", "SKU")}
+          {field("acquisitionCents", "Custo do produto (R$)")}
+          {field("freightCents", "Frete do fornecedor (R$)")}
+          {field("packCents", "Embalagem (R$)")}
+          {field("shopifyBps", "Shopify (%)")}
+          {field("gatewayBps", "Gateway (%)")}
+          {field("gatewayFixedCents", "Gateway fixo (R$)")}
+          <label>
+            Regime fiscal
+            <select
+              value={values.taxRegime || "unset"}
+              onChange={(e) => set({ ...values, taxRegime: e.target.value })}
+            >
+              {regimes.map((r) => (
+                <option key={r} value={r}>
+                  {regimeLabels[r]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {field("taxBps", "Tributo placeholder (%)")}
+          {field("cacCents", "CAC (R$)")}
+          {field("returnReserveBps", "Reserva de devolução (%)")}
+          {field("targetMarginBps", "Margem alvo (%)")}
+          {field("salePriceCents", "Preço informado (R$, opcional)")}
+        </div>
+      </section>
+      <section aria-live="polite">
+        <h2>Resultado por SKU</h2>
+        {result ? (
+          <dl>
+            {(
+              [
+                ["SKU", result.sku],
+                ["Custo entregue", money(result.landedCents)],
+                ["Taxas", money(result.feesCents)],
+                ["Tributo placeholder", money(result.taxCents)],
+                ["Reserva de devolução", money(result.reserveCents)],
+                ["Custo total", money(result.totalCostCents)],
+                ["Preço proposto", money(result.proposedPriceCents)],
+                ["Preço usado", money(result.salePriceCents)],
+                [
+                  "Margem",
+                  result.marginBps === null
+                    ? "N/D"
+                    : (result.marginBps / 100).toFixed(2).replace(".", ",") +
+                      "%",
+                ],
+                ["Decisão técnica", result.decision],
+              ] as const
+            ).map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p>
+            N/D · Preencha SKU e todos os insumos. Sem alíquota, tarifa ou preço
+            presumidos.
+          </p>
+        )}
+      </section>
     </>
   );
 }
@@ -681,7 +813,7 @@ function App() {
     refresh().catch(fail);
   }, []);
   function nav(i: number) {
-    P(i);
+    P(state?.official ? officialPage(i) : i);
     M(false);
     O(null);
     E("");
@@ -814,6 +946,7 @@ function App() {
     );
   const { role, control, shop } = state,
     read = role !== "Admin";
+  const shown = state.official ? officialPage(page) : page;
   const stop = (
     <button
       className={control.paused ? "primary" : "stop"}
@@ -827,7 +960,7 @@ function App() {
       {control.paused ? "Retomar" : "Interromper"}
     </button>
   );
-  const current = pages[page];
+  const current = pages[shown];
   return (
     <>
       <aside className={menu ? "shown" : ""}>
@@ -837,7 +970,7 @@ function App() {
             0, 1, 21, 22, 2, 3, 4, 5, 17, 6, 7, 8, 16, 20, 18, 19, 9, 10, 11,
             12, 13, 14, 15,
           ]
-            .filter((i) => !state.official || [0, 1, 10, 14, 15].includes(i))
+            .filter((i) => !state.official || officialPage(i) === i)
             .map((i) => {
               const a = pages[i];
               const Icon = icons[i];
@@ -859,7 +992,7 @@ function App() {
                     </small>
                   )}
                   <button
-                    className={page === i ? "active" : ""}
+                    className={shown === i ? "active" : ""}
                     onClick={() => {
                       if (i === 1) {
                         M(false);
@@ -926,10 +1059,10 @@ function App() {
             </p>
           )}
           {note && <p role="status">{note}</p>}
-          {!state.official && [0, 6, 7, 8, 13].includes(page) && (
+          {!state.official && [0, 6, 7, 8, 13].includes(shown) && (
             <Snapshot shop={shop} />
           )}
-          {page === 0 && (
+          {shown === 0 && (
             <>
               <div className="cards">
                 <section>
@@ -956,7 +1089,12 @@ function App() {
                 </section>
                 <section>
                   <h2>Resultados comerciais</h2>
-                  <p>Pedidos não integrados · receita e margem N/D.</p>
+                  <p>
+                    {state.official
+                      ? (state.commercial?.reason ??
+                        "Pedidos não integrados · receita e margem N/D.")
+                      : "Pedidos não integrados · receita e margem N/D."}
+                  </p>
                   <button onClick={() => nav(10)}>Abrir calculadora</button>
                 </section>
               </div>
@@ -970,7 +1108,7 @@ function App() {
               </section>
             </>
           )}
-          {[6, 7, 8].includes(page) && (
+          {[6, 7, 8].includes(shown) && (
             <>
               <ShopRead state={state} busy={busy} action={action} />
               {shop?.run && (
@@ -984,22 +1122,22 @@ function App() {
               )}
             </>
           )}
-          {[2, 3, 5].includes(page) && (
+          {[2, 3, 5].includes(shown) && (
             <SourcePanel
-              key={page}
+              key={shown}
               api={api}
-              page={page}
+              page={shown}
               paused={control.paused}
               read={read}
             />
           )}
-          {page === 22 && (
+          {shown === 22 && (
             <Desk api={api} paused={control.paused} read={read} />
           )}
-          {page === 21 && (
+          {shown === 21 && (
             <Readiness api={api} paused={control.paused} read={read} />
           )}
-          {page === 20 && (
+          {shown === 20 && (
             <Operations
               api={api}
               paused={control.paused}
@@ -1008,13 +1146,13 @@ function App() {
               read={read}
             />
           )}
-          {page === 19 && (
+          {shown === 19 && (
             <Editor api={api} paused={control.paused} read={read} nav={nav} />
           )}
-          {page === 18 && (
+          {shown === 18 && (
             <Atelier api={api} paused={control.paused} read={read} />
           )}
-          {page === 17 && (
+          {shown === 17 && (
             <Validation
               api={api}
               paused={control.paused}
@@ -1022,23 +1160,23 @@ function App() {
               nav={nav}
             />
           )}
-          {unavailable[page] && (
+          {unavailable[shown] && (
             <section>
-              <h2>{page === 16 ? "Não integrado" : "Sem dados verificados"}</h2>
-              <p>{unavailable[page]}</p>
-              {page === 16 && (
+              <h2>{shown === 16 ? "Não integrado" : "Sem dados verificados"}</h2>
+              <p>{unavailable[shown]}</p>
+              {shown === 16 && (
                 <button onClick={() => nav(20)}>Ver procedimentos</button>
               )}
-              {page === 12 && (
+              {shown === 12 && (
                 <button onClick={() => nav(17)}>Ver validação comercial</button>
               )}
-              {page === 9 && (
+              {shown === 9 && (
                 <button onClick={() => nav(10)}>Abrir calculadora</button>
               )}
             </section>
           )}
-          {page === 10 && <CalculatorPanel />}
-          {page === 11 && (
+          {shown === 10 && <CalculatorPanel />}
+          {shown === 11 && (
             <section>
               <h2>Agenda e execução</h2>
               <p>
@@ -1064,7 +1202,7 @@ function App() {
               )}
             </section>
           )}
-          {page === 13 && (
+          {shown === 13 && (
             <section>
               <h2>Relatório operacional</h2>
               <p>
@@ -1073,8 +1211,8 @@ function App() {
               </p>
             </section>
           )}
-          {page === 14 && <Grid rows={state.logs} label="Auditoria" open={O} />}
-          {page === 15 && (
+          {shown === 14 && <Grid rows={state.logs} label="Auditoria" open={O} />}
+          {shown === 15 && (
             <section>
               <h2>Controles de acesso</h2>
               <p>
