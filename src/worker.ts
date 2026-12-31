@@ -30,6 +30,7 @@ import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
 import { commercialEmpty } from "./production-view.ts";
+import { c7CheckAllowed, runC7Checks } from "./operations/c7-check.ts";
 interface Env
   extends
     Runtime,
@@ -46,6 +47,7 @@ interface Env
   VIEWER_HASH?: string;
   MAX_LEVEL?: string | number;
   FEED_URL?: string;
+  C7_CHECK_ENABLED?: string;
 }
 const json = (v: unknown, status = 200, headers = {}) =>
   Response.json(v, {
@@ -579,6 +581,13 @@ export default {
     }
   },
   async scheduled(_event: ScheduledController, e: Env) {
+    if (c7CheckAllowed(e) && e.DB) {
+      try {
+        await runC7Checks(e);
+      } catch {
+        /* fail soft: parse/network errors stay local */
+      }
+    }
     if (e.AGENT_ENV === "qa" || e.AGENT_ENV === "production") return;
     if (!laboratory(e) || _event.cron !== "15 10 * * *") {
       const { GUBO_TEST_API_KEY, ...runtime } = e;

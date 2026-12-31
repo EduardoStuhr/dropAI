@@ -43,11 +43,14 @@ const tables = [
   "editorial_decisions",
   "procedure_reviews",
   "sku_journal",
+  "suppliers",
+  "supplier_skus",
+  "supplier_checks",
 ];
 
 function migrated() {
   const db = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 16; i++)
+  for (let i = 1; i <= 17; i++)
     db.exec(readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"));
   return db;
 }
@@ -112,18 +115,18 @@ test("8.7 • árvore versionada não contém chave privada nem token de provedo
   }
 });
 
-test("8.8 • backup e restauração locais preservam as 37 tabelas e o controle", () => {
+test("8.8 • backup e restauração locais preservam as 40 tabelas e o controle", () => {
   const src = migrated();
   src.exec(
     "INSERT INTO sessions VALUES('canary-session', 9, 'Admin'); INSERT INTO quota VALUES('canary-quota', 2); INSERT INTO locks VALUES('canary-lock','owner', 11);",
   );
   const dest = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 16; i++)
+  for (let i = 1; i <= 17; i++)
     dest.exec(readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"));
   dest.exec("DELETE FROM sessions; DELETE FROM quota; DELETE FROM locks; DELETE FROM records; DELETE FROM operators; DELETE FROM engine_config;");
+  for (const table of [...tables].reverse()) dest.prepare("DELETE FROM " + table).run();
   for (const table of tables) {
     const rows = src.prepare("SELECT * FROM " + table).all() as Record<string, unknown>[];
-    dest.prepare("DELETE FROM " + table).run();
     if (!rows.length) continue;
     const cols = Object.keys(rows[0]);
     const insert = dest.prepare(
@@ -141,7 +144,7 @@ test("8.8 • backup e restauração locais preservam as 37 tabelas e o controle
       rows.length,
     );
   }
-  assert.equal(tables.length, 37);
+  assert.equal(tables.length, 40);
   assert.equal(
     dest.prepare("SELECT role FROM sessions WHERE hash='canary-session'").get()!.role,
     "Admin",

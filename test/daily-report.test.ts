@@ -63,7 +63,7 @@ test("5.18 • alertas cobrem agenda, prazo, falha, reserva e limite sem enviar 
 
 test("5.16 • leitura D1 local monta o retrato sem ligar cron de produção", () => {
   const db = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 16; i++)
+  for (let i = 1; i <= 17; i++)
     db.exec(readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"));
   db.exec(
     "UPDATE records SET value='{\"paused\":true,\"scheduled\":false,\"level\":1}' WHERE name='control'",

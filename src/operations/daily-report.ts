@@ -29,6 +29,7 @@ export type Snapshot = {
   operators: readonly OperatorSnap[];
   shopProducts: number | null;
   ordersIntegrated: boolean;
+  c7Alerts?: readonly Alert[];
 };
 
 export type Alert = {
@@ -64,6 +65,7 @@ export function dailyReport(snap: Snapshot) {
     push("CATALOGO_VAZIO", "SENTINEL", "Retrato sem produtos. Nenhum total comercial inferido.");
   if (snap.shopProducts === null)
     push("CATALOGO_ND", "SENTINEL", "Catálogo N/D. Sem retrato completo validado.");
+  for (const alert of snap.c7Alerts ?? []) alerts.push(alert);
 
   let overdue = 0,
     failed = 0,
@@ -181,5 +183,43 @@ export function readSnapshot(db: SqlDb, now: number): Snapshot {
     operators,
     shopProducts: active ? shop : null,
     ordersIntegrated: false,
+    c7Alerts: readC7AlertsFromSql(db),
   };
+}
+
+function readC7AlertsFromSql(db: SqlDb): Alert[] {
+  try {
+    const rows = db
+      .prepare(
+        `SELECT s.sku, c.parse_ok, c.in_stock, c.alert
+         FROM supplier_checks c
+         JOIN supplier_skus s ON s.id=c.map_id
+         WHERE c.checked_at=(SELECT max(checked_at) FROM supplier_checks x WHERE x.map_id=c.map_id)`,
+      )
+      .all();
+    const alerts: Alert[] = [];
+    for (const r of rows) {
+      if (Number(r.parse_ok) !== 1)
+        alerts.push({
+          code: "C7_PARSE",
+          actor: "SENTINEL",
+          text: "Falha ao ler a página C7 de " + r.sku + ".",
+        });
+      else if (r.in_stock === 0 || r.in_stock === false)
+        alerts.push({
+          code: "C7_SEM_ESTOQUE",
+          actor: "SENTINEL",
+          text: "C7 sem estoque para " + r.sku + ".",
+        });
+      if (String(r.alert ?? "").split(",").includes("C7_CUSTO_SUBIU"))
+        alerts.push({
+          code: "C7_CUSTO_SUBIU",
+          actor: "APOLLO",
+          text: "Custo C7 de " + r.sku + " subiu mais de 5%. Recalcular margem.",
+        });
+    }
+    return alerts;
+  } catch {
+    return [];
+  }
 }

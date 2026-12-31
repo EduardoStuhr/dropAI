@@ -964,7 +964,7 @@ try {
   await mf.dispose();
 }
 try {
-  await test("D1 • restauração de 37 tabelas em destino temporário", () => {
+  await test("D1 • restauração de 40 tabelas em destino temporário", () => {
     const output = execFileSync(
       "python3",
       [resolve("tools/restore_check.py")],

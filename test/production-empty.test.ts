@@ -38,7 +38,7 @@ test("8.10 • indicadores comerciais de produção são N/D explícito, sem tot
 
 test("8.10 • migrações novas não semeiam catálogo, pedido, demo ou estudo comercial", () => {
   const db = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 16; i++)
+  for (let i = 1; i <= 17; i++)
     db.exec(readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"));
   for (const table of [
     "shop_runs",
@@ -51,8 +51,11 @@ test("8.10 • migrações novas não semeiam catálogo, pedido, demo ou estudo 
     "demo_rejections",
     "product_decisions",
     "sku_journal",
+    "supplier_checks",
   ])
     assert.equal(db.prepare("SELECT count(*) n FROM " + table).get()!.n, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM suppliers").get()!.n, 1);
+  assert.equal(db.prepare("SELECT count(*) n FROM supplier_skus").get()!.n, 3);
   assert.equal(
     db.prepare("SELECT count(*) n FROM records WHERE name LIKE 'study/%'").get()!
       .n,
