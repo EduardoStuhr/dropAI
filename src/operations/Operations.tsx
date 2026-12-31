@@ -163,6 +163,63 @@ export function Operations({
             ))}
           </section>
         )}
+        {state?.logistics && (
+          <section aria-label="Painel logístico QA">
+            <h2>Logística C7 · QA</h2>
+            <p>
+              Simulação. Pedidos reais · N/D. Postagem em até{" "}
+              {state.logistics.dispatchSlaBusinessDays} dias úteis. Rastreio vira
+              rascunho de fulfillment sem escrita na Shopify e sem aviso ao
+              cliente. Compra, pagamento e mensagens continuam bloqueados.
+            </p>
+            <h3>Transportadora por destino</h3>
+            {state.logistics.carriers.map((c: Row) => (
+              <div key={c.uf + String(c.quoteKey)}>
+                <b>
+                  {c.uf}
+                  {c.quoteKey ? " · " + c.quoteKey : ""}
+                </b>
+                <small>
+                  {c.status}
+                  {c.chosen
+                    ? " · " + c.chosen.carrier + " R$ " + ((Number(c.chosen.cents) / 100).toFixed(2).replace(".", ","))
+                    : ""}
+                  {c.chargedCents !== null
+                    ? " · frete cobrado R$ " + ((Number(c.chargedCents) / 100).toFixed(2).replace(".", ","))
+                    : ""}
+                  {c.freightMarginCents !== null
+                    ? " · diferença R$ " + ((Number(c.freightMarginCents) / 100).toFixed(2).replace(".", ","))
+                    : ""}
+                </small>
+              </div>
+            ))}
+            <h3>Custo no fornecedor (1 unidade, sem frete)</h3>
+            {state.logistics.costs.map((c: Row) => (
+              <div key={c.sku}>
+                <b>{c.sku}</b>
+                <small>
+                  Produto R$ {((Number(c.productCents) / 100).toFixed(2).replace(".", ","))} · NF 4% R$ {((Number(c.nfCents) / 100).toFixed(2).replace(".", ","))} ·
+                  embalagem R$ {((Number(c.packCents) / 100).toFixed(2).replace(".", ","))} · frete cotado no C7
+                </small>
+              </div>
+            ))}
+            <h3>Trocas e devoluções</h3>
+            {state.logistics.returns.map((r: Row) => (
+              <div key={r.reason}>
+                <b>
+                  {r.reason} · {r.owner}
+                </b>
+                <small>{r.customerRight}</small>
+                <p>{r.c7Path}</p>
+              </div>
+            ))}
+            <ul>
+              {state.logistics.rules.map((rule: string) => (
+                <li key={rule}>{rule}</li>
+              ))}
+            </ul>
+          </section>
+        )}
         {blocked &&
           (state?.orderRead?.configured || state?.gubo?.configured) && (
             <p role="status">

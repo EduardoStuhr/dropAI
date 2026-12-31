@@ -2,7 +2,8 @@ import { guboRead, guboStatus } from "./gubo.ts";
 import { flowStatus, guboFlow, type FlowBindings } from "./gubo-flow.ts";
 import { exercise } from "./exercise.ts";
 import { titanC7Board } from "./c7-order.ts";
-import { C7_MAP_SQL, mapFromRow } from "./c7-catalog.ts";
+import { logisticsBoard } from "./logistics.ts";
+import { C7_MAP_SQL, c7LaunchMaps, mapFromRow } from "./c7-catalog.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
 import { live, type Store } from "../sources/registry.ts";
@@ -50,6 +51,14 @@ export async function operations(
       } catch {
         titanC7 = [];
       }
+      let logistics: ReturnType<typeof logisticsBoard> | null = null;
+      try {
+        logistics = logisticsBoard(
+          (await stmt(C7_MAP_SQL).all<Row>()).results.map(mapFromRow),
+        );
+      } catch {
+        logistics = logisticsBoard(c7LaunchMaps);
+      }
       return reply({
         edition,
         orders: null,
@@ -64,6 +73,7 @@ export async function operations(
           automatic: false,
         },
         titanC7,
+        logistics,
         steps: Object.entries(procedures).map(([stage, s]) => {
           const history = all.filter((r) => r.stage === stage).slice(0, 5);
           return {
