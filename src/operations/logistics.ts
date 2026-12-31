@@ -70,10 +70,22 @@ export const observedQuotes: Record<string, readonly Quote[]> = {
   "SALVADOR-40020-000": [],
 };
 
+export const CARRIER_RULE =
+  "Escolher sempre a opção mais barata entre as cotações disponíveis no C7 (geralmente Loggi ou Jadlog).";
+
+export type CurrentQuote = {
+  carrier: string;
+  cents: number;
+  transitDays: number | null;
+  observedFor: string;
+};
+
 export type Destination = {
   uf: string;
   postalCode?: string | null;
   quoteKey?: string | null;
+  // Cotações atuais que o TITAN leu no checkout C7 para este pedido.
+  currentQuotes?: readonly CurrentQuote[];
 };
 
 export type CarrierDecision = {
@@ -81,8 +93,8 @@ export type CarrierDecision = {
   zone: Zone | null;
   chargedCents: number | null;
   promisedMaxDays: number | null;
-  quotes: readonly Quote[];
-  chosen: Quote | null;
+  quotes: readonly CurrentQuote[];
+  chosen: CurrentQuote | null;
   freightMarginCents: number | null;
   status:
     | "UF_INVALIDA"
@@ -115,13 +127,14 @@ export function chooseCarrier(dest: Destination): CarrierDecision {
     chargedCents: policy.chargedCents,
     promisedMaxDays: policy.maxDays,
   };
-  if (quotes && quotes.length === 0)
+  const selected = dest.currentQuotes ?? quotes;
+  if (selected && selected.length === 0)
     return { ...common, quotes: [], chosen: null, freightMarginCents: null, status: "SEM_TRANSPORTADORA" };
-  if (!quotes)
+  if (!selected)
     return { ...common, quotes: [], chosen: null, freightMarginCents: null, status: "COTAR_NO_C7" };
-  const within = quotes.filter((q) => q.transitDays === null || q.transitDays <= policy.maxDays);
-  const pool = within.length ? within : quotes;
-  const chosen = [...pool].sort((a, b) => a.cents - b.cents)[0];
+  if (!selected.every(validQuote))
+    return { ...common, quotes: [], chosen: null, freightMarginCents: null, status: "COTAR_NO_C7" };
+  const chosen = cheapestQuote(selected)!;
   const freightMarginCents = policy.chargedCents - chosen.cents;
   const status =
     chosen.transitDays !== null && chosen.transitDays > policy.maxDays
@@ -129,10 +142,78 @@ export function chooseCarrier(dest: Destination): CarrierDecision {
       : freightMarginCents < 0
         ? "ESCOLHIDO_COM_PREJUIZO_NO_FRETE"
         : "ESCOLHIDO";
-  return { ...common, quotes, chosen, freightMarginCents, status };
+  return { ...common, quotes: selected, chosen, freightMarginCents, status };
+}
+
+function validQuote(q: CurrentQuote): boolean {
+  return !!(
+    q && typeof q.carrier === "string" && q.carrier.trim().length > 0 && q.carrier.length <= 60 &&
+    Number.isSafeInteger(q.cents) && q.cents >= 0 &&
+    (q.transitDays === null || (Number.isSafeInteger(q.transitDays) && q.transitDays >= 0))
+  );
+}
+
+export function cheapestQuote<T extends { cents: number }>(quotes: readonly T[]): T | null {
+  let best: T | null = null;
+  for (const q of quotes) if (best === null || q.cents < best.cents) best = q;
+  return best;
+}
+
+// CEP sem transportadora: o TITAN primeiro tenta outra transportadora ou serviço no C7.
+// Somente uma segunda cotação concluída sem nenhuma opção leva a cancelamento.
+export type AlternativeAttempt =
+  | { result: "not_attempted" }
+  | { result: "error" }
+  | { result: "completed"; options: readonly CurrentQuote[] };
+
+export function noCarrierPlan(
+  capturedCents: number,
+  attempt: AlternativeAttempt = { result: "not_attempted" },
+) {
+  const base = {
+    owner: "TITAN" as const,
+    chosen: null as CurrentQuote | null,
+    refund: null as null | {
+      amountCents: number;
+      includesShipping: true;
+      status: "AGUARDANDO_APROVACAO_HUMANA";
+      gatewayCall: false;
+    },
+    cancelExecuted: false as const,
+    gatewayCall: false as const,
+    customerMessageSent: false as const,
+  };
+  if (!Number.isSafeInteger(capturedCents) || capturedCents < 1)
+    return { ...base, status: "VALOR_INVALIDO" as const, next: "Conferir o valor pago pelo cliente." };
+  if (attempt.result !== "completed" || !Array.isArray(attempt.options) || !attempt.options.every(validQuote))
+    return {
+      ...base,
+      status: "COTAR_ALTERNATIVA_NO_C7" as const,
+      next: "TITAN cota outra transportadora ou outro serviço no C7 para o mesmo CEP. Não cancelar antes disso.",
+    };
+  const chosen = cheapestQuote(attempt.options);
+  if (chosen)
+    return {
+      ...base,
+      chosen,
+      status: "ALTERNATIVA_ESCOLHIDA" as const,
+      next: "Usar a opção alternativa mais barata encontrada no C7.",
+    };
+  return {
+    ...base,
+    status: "CANCELAR_E_REEMBOLSAR_INTEGRAL" as const,
+    next: "Nenhuma opção de envio no C7. Preparar cancelamento e reembolso integral (produto e frete), que depende de autorização humana.",
+    refund: {
+      amountCents: capturedCents,
+      includesShipping: true as const,
+      status: "AGUARDANDO_APROVACAO_HUMANA" as const,
+      gatewayCall: false as const,
+    },
+  };
 }
 
 // ---------- Custo do pedido no fornecedor ----------
+
 
 export type OrderCost = {
   sku: string;
@@ -525,17 +606,27 @@ export function logisticsBoard(maps: readonly C7Map[]) {
     orders: null,
     dispatchSlaBusinessDays: DISPATCH_SLA_BUSINESS_DAYS,
     zones: zonePolicy,
-    carriers: examples.map((d) => ({ uf: d.uf, quoteKey: d.quoteKey ?? d.postalCode ?? null, ...chooseCarrier(d) })),
+    carriers: examples.map((d) => {
+      const decision = chooseCarrier(d);
+      return {
+        uf: d.uf,
+        quoteKey: d.quoteKey ?? d.postalCode ?? null,
+        ...decision,
+        noCarrierNext: decision.status === "SEM_TRANSPORTADORA" ? noCarrierPlan(1).next : null,
+      };
+    }),
     costs: maps.filter((m) => m.active).map((m) => orderSupplierCost(m.sku, 1, null, maps)),
     returns: (["arrependimento", "defeito", "produto_errado", "avaria_transporte"] as ReturnReason[]).map((r) => returnPlan(r, r === "arrependimento" ? 5 : 20)),
     rules: [
       "Postagem em até 2 dias úteis após pagamento.",
       "Sul/Sudeste/Centro-Oeste: frete cobrado R$ 27,50, 5 a 10 dias úteis após envio.",
       "Norte/Nordeste: frete cobrado R$ 35,00, 7 a 21 dias úteis após envio.",
-      "Escolher a transportadora mais barata cotada no C7 que cumpra o prazo; sem cotação, TITAN cota antes de comprar.",
+      CARRIER_RULE,
+      "Sem cotação para o destino, TITAN cota no C7 antes de comprar.",
+      "CEP sem transportadora: TITAN tenta outra transportadora ou serviço no C7. Só se nenhuma funcionar, cancela e prepara reembolso integral, sujeito a autorização humana.",
       "NF de 4% sempre somada; embalagem R$ 1,50 por pedido.",
-      "Rastreio do C7 vira rascunho de fulfillment Shopify com notifyCustomer=false; escrita bloqueada.",
-      "Nenhuma mensagem ao cliente ou ao fornecedor sai automaticamente.",
+      "Quando o C7 informar o rastreio, registrar o fulfillment na Shopify e enviar o e-mail de envio da Shopify ao cliente (notifyCustomer=true). Habilitado apenas no QA; produção desligada.",
+      "As demais mensagens ao cliente e as mensagens ao fornecedor não saem automaticamente.",
     ],
   };
 }

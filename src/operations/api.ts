@@ -1,7 +1,12 @@
+import {
+  fulfillmentPolicy,
+  receiveC7Tracking,
+  simulateQaFulfillment,
+} from "./shopify-fulfillment.ts";
 import { guboRead, guboStatus } from "./gubo.ts";
 import { flowStatus, guboFlow, type FlowBindings } from "./gubo-flow.ts";
 import { exercise } from "./exercise.ts";
-import { titanC7Board } from "./c7-order.ts";
+import { TITAN_C7_ACTOR, titanC7Board } from "./c7-order.ts";
 import { logisticsBoard } from "./logistics.ts";
 import { C7_MAP_SQL, c7LaunchMaps, mapFromRow } from "./c7-catalog.ts";
 import type { Row } from "../core.ts";
@@ -31,6 +36,39 @@ export async function operations(
   if (b?.op === "guboFlow") return guboFlow(e, b, owner, send);
   if (b?.op === "guboRead") return guboRead(e, b, owner, send);
   if (b?.op === "readOrders") return orderRead(e, b, owner, send);
+  if (b?.op === "logisticsSimulateFulfillment") {
+    if (Object.keys(b).some((k) => !["op", "trackingCode", "carrier"].includes(k)))
+      return reply({ error: "Simulação inválida." }, 400);
+    if (!(await repo(e).limit("logistics-sim/" + Math.floor(Date.now() / 60000), 20)))
+      return reply({ error: "Limite de simulações por minuto atingido." }, 429);
+    const result = await simulateQaFulfillment(e, {
+      ...("trackingCode" in b ? { trackingCode: b.trackingCode } : {}),
+      ...("carrier" in b ? { carrier: b.carrier } : {}),
+    });
+    return reply(result, result.ok ? 200 : 422);
+  }
+  if (b?.op === "logisticsTracking") {
+    if (
+      Object.keys(b).some((k) => !["op", "actor", "orderId", "trackingCode", "carrier"].includes(k)) ||
+      b.actor !== TITAN_C7_ACTOR
+    )
+      return reply({ error: "Rastreio deve ser registrado pelo TITAN." }, 400);
+    if (!(await repo(e).limit("logistics-live/" + Math.floor(Date.now() / 60000), 20)))
+      return reply({ error: "Limite de registros de rastreio por minuto atingido." }, 429);
+    try {
+      const control = await repo(e).get("control");
+      if (!control || control.paused !== false)
+        return reply({ error: "Registro real de rastreio bloqueado: sistema pausado." }, 409);
+    } catch {
+      return reply({ error: "Controle do sistema indisponível." }, 409);
+    }
+    const result = await receiveC7Tracking(
+      e,
+      { orderId: b.orderId, trackingCode: b.trackingCode, carrier: b.carrier },
+      send,
+    );
+    return reply(result, result.ok ? 200 : 422);
+  }
   const { stmt, limit } = repo(e);
   try {
     if (!b) {
@@ -51,14 +89,24 @@ export async function operations(
       } catch {
         titanC7 = [];
       }
-      let logistics: ReturnType<typeof logisticsBoard> | null = null;
+      let baseLogistics: ReturnType<typeof logisticsBoard>;
       try {
-        logistics = logisticsBoard(
+        baseLogistics = logisticsBoard(
           (await stmt(C7_MAP_SQL).all<Row>()).results.map(mapFromRow),
         );
       } catch {
-        logistics = logisticsBoard(c7LaunchMaps);
+        baseLogistics = logisticsBoard(c7LaunchMaps);
       }
+      const fulfillment = fulfillmentPolicy(e);
+      const logistics = {
+        ...baseLogistics,
+        gates: {
+          ...baseLogistics.gates,
+          shopifyFulfillmentWrite: fulfillment.enabled,
+          customerNotify: fulfillment.enabled,
+        },
+        fulfillment,
+      };
       return reply({
         edition,
         orders: null,
