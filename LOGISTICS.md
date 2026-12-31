@@ -35,10 +35,24 @@ Logística habilitada somente no QA. Não compra no C7, não envia mensagem ao f
 - O aplicativo do Worker DROP-AI é separado e foi configurado para leitura (`read_products`, `read_inventory`, `read_locations`). Para o Worker gravar rastreio na loja real, é necessário um aplicativo dedicado com `read_orders`, `read_merchant_managed_fulfillment_orders` e `write_merchant_managed_fulfillment_orders` (pedidos gerenciados pela própria loja). Pedidos atribuídos a outro app ou a terceiro exigiriam `write_assigned_fulfillment_orders` ou `write_third_party_fulfillment_orders`.
 - As credenciais entram como segredos do Worker QA em `SHOP_FULFILLMENT_CLIENT_ID` e `SHOP_FULFILLMENT_CLIENT_SECRET`. Elas não foram criadas nem instaladas nesta entrega. Não é preciso alterar o aplicativo de leitura do catálogo.
 
+## 4.6 · Pagamento ao C7 feito pelo titular (31/12/2026 15:07)
+
+O TITAN **nunca** paga o C7. O Eduardo paga cada pedido C7. Esta decisão substitui a atribuição anterior da compra e do pagamento ao TITAN.
+
+- `src/operations/c7-payment-request.ts` monta o e-mail "Pagar pedido C7" somente para `eduardostuhr22@gmail.com`: número do pedido Shopify, nome do cliente e endereço completo, produtos com SKU e quantidade, link de cada produto no C7, transportadora mais barata e frete cotado, custo total (produtos + NF 4% + embalagem R$ 1,50 por pedido + frete), prazo de postagem de 2 dias úteis após o pagamento do cliente (descontando fins de semana e feriados nacionais fixos e Sexta-feira Santa) e lembrete para solicitar a NF.
+- O e-mail entra na mesma tabela `agent_outbox` da fase 5, com `kind=pagar_pedido_c7`, e usa `deliverOutbox`. Sem configuração de e-mail, fica `bloqueado_configuracao` e sai na próxima entrega da caixa de saída depois que o envio for configurado. Um pedido gera um único e-mail.
+- A chamada é `POST /api/procedures` com `op=c7PaymentEmail` e `request`, exclusiva do titular no QA. Ainda não há webhook que receba pedidos reais da Shopify automaticamente.
+- Sem transportadora ou sem cotação, nenhum e-mail de pagamento é criado; vale a regra de cotar alternativa antes.
+- Depois de pagar, o titular registra o pagamento no painel (`op=c7PaymentPaid`, `by=TITULAR`), ou o TITAN registra com `by=TITAN` quando o titular informar o pedido C7 ou o rastreio. Ao informar o rastreio, o fluxo chama o fulfillment Shopify existente, com as mesmas travas: Shopify simulada no QA enquanto não houver credencial dedicada.
+- Se o pagamento for registrado antes do envio do e-mail, o e-mail pendente é cancelado.
+- O endereço do cliente fica somente no corpo do e-mail em `agent_outbox`. O registro do pedido em `records` não copia nome nem endereço.
+- O painel permite ver um exemplo e guardar uma amostra. A amostra entra como `amostra_sem_envio` e nunca é enviada.
+- Pagamento pelo sistema permanece desligado de forma permanente: `C7_PAYMENT_BY_SYSTEM=false`, `gates.payment=false`, e não existe código que pague ou faça checkout no C7. Produção recusa todas as operações deste fluxo.
+
 ## O que não está provado
 
 Webhook Shopify, pedido real, compra real no C7, escrita de fulfillment, rastreio real, entrega física e reembolso real.
 
 ## Dependências do titular
 
-Pagamento ao fornecedor (4.6), credencial dedicada para o Worker gravar fulfillment na loja real, liberação futura em produção e o teste completo até a entrega física (4.16).
+O titular paga cada pedido C7 (4.6). Continuam pendentes: credencial dedicada para o Worker gravar fulfillment na loja real, liberação futura em produção e o teste completo até a entrega física (4.16).
