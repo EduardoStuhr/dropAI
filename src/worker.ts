@@ -29,6 +29,7 @@ import { agents, type Row } from "./core.ts";
 import { shopRows, shopStatus } from "./shop-store.ts";
 import { verifyWebhook, type Kind } from "./shopify.ts";
 import { enabled, qa, type Runtime } from "./agents/runtime.ts";
+import { commercialEmpty } from "./production-view.ts";
 interface Env
   extends
     Runtime,
@@ -406,6 +407,7 @@ async function route(r: Request, e: Env) {
       events,
       usage,
       busy: !!lock,
+      commercial: official ? commercialEmpty() : undefined,
       level: maxLevel(e),
       connected: sync.allowed,
       feed: lab && !!e.FEED_URL,
