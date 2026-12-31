@@ -140,6 +140,29 @@ export function Operations({
           Revisão privada de procedimentos. Sem simulação, envio, alteração de
           estoque ou movimentação financeira.
         </small>
+        {Array.isArray(state?.titanC7) && state.titanC7.length > 0 && (
+          <section aria-label="Tarefas TITAN de compra C7">
+            <h2>TITAN · compra C7</h2>
+            <p>
+              A compra no C7 e o pedido de nota fiscal de 4% pertencem ao TITAN.
+              Encaminhamento, pagamento e escrita no fornecedor continuam
+              bloqueados. Sem checkout automático.
+            </p>
+            {state.titanC7.map((task: Row) => (
+              <div key={task.sku}>
+                <b>
+                  {task.actor} · {task.title}
+                </b>
+                <small>
+                  {task.status} · NF R${" "}
+                  {(Number(task.nfCents) / 100).toFixed(2).replace(".", ",")} por
+                  item · {task.nfStep}
+                </small>
+                <p>{(task.steps as string[]).join(" · ")}</p>
+              </div>
+            ))}
+          </section>
+        )}
         {blocked &&
           (state?.orderRead?.configured || state?.gubo?.configured) && (
             <p role="status">

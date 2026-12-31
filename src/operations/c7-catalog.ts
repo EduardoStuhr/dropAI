@@ -100,8 +100,12 @@ export function resolveC7Map(
   return hit ?? null;
 }
 
-export function nfCents(costCents: number, nfBps: number, includeNf: boolean) {
-  if (!includeNf) return 0;
+export function nfCents(
+  costCents: number,
+  nfBps: number,
+  includeNf: boolean = true,
+) {
+  if (includeNf === false) return 0;
   return Math.round((costCents * nfBps) / 10000);
 }
 

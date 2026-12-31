@@ -1,5 +1,5 @@
 // QA-only manual purchase instruction for C7. Never calls Gubo or C7 checkout.
-import { resolveC7Map, type C7Map } from "./c7-catalog.ts";
+import { nfCents, resolveC7Map, type C7Map } from "./c7-catalog.ts";
 import { gates } from "./order-pipeline.ts";
 
 export type Shipping = {
@@ -14,7 +14,33 @@ export type Shipping = {
   phone: string | null;
 };
 
+export const TITAN_C7_ACTOR = "TITAN" as const;
+export const titanC7Steps = [
+  "Validar endereço de entrega",
+  "Validar produto e fornecedor C7",
+  "Solicitar nota fiscal de 4% no pedido C7",
+  "Compra e pagamento no C7 permanecem bloqueados",
+] as const;
+
+export type TitanC7Task = {
+  actor: typeof TITAN_C7_ACTOR;
+  owner: typeof TITAN_C7_ACTOR;
+  title: string;
+  sku: string;
+  shopProductId: string;
+  nfCents: number;
+  steps: typeof titanC7Steps;
+  nfStep: "Solicitar nota fiscal de 4% no pedido C7";
+  status: "Bloqueado";
+  dispatchEligible: false;
+  paymentEligible: false;
+  production: false;
+  supplierWrite: false;
+};
+
 export type ManualPurchase = {
+  actor: typeof TITAN_C7_ACTOR;
+  owner: typeof TITAN_C7_ACTOR;
   supplier: "C7 Drop";
   mode: "manual";
   url: string;
@@ -24,11 +50,17 @@ export type ManualPurchase = {
   shipping: Shipping;
   packCents: number;
   costCents: number;
-  nfOptional: boolean;
+  nfBps: number;
+  nfCents: number;
+  totalCents: number;
+  nfOptional: false;
+  nfInstruction: string;
+  steps: typeof titanC7Steps;
   gubo: false;
   dispatchEligible: false;
   paymentEligible: false;
   production: false;
+  supplierWrite: false;
 };
 
 const ufOk = (v: string) => /^[A-Z]{2}$/.test(v);
@@ -71,9 +103,13 @@ export function manualPurchaseInstruction(
     return { ok: false, error: "QUANTIDADE_INVALIDA" };
   const shipping = inspectShipping(shippingRaw);
   if ("error" in shipping) return { ok: false, error: shipping.error };
+  const itemNf = nfCents(map.costCents, map.nfBps);
+  const nfLabel = (itemNf / 100).toFixed(2).replace(".", ",");
   return {
     ok: true,
     instruction: {
+      actor: TITAN_C7_ACTOR,
+      owner: TITAN_C7_ACTOR,
       supplier: "C7 Drop",
       mode: "manual",
       url: map.supplierUrl,
@@ -83,11 +119,84 @@ export function manualPurchaseInstruction(
       shipping,
       packCents: map.packCents,
       costCents: map.costCents,
-      nfOptional: map.nfOptional,
+      nfBps: map.nfBps,
+      nfCents: itemNf,
+      totalCents: (map.costCents + itemNf) * quantity + map.packCents,
+      nfOptional: false,
+      nfInstruction:
+        "TITAN solicita nota fiscal no pedido C7. NF obrigatória: +4% do valor do produto (R$ " +
+        nfLabel +
+        " por item).",
+      steps: titanC7Steps,
       gubo: false,
       dispatchEligible: false,
       paymentEligible: false,
       production: false,
+      supplierWrite: false,
     },
   };
+}
+
+export function titanC7Task(map: C7Map): TitanC7Task {
+  return {
+    actor: TITAN_C7_ACTOR,
+    owner: TITAN_C7_ACTOR,
+    title: "Compra C7 · " + map.sku,
+    sku: map.sku,
+    shopProductId: map.shopProductId,
+    nfCents: nfCents(map.costCents, map.nfBps),
+    steps: titanC7Steps,
+    nfStep: "Solicitar nota fiscal de 4% no pedido C7",
+    status: "Bloqueado",
+    dispatchEligible: false,
+    paymentEligible: false,
+    production: false,
+    supplierWrite: false,
+  };
+}
+
+export function titanC7Board(maps: readonly C7Map[] = []): TitanC7Task[] {
+  return maps.filter((m) => m.active).map(titanC7Task);
+}
+
+export function titanC7Log(instruction: ManualPurchase) {
+  return {
+    actor: TITAN_C7_ACTOR,
+    task: "Compra C7 · " + instruction.sku,
+    status: "Bloqueado",
+    result: {
+      owner: TITAN_C7_ACTOR,
+      sku: instruction.sku,
+      quantity: instruction.quantity,
+      url: instruction.url,
+      nfCents: instruction.nfCents,
+      nfStep: titanC7Steps[2],
+      dispatchEligible: false,
+      paymentEligible: false,
+      production: false,
+      supplierWrite: false,
+    },
+  };
+}
+
+export async function recordTitanC7(
+  db: D1Database,
+  instruction: ManualPurchase,
+) {
+  const row = titanC7Log(instruction);
+  await db
+    .prepare(
+      "INSERT INTO activity(actor,task,status,result,sources,calls,tokens) VALUES(?,?,?,?,?,?,?)",
+    )
+    .bind(
+      row.actor,
+      row.task,
+      row.status,
+      JSON.stringify(row.result),
+      "[]",
+      0,
+      0,
+    )
+    .run();
+  return row;
 }

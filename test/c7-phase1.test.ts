@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
   c7LaunchMaps,
+  nfCents,
   readC7Maps,
   resolveC7Map,
 } from "../src/operations/c7-catalog.ts";
@@ -15,7 +16,12 @@ import {
   observeC7,
   runC7Checks,
 } from "../src/operations/c7-check.ts";
-import { manualPurchaseInstruction } from "../src/operations/c7-order.ts";
+import {
+  manualPurchaseInstruction,
+  recordTitanC7,
+  titanC7Board,
+  titanC7Log,
+} from "../src/operations/c7-order.ts";
 import {
   c7Catalog,
   createPipeline,
@@ -140,7 +146,7 @@ test("1.9 • migração 0017 cadastra C7 e o vínculo Shopify ↔ URL/custo/emb
   db.close();
 });
 
-test("1.9 • pipeline QA resolve os três produtos para compra manual C7, sem Gubo", () => {
+test("1.9 • pipeline QA resolve os três produtos para compra manual C7, sem Gubo", async () => {
   const pipe = createPipeline(c7Catalog());
   for (const map of c7LaunchMaps) {
     const row = pipe.apply({
@@ -157,36 +163,78 @@ test("1.9 • pipeline QA resolve os três produtos para compra manual C7, sem G
     }).order!;
     assert.equal(row.stage, "simulation_ready");
     assert.equal(row.dispatchEligible, false);
+    assert.equal(row.owner, "TITAN");
     const resolved = resolveOrderSupplier(map.sku);
     assert.equal(resolved.supplier, "C7 Drop");
     assert.equal(resolved.mode, "manual");
     assert.equal(resolved.url, map.supplierUrl);
     assert.equal(resolved.gubo, false);
+    assert.equal(resolved.actor, "TITAN");
+    assert.equal(resolved.owner, "TITAN");
     const buy = manualPurchaseInstruction(map.shopProductId, 2, shipping);
     assert.equal(buy.ok, true);
     if (buy.ok) {
+      const itemNf = nfCents(map.costCents, map.nfBps);
       assert.equal(buy.instruction.url, map.supplierUrl);
       assert.equal(buy.instruction.quantity, 2);
       assert.equal(buy.instruction.shipping.postalCode, "01310100");
+      assert.equal(buy.instruction.nfBps, 400);
+      assert.equal(buy.instruction.nfCents, itemNf);
+      assert.equal(
+        buy.instruction.totalCents,
+        (map.costCents + itemNf) * 2 + map.packCents,
+      );
+      assert.match(buy.instruction.nfInstruction, /nota fiscal/i);
+      assert.equal(buy.instruction.actor, "TITAN");
+      assert.equal(buy.instruction.owner, "TITAN");
+      assert.ok(
+        buy.instruction.steps.includes(
+          "Solicitar nota fiscal de 4% no pedido C7",
+        ),
+      );
       assert.equal(buy.instruction.gubo, false);
       assert.equal(buy.instruction.production, false);
+      assert.equal(buy.instruction.supplierWrite, false);
+      const log = titanC7Log(buy.instruction);
+      assert.equal(log.actor, "TITAN");
+      assert.match(log.task, /Compra C7/);
     }
   }
   assert.equal(resolveC7Map("SKU-QA-1"), null);
   assert.equal(gates.production, false);
   assert.equal(manualPurchaseInstruction("SKU-QA-1", 1, shipping).ok, false);
+  const board = titanC7Board(c7LaunchMaps);
+  assert.equal(board.length, 3);
+  assert.ok(board.every((t) => t.actor === "TITAN" && t.status === "Bloqueado"));
+  const db = migrated();
+  const buy = manualPurchaseInstruction(c7LaunchMaps[0].sku, 1, shipping);
+  assert.equal(buy.ok, true);
+  if (buy.ok) await recordTitanC7(d1(db) as unknown as D1Database, buy.instruction);
+  assert.equal(
+    db.prepare("SELECT actor FROM activity WHERE task LIKE 'Compra C7%'").get()!
+      .actor,
+    "TITAN",
+  );
+  db.close();
 });
 
-test("1.9 • APOLLO usa custo C7, embalagem R$1,50 e NF opcional de 4%", () => {
-  const map = c7LaunchMaps[0];
-  const base = apolloFromC7(map, extras).result!;
-  assert.equal(base.acquisitionCents, 3500);
-  assert.equal(base.packCents, 150);
-  assert.equal(base.salePriceCents, 6599);
-  assert.equal(base.landedCents, 3500 + 0 + 150);
-  const withNf = apolloFromC7(map, { ...extras, includeNf: true }).result!;
-  assert.equal(withNf.acquisitionCents, 3500 + 140);
-  assert.equal(withNf.commercial, false);
+test("1.9 • APOLLO usa custo C7, embalagem R$1,50 e NF de 4% por padrão", () => {
+  const expectedNf = [140, 144, 120];
+  for (const [i, map] of c7LaunchMaps.entries()) {
+    assert.equal(nfCents(map.costCents, map.nfBps), expectedNf[i]);
+    assert.equal(nfCents(map.costCents, map.nfBps, false), 0);
+    const priced = apolloFromC7(map, extras).result!;
+    assert.equal(priced.acquisitionCents, map.costCents + expectedNf[i]);
+    assert.equal(priced.packCents, 150);
+    assert.equal(priced.salePriceCents, map.salePriceCents);
+    assert.equal(priced.landedCents, map.costCents + expectedNf[i] + 150);
+    assert.equal(priced.commercial, false);
+  }
+  const withoutNf = apolloFromC7(c7LaunchMaps[0], {
+    ...extras,
+    includeNf: false,
+  }).result!;
+  assert.equal(withoutNf.acquisitionCents, 3500);
 });
 
 test("1.10 • parser JSON falha macio com lixo, campos hostis e objeto incompleto", () => {
