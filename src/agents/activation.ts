@@ -363,6 +363,11 @@ export async function executeApproved(
   } catch {
     payload = {};
   }
+  if (row.action === "comprar_fornecedor")
+    return {
+      executed: false as const,
+      reason: "O sistema nunca paga o fornecedor. O titular paga cada pedido C7.",
+    };
   if (row.actor === "MERCURY" && row.action === "escrever_shopify") {
     const sku = String(payload.sku ?? "");
     const map = c7LaunchMaps.find((m) => m.sku === sku);

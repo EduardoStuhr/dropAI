@@ -1,3 +1,4 @@
+import { C7PaymentPanel } from "./C7PaymentPanel";
 import { useState } from "react";
 import type { Row } from "../core";
 
@@ -64,6 +65,7 @@ export function LogisticsDecisionPanel({
         Simular recebimento de rastreio
       </button>
       {error && <p role="alert">{error}</p>}
+      <C7PaymentPanel api={api} read={read} />
     </div>
   );
 }
