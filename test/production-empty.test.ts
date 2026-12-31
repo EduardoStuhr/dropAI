@@ -38,7 +38,7 @@ test("8.10 • indicadores comerciais de produção são N/D explícito, sem tot
 
 test("8.10 • migrações novas não semeiam catálogo, pedido, demo ou estudo comercial", () => {
   const db = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 17; i++)
+  for (let i = 1; i <= 18; i++)
     db.exec(readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"));
   for (const table of [
     "shop_runs",

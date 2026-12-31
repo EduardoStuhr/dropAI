@@ -61,7 +61,7 @@ INSERT OR IGNORE INTO supplier_skus(
 ),
 (
  'c7-15746292908244','c7-drop','15746292908244',NULL,'LUM-2229-0787',
- 'Luminária de Mesa LED com Grampo, Regulável 360°, para Leitura',4699,
+ 'Luminária de Mesa LED com Grampo, Regulável 360°, para Leitura',4990,
  'https://www.c7drop.com.br/produto/luminaria-de-mesa-led-grampo-regulavel-360-p-leitura',
  3000,150,1,400,1
 );

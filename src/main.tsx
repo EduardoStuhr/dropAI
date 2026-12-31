@@ -56,6 +56,7 @@ import {
   unitEconomics,
   type Regime,
 } from "./unit-economics";
+import { ApolloFinancePanel } from "./ApolloFinancePanel";
 const pages = [
   "Visão geral",
   "Central de agentes",
@@ -370,7 +371,7 @@ const stamp = (ms: number) =>
     ? new Date(ms).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) +
       " BRT"
     : "N/D";
-function CalculatorPanel() {
+function CalculatorPanel({ official }: { official: boolean }) {
   const [values, set] = use<Record<string, string>>({});
   const volume = /^\d+$/.test(values.volume || "")
     ? Number(values.volume)
@@ -446,6 +447,7 @@ function CalculatorPanel() {
         )}
       </section>
       <UnitSkuPanel />
+      <ApolloFinancePanel official={official} />
     </>
   );
 }
@@ -1175,7 +1177,7 @@ function App() {
               )}
             </section>
           )}
-          {shown === 10 && <CalculatorPanel />}
+          {shown === 10 && <CalculatorPanel official={!!state.official} />}
           {shown === 11 && (
             <section>
               <h2>Agenda e execução</h2>

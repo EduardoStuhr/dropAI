@@ -61,7 +61,7 @@ const payloadBySlug: Record<string, unknown> = {
 
 function migrated() {
   const db = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 17; i++)
+  for (let i = 1; i <= 18; i++)
     db.exec(readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"));
   return db;
 }
