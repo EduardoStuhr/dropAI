@@ -1,3 +1,4 @@
+import { c7PaymentApi, c7PaymentList, type C7PaymentEnv as PaymentEnv } from "./c7-payment-request.ts";
 import {
   fulfillmentPolicy,
   liveFulfillmentConfigured,
@@ -112,6 +113,19 @@ export async function operations(
       send,
     );
     return reply(result, result.ok ? 200 : 422);
+  }
+  if (
+    typeof b?.op === "string" &&
+    ["c7PaymentEmail", "c7PaymentPaid", "c7PaymentPreview", "c7PaymentList"].includes(b.op)
+  ) {
+    if (b.op === "c7PaymentList") {
+      const board = await c7PaymentList(e as unknown as PaymentEnv);
+      return reply(board);
+    }
+    if (!(await repo(e).limit("c7-payment/" + Math.floor(Date.now() / 60000), 30)))
+      return reply({ error: "Limite de operações por minuto atingido." }, 429);
+    const r = await c7PaymentApi(e as unknown as PaymentEnv, b, send);
+    return reply(r.body, r.status);
   }
   const { stmt, limit } = repo(e);
   try {

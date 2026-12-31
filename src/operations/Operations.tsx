@@ -143,9 +143,9 @@ export function Operations({
         </small>
         {Array.isArray(state?.titanC7) && state.titanC7.length > 0 && (
           <section aria-label="Tarefas TITAN de compra C7">
-            <h2>TITAN · compra C7</h2>
+            <h2>TITAN · aviso de compra C7</h2>
             <p>
-              A compra no C7 e o pedido de nota fiscal de 4% pertencem ao TITAN.
+              O TITAN prepara o aviso por e-mail, e você mesmo paga cada pedido no C7 e solicita a nota fiscal de 4%.
               Encaminhamento, pagamento e escrita no fornecedor continuam
               bloqueados. Sem checkout automático.
             </p>
