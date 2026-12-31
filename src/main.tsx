@@ -47,6 +47,7 @@ import {
 import type { Row } from "./core";
 import "./style.css";
 import { calculate, keys, unit, readValue, labels } from "./economics";
+import { officialPage } from "./production-view";
 const pages = [
   "Visão geral",
   "Central de agentes",
@@ -681,7 +682,7 @@ function App() {
     refresh().catch(fail);
   }, []);
   function nav(i: number) {
-    P(i);
+    P(state?.official ? officialPage(i) : i);
     M(false);
     O(null);
     E("");
@@ -814,6 +815,7 @@ function App() {
     );
   const { role, control, shop } = state,
     read = role !== "Admin";
+  const shown = state.official ? officialPage(page) : page;
   const stop = (
     <button
       className={control.paused ? "primary" : "stop"}
@@ -827,7 +829,7 @@ function App() {
       {control.paused ? "Retomar" : "Interromper"}
     </button>
   );
-  const current = pages[page];
+  const current = pages[shown];
   return (
     <>
       <aside className={menu ? "shown" : ""}>
@@ -837,7 +839,7 @@ function App() {
             0, 1, 21, 22, 2, 3, 4, 5, 17, 6, 7, 8, 16, 20, 18, 19, 9, 10, 11,
             12, 13, 14, 15,
           ]
-            .filter((i) => !state.official || [0, 1, 10, 14, 15].includes(i))
+            .filter((i) => !state.official || officialPage(i) === i)
             .map((i) => {
               const a = pages[i];
               const Icon = icons[i];
@@ -859,7 +861,7 @@ function App() {
                     </small>
                   )}
                   <button
-                    className={page === i ? "active" : ""}
+                    className={shown === i ? "active" : ""}
                     onClick={() => {
                       if (i === 1) {
                         M(false);
@@ -926,10 +928,10 @@ function App() {
             </p>
           )}
           {note && <p role="status">{note}</p>}
-          {!state.official && [0, 6, 7, 8, 13].includes(page) && (
+          {!state.official && [0, 6, 7, 8, 13].includes(shown) && (
             <Snapshot shop={shop} />
           )}
-          {page === 0 && (
+          {shown === 0 && (
             <>
               <div className="cards">
                 <section>
@@ -956,7 +958,12 @@ function App() {
                 </section>
                 <section>
                   <h2>Resultados comerciais</h2>
-                  <p>Pedidos não integrados · receita e margem N/D.</p>
+                  <p>
+                    {state.official
+                      ? (state.commercial?.reason ??
+                        "Pedidos não integrados · receita e margem N/D.")
+                      : "Pedidos não integrados · receita e margem N/D."}
+                  </p>
                   <button onClick={() => nav(10)}>Abrir calculadora</button>
                 </section>
               </div>
@@ -970,7 +977,7 @@ function App() {
               </section>
             </>
           )}
-          {[6, 7, 8].includes(page) && (
+          {[6, 7, 8].includes(shown) && (
             <>
               <ShopRead state={state} busy={busy} action={action} />
               {shop?.run && (
@@ -984,22 +991,22 @@ function App() {
               )}
             </>
           )}
-          {[2, 3, 5].includes(page) && (
+          {[2, 3, 5].includes(shown) && (
             <SourcePanel
-              key={page}
+              key={shown}
               api={api}
-              page={page}
+              page={shown}
               paused={control.paused}
               read={read}
             />
           )}
-          {page === 22 && (
+          {shown === 22 && (
             <Desk api={api} paused={control.paused} read={read} />
           )}
-          {page === 21 && (
+          {shown === 21 && (
             <Readiness api={api} paused={control.paused} read={read} />
           )}
-          {page === 20 && (
+          {shown === 20 && (
             <Operations
               api={api}
               paused={control.paused}
@@ -1008,13 +1015,13 @@ function App() {
               read={read}
             />
           )}
-          {page === 19 && (
+          {shown === 19 && (
             <Editor api={api} paused={control.paused} read={read} nav={nav} />
           )}
-          {page === 18 && (
+          {shown === 18 && (
             <Atelier api={api} paused={control.paused} read={read} />
           )}
-          {page === 17 && (
+          {shown === 17 && (
             <Validation
               api={api}
               paused={control.paused}
@@ -1022,23 +1029,23 @@ function App() {
               nav={nav}
             />
           )}
-          {unavailable[page] && (
+          {unavailable[shown] && (
             <section>
-              <h2>{page === 16 ? "Não integrado" : "Sem dados verificados"}</h2>
-              <p>{unavailable[page]}</p>
-              {page === 16 && (
+              <h2>{shown === 16 ? "Não integrado" : "Sem dados verificados"}</h2>
+              <p>{unavailable[shown]}</p>
+              {shown === 16 && (
                 <button onClick={() => nav(20)}>Ver procedimentos</button>
               )}
-              {page === 12 && (
+              {shown === 12 && (
                 <button onClick={() => nav(17)}>Ver validação comercial</button>
               )}
-              {page === 9 && (
+              {shown === 9 && (
                 <button onClick={() => nav(10)}>Abrir calculadora</button>
               )}
             </section>
           )}
-          {page === 10 && <CalculatorPanel />}
-          {page === 11 && (
+          {shown === 10 && <CalculatorPanel />}
+          {shown === 11 && (
             <section>
               <h2>Agenda e execução</h2>
               <p>
@@ -1064,7 +1071,7 @@ function App() {
               )}
             </section>
           )}
-          {page === 13 && (
+          {shown === 13 && (
             <section>
               <h2>Relatório operacional</h2>
               <p>
@@ -1073,8 +1080,8 @@ function App() {
               </p>
             </section>
           )}
-          {page === 14 && <Grid rows={state.logs} label="Auditoria" open={O} />}
-          {page === 15 && (
+          {shown === 14 && <Grid rows={state.logs} label="Auditoria" open={O} />}
+          {shown === 15 && (
             <section>
               <h2>Controles de acesso</h2>
               <p>
