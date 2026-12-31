@@ -532,8 +532,8 @@ export function returnPlan(reason: ReturnReason, daysSinceDelivery: number): Ret
       ...base,
       withinWindow: ok,
       customerRight: ok
-        ? "Garantia de 30 dias do fornecedor; CDC dá 30 dias para reclamar de vício em produto não durável, sem reduzir direitos de vício oculto."
-        : "Após 30 dias ainda pode haver vício oculto (prazo conta da descoberta). Analisar caso a caso.",
+        ? "Garantia de 30 dias do fornecedor. Pelo CDC, o cliente tem 90 dias para reclamar de defeito em produto durável e 30 dias em produto não durável, sem reduzir direitos de vício oculto."
+        : "Após 30 dias, produto durável ainda pode estar nos 90 dias do CDC; depois disso, ainda pode haver vício oculto (prazo conta da descoberta). Analisar caso a caso.",
       customerRefundIncludesShipping: true,
       returnFreightPaidBy: "loja",
       c7Path: "Defeito de fabricação: C7 substitui por produto funcional sem custo adicional.",

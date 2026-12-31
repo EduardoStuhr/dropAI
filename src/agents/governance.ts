@@ -1085,7 +1085,7 @@ export function agentsBoard() {
       "Pedidos e passagens com dado pessoal ou segredo são bloqueados.",
       "Todo passo fica no registro de auditoria encadeado; o SENTINEL confere a cadeia.",
       "Sem vestuário, sem personalizado, só dropshipping.",
-      "Rotinas diárias estão propostas e desligadas; cron de produção continua vazio.",
+      "A rotina diária depende da ativação do QA, exibida neste painel; cron de produção continua vazio.",
     ],
   };
 }

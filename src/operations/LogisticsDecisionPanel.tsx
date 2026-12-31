@@ -40,11 +40,14 @@ export function LogisticsDecisionPanel({
       <h3>Rastreio e e-mail de envio</h3>
       <p>
         {policy.enabled
-          ? "Habilitado no QA com uma Shopify simulada."
+          ? "Habilitado no QA. O botão abaixo usa somente uma Shopify simulada."
           : "Desligado neste ambiente."}{" "}
         Quando o C7 informa o rastreio, o sistema cria o fulfillment e pede à
         Shopify o e-mail de envio ao cliente (notifyCustomer=true). Produção
-        desligada. Nenhum fulfillment é criado na loja real.
+        desligada.{" "}
+        {policy.liveConfigured
+          ? "Rastreio real registrado pelo titular irá à Shopify real e poderá enviar e-mail ao cliente."
+          : "Sem credencial dedicada de fulfillment: nenhum rastreio real pode ser enviado à loja."}
       </p>
       {shown && (
         <p role="status">

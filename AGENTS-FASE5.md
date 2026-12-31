@@ -62,3 +62,25 @@ Para ligar a escrita real depois: app Shopify dedicado e novo com `write_product
 ## Flags do QA
 
 `QA_AGENT_ROUTINES_ENABLED`, `QA_AGENT_AI_ENABLED`, `QA_AGENT_EXECUTION_ENABLED`, `QA_AGENT_EMAIL_ENABLED`, `QA_AGENT_EMAIL_FROM`. Todas só têm efeito com `AGENT_ENV=qa` e `QA_ACCESS_AUTH_ENABLED=true`.
+
+## Ativação no QA — 31/12/2026 (decisão do titular, 14:24 BRT)
+
+- PR #70 — https://github.com/EduardoStuhr/dropAI/pull/70 — mesclado com CI `verify` verde. Merge SHA: `c18da2c19804c614cbc4e568a528546c1ce75199`.
+- Depois disso a main avançou para `5dc07d4` (PR #71, marketing orgânico da fase 6). Esse PR não altera o worker nem a ativação; o QA ficou no commit `c18da2c`.
+- Deploy somente no `dropai-qa`: deployment `2e9e31a6-f40d-45b2-b0af-4256fbd06a18`, versão `9622c4fe-0f7a-4b16-97eb-fc3224ec7660` (100%), 31/12/2026 14:59 BRT. O bundle publicado tem o mesmo SHA-256 do build de `c18da2c` (`063397931955b9213a2f3b465aa6699081aa090e0aa26acf99bae1acbdf1c562`).
+- O primeiro upload (deployment `9e8c7850-884e-4cd3-8439-b3fc48c2fc8a`, versão `22de7b8a-1d84-4e7c-81e7-b2612ea18fcf`) perdeu o binding ASSETS. A versão atual restaurou ASSETS e os arquivos estáticos do mesmo commit, incluindo o painel "Ativação dos agentes · QA".
+- Crons do QA: `0 */6 * * *` (conferência C7, mantido) e `0 10 * * *` (ciclo diário, 07:00 BRT). `C7_CHECK_ENABLED=true` mantido.
+- Flags no QA: `QA_AGENT_ROUTINES_ENABLED=true`, `QA_AGENT_AI_ENABLED=true`, `QA_AGENT_EXECUTION_ENABLED=true`, `QA_AGENT_EMAIL_ENABLED=false`. `AGENT_ENV=qa`, `QA_ACCESS_AUTH_ENABLED=true`.
+- Segredos preservados, inclusive `OPENAI_API_KEY` que já existia no QA. Nenhuma chave foi criada, trocada ou revogada.
+- Esquema `tools/qa-agent-activation.sql` aplicado manualmente no D1 do QA `5208336c-de63-48e6-aff9-c765536a5c72`. Tabelas `agent_runs`, `agent_approvals`, `agent_audit`, `agent_ai_ledger`, `agent_outbox`, `agent_shop_sim` e `agent_reply_sim` existem e estão vazias: o ciclo ainda não rodou (primeiro disparo às 07:00 BRT de 01/01/2027, ou pelo botão do titular no painel).
+- Produção `dropai` continua no deployment `ca19c2ea-f9c5-46ab-88ab-b7471fb196cf`, versão `30eae3a4-0cd4-4689-b3b6-a79f1957e867`, sem cron.
+- Testes locais de `test/agent-activation-qa.test.ts`: 9 passaram, 0 falharam.
+- E-mail continua desligado. A conta está em `verified_only`, sem destino verificado e sem domínio com Email Sending. Os avisos ficam em `agent_outbox` como `bloqueado_configuracao`.
+- MERCURY e IRIS executam só nos adaptadores simulados depois de cada aprovação. Para escrita real: app Shopify novo e dedicado com `write_products` (e `read_products`). Para resposta real ao cliente: um canal definido pelo titular.
+
+### O que o Eduardo precisa fazer para o e-mail
+
+1. Escolher o domínio de envio (as zonas da conta são aurabyln.com.br, hipocampoficina.com.br e sistema-transjap.com.br; nenhuma foi ativada).
+2. Ativar o Cloudflare Email Sending nesse domínio e publicar os registros DNS que o painel pedir.
+3. Cadastrar `eduardostuhr22@gmail.com` como destino e clicar no e-mail de verificação da Cloudflare.
+4. Depois disso, ligar no `dropai-qa` o binding de envio, `QA_AGENT_EMAIL_FROM` e `QA_AGENT_EMAIL_ENABLED=true`.
