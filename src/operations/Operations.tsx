@@ -223,6 +223,60 @@ export function Operations({
             </ul>
           </section>
         )}
+        {state?.agents && (
+          <section aria-label="Painel dos agentes QA">
+            <h2>Agentes de IA · QA</h2>
+            <p>
+              Simulação com dados sanitizados. Cada agente só faz leitura e
+              rascunho dentro do seu papel. Ações externas viram pedido de
+              aprovação do titular e não são executadas. Rotinas diárias
+              desligadas; cron de produção continua vazio.
+            </p>
+            <h3>Papéis e permissões</h3>
+            {state.agents.roles.map((r: Row) => (
+              <div key={r.agent}>
+                <b>
+                  {r.agent} · {r.area}
+                </b>
+                <small>
+                  Rascunhos: {(r.drafts as string[]).join(", ")}
+                  {(r.mayRequest as string[]).length
+                    ? " · pode pedir aprovação para: " + (r.mayRequest as string[]).join(", ")
+                    : ""}
+                </small>
+              </div>
+            ))}
+            <h3>Passagens de tarefa</h3>
+            <ul>
+              {state.agents.handoffs.map((h: Row) => (
+                <li key={h.from + h.to + h.what}>
+                  {h.from} → {h.to}: {h.what}
+                </li>
+              ))}
+            </ul>
+            <h3>Rotinas diárias propostas (desligadas)</h3>
+            <ul>
+              {state.agents.routines.map((r: Row) => (
+                <li key={r.at + r.actor}>
+                  {r.at} · {r.actor} · {r.routine} ({r.item})
+                </li>
+              ))}
+            </ul>
+            <p>
+              Simulação de {state.agents.simulation.day}:{" "}
+              {state.agents.simulation.steps} rotinas,{" "}
+              {state.agents.simulation.approvalsPending} aprovações pendentes,{" "}
+              {state.agents.simulation.auditEntries} registros de auditoria,{" "}
+              SENTINEL {state.agents.simulation.sentinelOk ? "sem achados" : "com achados"},{" "}
+              {state.agents.simulation.externalEffects} efeitos externos.
+            </p>
+            <ul>
+              {state.agents.rules.map((rule: string) => (
+                <li key={rule}>{rule}</li>
+              ))}
+            </ul>
+          </section>
+        )}
         {blocked &&
           (state?.orderRead?.configured || state?.gubo?.configured) && (
             <p role="status">
