@@ -18,6 +18,7 @@ import {
   type AuditEntry,
 } from "./governance.ts";
 import { price, models } from "../provider.ts";
+import { buildAgentPrompt } from "./skill-packs.ts";
 import { readLatestC7Alerts } from "../operations/c7-check.ts";
 import { c7LaunchMaps } from "../operations/c7-catalog.ts";
 
@@ -128,7 +129,8 @@ export function buildAiRequest(context: string) {
   const body = {
     model: AI_BUDGET.model,
     instructions:
-      "Você é o NEXUS, coordenador dos agentes da loja Store Utilities. Escreva em português brasileiro um resumo curto (até 6 linhas) do ciclo diário para o titular. Use só os dados fornecidos. Não invente números. Não inclua dados pessoais. Não prometa ações.",
+      buildAgentPrompt("NEXUS", { compact: true }) +
+      "\nTarefa atual: escreva em português brasileiro um resumo curto (até 6 linhas) do ciclo diário para o titular. Use só os dados fornecidos. Não invente números. Não inclua dados pessoais. Não prometa ações.",
     input: context.slice(0, 6000),
     store: false,
     max_output_tokens: AI_BUDGET.maxOutputTokens,
