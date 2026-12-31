@@ -1,5 +1,7 @@
 // QA/simulation order pipeline. No Shopify, Gubo, payment or customer contact.
 // Observations are sanitized: no name, street, phone, email or full postal code.
+import { c7LaunchMaps, resolveC7Map, type C7Map } from "./c7-catalog.ts";
+
 export const gates = Object.freeze({
   production: false,
   dispatch: false,
@@ -128,6 +130,42 @@ export function validateVariant(x: Observation, catalog: readonly CatalogItem[])
   const item = catalog.find((c) => c.sku === x.sku);
   if (!item || !item.active) return "VARIANTE_INDISPONIVEL";
   return "VARIANTE_VALIDADA";
+}
+
+export function c7Catalog(
+  maps: readonly C7Map[] = c7LaunchMaps,
+): CatalogItem[] {
+  return maps.map((m) => ({ sku: m.sku, active: m.active }));
+}
+
+export function resolveOrderSupplier(
+  sku: string | null,
+  maps: readonly C7Map[] = c7LaunchMaps,
+) {
+  const map = resolveC7Map(sku, maps);
+  if (!map)
+    return {
+      supplier: null,
+      mode: null,
+      url: null,
+      gubo: false,
+      reason: "FORNECEDOR_NAO_RESOLVIDO",
+    };
+  return {
+    supplier: "C7 Drop" as const,
+    mode: "manual" as const,
+    url: map.supplierUrl,
+    sku: map.sku,
+    shopProductId: map.shopProductId,
+    costCents: map.costCents,
+    packCents: map.packCents,
+    quantityHint: true,
+    gubo: false as const,
+    dispatchEligible: false as const,
+    paymentEligible: false as const,
+    production: false as const,
+    reason: "COMPRA_MANUAL_C7",
+  };
 }
 
 export function createPipeline(catalog: readonly CatalogItem[]) {

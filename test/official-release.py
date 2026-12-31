@@ -30,7 +30,7 @@ assert "DELETE FROM" not in sql and "DROP TABLE" not in sql
 db=sqlite3.connect(":memory:")
 db.executescript(before+sql)
 assert db.execute("SELECT hex(v) FROM _cf_KV").fetchone()==("1234",)
-assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name!='_cf_KV'").fetchone()==(37,)
+assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name!='_cf_KV'").fetchone()==(40,)
 assert db.execute("SELECT count(*) FROM tasks").fetchone()==(0,)
 db.execute("INSERT INTO records VALUES('production/research/tavily/basic-v1','retained')")
 db.execute("INSERT INTO records VALUES('production/research/tavily/v2/lab','index-fixture')")

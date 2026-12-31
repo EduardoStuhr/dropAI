@@ -143,6 +143,37 @@ function propose(i: Ready) {
   return null;
 }
 
+export function apolloFromC7(
+  map: {
+    sku: string;
+    costCents: number;
+    packCents: number;
+    nfBps: number;
+    salePriceCents: number;
+  },
+  extras: Partial<SkuInputs> & { includeNf?: boolean } = {},
+) {
+  const nf =
+    extras.includeNf === true
+      ? Math.round((map.costCents * map.nfBps) / 10000)
+      : 0;
+  return unitEconomics({
+    sku: map.sku,
+    acquisitionCents: map.costCents + nf,
+    freightCents: extras.freightCents ?? null,
+    packCents: map.packCents,
+    shopifyBps: extras.shopifyBps ?? null,
+    gatewayBps: extras.gatewayBps ?? null,
+    gatewayFixedCents: extras.gatewayFixedCents ?? null,
+    taxRegime: extras.taxRegime ?? null,
+    taxBps: extras.taxBps ?? null,
+    cacCents: extras.cacCents ?? null,
+    returnReserveBps: extras.returnReserveBps ?? null,
+    targetMarginBps: extras.targetMarginBps ?? null,
+    salePriceCents: extras.salePriceCents ?? map.salePriceCents,
+  });
+}
+
 export function unitEconomics(input: Partial<SkuInputs>) {
   const missing: string[] = [];
   if (!skuOk(input.sku)) missing.push("sku");
