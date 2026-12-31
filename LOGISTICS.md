@@ -33,7 +33,10 @@ Logística habilitada somente no QA. Não compra no C7, não envia mensagem ao f
 
 - Em 31/12/2026, o conector "Shopify Grok Connector App" tinha `read_orders`, `read_merchant_managed_fulfillment_orders`, `write_merchant_managed_fulfillment_orders` e `write_fulfillments`.
 - O aplicativo do Worker DROP-AI é separado e foi configurado para leitura (`read_products`, `read_inventory`, `read_locations`). Para o Worker gravar rastreio na loja real, é necessário um aplicativo dedicado com `read_orders`, `read_merchant_managed_fulfillment_orders` e `write_merchant_managed_fulfillment_orders` (pedidos gerenciados pela própria loja). Pedidos atribuídos a outro app ou a terceiro exigiriam `write_assigned_fulfillment_orders` ou `write_third_party_fulfillment_orders`.
-- As credenciais entram como segredos do Worker QA em `SHOP_FULFILLMENT_CLIENT_ID` e `SHOP_FULFILLMENT_CLIENT_SECRET`. Elas não foram criadas nem instaladas nesta entrega. Não é preciso alterar o aplicativo de leitura do catálogo.
+- As credenciais entram como segredos do Worker QA em `SHOP_FULFILLMENT_CLIENT_ID` e `SHOP_FULFILLMENT_CLIENT_SECRET`. O aplicativo dedicado "DropAI Fulfillment" usa esses dois nomes e o fluxo client credentials. Não é preciso alterar o aplicativo de leitura do catálogo.
+- A escrita real continua desligada no código (`REAL_FULFILLMENT_WRITES_ENABLED=false`) até o teste de ponta a ponta, deixado pelo titular para o final. Mesmo com as credenciais, `receiveC7Tracking` recusa a escrita e o fluxo de pagamento registrado no QA continua simulando o fulfillment.
+- O titular autenticado no QA pode ler os pedidos recentes e seus fulfillments, sem dados do cliente, por `POST /api/procedures` com `op=logisticsReadShopify`. Com `orderId` (gid do pedido), lê um pedido específico. Essa operação só faz consultas.
+
 
 ## 4.6 · Pagamento ao C7 feito pelo titular (31/12/2026 15:07)
 
@@ -43,7 +46,7 @@ O TITAN **nunca** paga o C7. O Eduardo paga cada pedido C7. Esta decisão substi
 - O e-mail entra na mesma tabela `agent_outbox` da fase 5, com `kind=pagar_pedido_c7`, e usa `deliverOutbox`. Sem configuração de e-mail, fica `bloqueado_configuracao` e sai na próxima entrega da caixa de saída depois que o envio for configurado. Um pedido gera um único e-mail.
 - A chamada é `POST /api/procedures` com `op=c7PaymentEmail` e `request`, exclusiva do titular no QA. Ainda não há webhook que receba pedidos reais da Shopify automaticamente.
 - Sem transportadora ou sem cotação, nenhum e-mail de pagamento é criado; vale a regra de cotar alternativa antes.
-- Depois de pagar, o titular registra o pagamento no painel (`op=c7PaymentPaid`, `by=TITULAR`), ou o TITAN registra com `by=TITAN` quando o titular informar o pedido C7 ou o rastreio. Ao informar o rastreio, o fluxo chama o fulfillment Shopify existente, com as mesmas travas: Shopify simulada no QA enquanto não houver credencial dedicada.
+- Depois de pagar, o titular registra o pagamento no painel (`op=c7PaymentPaid`, `by=TITULAR`), ou o TITAN registra com `by=TITAN` quando o titular informar o pedido C7 ou o rastreio. Ao informar o rastreio, o fluxo chama o fulfillment Shopify existente, com as mesmas travas: Shopify simulada no QA enquanto a escrita real estiver desligada.
 - Se o pagamento for registrado antes do envio do e-mail, o e-mail pendente é cancelado.
 - O endereço do cliente fica somente no corpo do e-mail em `agent_outbox`. O registro do pedido em `records` não copia nome nem endereço.
 - O painel permite ver um exemplo e guardar uma amostra. A amostra entra como `amostra_sem_envio` e nunca é enviada.
@@ -55,4 +58,4 @@ Webhook Shopify, pedido real, compra real no C7, escrita de fulfillment, rastrei
 
 ## Dependências do titular
 
-O titular paga cada pedido C7 (4.6). Continuam pendentes: credencial dedicada para o Worker gravar fulfillment na loja real, liberação futura em produção e o teste completo até a entrega física (4.16).
+O titular paga cada pedido C7 (4.6). Continuam pendentes: liberar a escrita real do Worker no teste de ponta a ponta, liberação futura em produção e o teste completo até a entrega física (4.16).
