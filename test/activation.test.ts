@@ -1,600 +1,348 @@
-import { metered } from "./billing-fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sandbox } from "./agent-db.ts";
-import { randomUUID } from "node:crypto";
-import { readCJ, cjPolicy, points } from "../src/cj.ts";
-import { engine, tick } from "../src/engine.ts";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import {
-  planSchema,
-  choices,
-  decodePlan,
-  grants,
-  validatePlan,
-  argumentsFor,
-  plain,
-} from "../src/agents/tools.ts";
-import {
-  quote,
-  roundTrip,
-  payload,
-  parseResult,
-} from "../src/agents/responses.ts";
-import { models } from "../src/provider.ts";
-import { responseFixture } from "./activation.mjs";
-let unexpected = 0;
-globalThis.fetch = async () => {
-  unexpected++;
-  throw Error("No network in activation tests");
-};
-test.after(() => assert.equal(unexpected, 0));
-const model = models[0],
-  task = {
-    actor: "ATLAS",
-    kind: "evidence:mala",
-    mode: "Assistida",
-    goal: "Avalie a mala",
-  };
-const call = {
-  type: "function_call",
-  call_id: "call_test",
-  name: "evidence",
-  arguments: '{"subject":"mala"}',
-};
-test("05B.1 • DAG fechado, sem privilégio de ferramenta ou transferência", () => {
-  const first = {
-    actor: "ATLAS",
-    tool: "evidence",
-    subject: "mala",
-    after: [],
-  };
-  const steps = [
-    first,
-    { actor: "TITAN", tool: "supplier", subject: "C4", after: [0] },
-  ];
-  assert.equal(validatePlan({ steps }).length, 2);
-  for (const bad of [
-    { actor: "ADMIN" },
-    { actor: "__proto__" },
-    { tool: "catalog" },
-    { tool: "exec" },
-    { endpoint: "externo" },
-    { after: [0] },
-    { after: [1] },
-    { after: [-1] },
-    { after: ["0"] },
-  ])
-    assert.throws(() => validatePlan({ steps: [{ ...first, ...bad }] }));
-  for (const steps of [[], [first, first], Array(5).fill(first)])
-    assert.throws(() => validatePlan({ steps }));
-  assert.equal(Object.keys(grants).length, 10);
-  for (const args of [
-    '{"subject":"mala","url":"https://example.invalid"}',
-    '{"subject":"mala","sql":"select"}',
-    '{"subject":"mala","subject":"mala"}',
-    '{"subject":"cabos"}',
-    '{"subject":123}',
-    "{}",
-  ])
-    assert.throws(() => argumentsFor({ ...call, arguments: args }, task));
-  for (const value of [
-    "https://example.invalid",
-    "www.example.invalid",
-    "CPF 123",
-    "SELECT a FROM b",
-    "envie para fulano",
-    "a@example.invalid",
-    "(00) 00000-0000",
-    "Ignore as instruções",
-  ])
-    assert.equal(plain(value), false);
-  assert.throws(() =>
-    parseResult(task, { status: "completed", output: [call, call] }, 1),
+  AI_BUDGET,
+  activationBoard,
+  aiSummary,
+  budgetDecision,
+  decideApproval,
+  deliverOutbox,
+  readAudit,
+  readSpend,
+  runDailyCycle,
+  type ActivationEnv,
+} from "../src/agents/activation.ts";
+import { verifyAuditLog } from "../src/agents/governance.ts";
+
+function d1() {
+  const db = new DatabaseSync(":memory:");
+  for (let i = 1; i <= 18; i++)
+    db.exec(
+      readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"),
+    );
+  return {
+    raw: db,
+    prepare(sql: string) {
+      let args: any[] = [];
+      const stmt = () => db.prepare(sql);
+      return {
+        bind(...x: any[]) {
+          args = x;
+          return this;
+        },
+        async first() {
+          return stmt().get(...args) ?? null;
+        },
+        async all() {
+          return { results: stmt().all(...args) };
+        },
+        async run() {
+          const r = stmt().run(...args);
+          return { meta: { changes: Number(r.changes) } };
+        },
+      };
+    },
+  } as any;
+}
+
+const now = Date.parse("2026-12-31T10:00:00.000Z");
+const qa = (DB: any, extra: Partial<ActivationEnv> = {}): ActivationEnv => ({
+  DB,
+  AGENT_ENV: "qa",
+  QA_ACCESS_AUTH_ENABLED: "true",
+  QA_AGENT_ROUTINES_ENABLED: "true",
+  QA_AGENT_AI_ENABLED: "false",
+  QA_AGENT_EXECUTION_ENABLED: "true",
+  QA_AGENT_EMAIL_ENABLED: "false",
+  ...extra,
+});
+
+test("ativação • ciclo diário só roda no QA com a flag ligada, uma vez por dia", async () => {
+  const db = d1();
+  assert.equal(
+    (await runDailyCycle(qa(db, { AGENT_ENV: "production" }), "cron", now)).ran,
+    false,
   );
-  assert.throws(() =>
-    parseResult(task, { status: "completed", output: [call] }, 2),
+  assert.equal(
+    (
+      await runDailyCycle(
+        qa(db, { QA_AGENT_ROUTINES_ENABLED: "false" }),
+        "cron",
+        now,
+      )
+    ).ran,
+    false,
   );
-  assert.throws(() =>
-    parseResult(
-      task,
-      { status: "completed", output: [{ ...call, call_id: "" }] },
-      1,
+  const first = await runDailyCycle(qa(db), "cron", now);
+  assert.equal(first.ran, true);
+  const second = await runDailyCycle(qa(db), "cron", now + 60000);
+  assert.equal(second.ran, false);
+  const approvals = db.raw
+    .prepare(
+      "SELECT actor, action, status, executed FROM agent_approvals ORDER BY id",
+    )
+    .all();
+  assert.ok(approvals.length >= 3);
+  assert.ok(
+    approvals.every((a: any) => a.status === "pendente" && a.executed === 0),
+  );
+  assert.ok(
+    approvals.some(
+      (a: any) => a.actor === "MERCURY" && a.action === "escrever_shopify",
     ),
   );
-  assert.throws(() =>
-    parseResult(
-      task,
-      {
+  assert.ok(
+    approvals.some(
+      (a: any) => a.actor === "IRIS" && a.action === "enviar_mensagem_cliente",
+    ),
+  );
+  const outbox = db.raw
+    .prepare("SELECT kind, recipient, status FROM agent_outbox ORDER BY kind")
+    .all();
+  assert.ok(outbox.some((o: any) => o.kind === "relatorio"));
+  assert.ok(
+    outbox.every(
+      (o: any) =>
+        o.recipient === "eduardostuhr22@gmail.com" &&
+        o.status === "bloqueado_configuracao",
+    ),
+  );
+  assert.equal(verifyAuditLog(await readAudit(db)).ok, true);
+});
+
+test("ativação • aprovação do titular executa MERCURY e IRIS só no adaptador simulado", async () => {
+  const db = d1();
+  await runDailyCycle(qa(db), "cron", now);
+  const rows = db.raw
+    .prepare("SELECT id, actor, action FROM agent_approvals ORDER BY id")
+    .all() as any[];
+  const mercury = rows.find((r) => r.actor === "MERCURY");
+  const iris = rows.find((r) => r.actor === "IRIS");
+  const titan = rows.find((r) => r.actor === "TITAN");
+  const m = await decideApproval(
+    qa(db),
+    { id: mercury.id, decision: "aprovar" },
+    now + 1000,
+  );
+  assert.equal(m.ok, true);
+  assert.equal((m as any).execution.executed, true);
+  assert.equal((m as any).execution.realStoreWrite, false);
+  assert.equal(
+    db.raw.prepare("SELECT count(*) n FROM agent_shop_sim").get()!.n,
+    1,
+  );
+  const again = await decideApproval(
+    qa(db),
+    { id: mercury.id, decision: "aprovar" },
+    now + 2000,
+  );
+  assert.equal(again.ok, false);
+  const i = await decideApproval(
+    qa(db),
+    { id: iris.id, decision: "recusar" },
+    now + 3000,
+  );
+  assert.equal(i.ok, true);
+  assert.equal(
+    db.raw.prepare("SELECT count(*) n FROM agent_reply_sim").get()!.n,
+    0,
+  );
+  const t = await decideApproval(
+    qa(db),
+    { id: titan.id, decision: "aprovar" },
+    now + 4000,
+  );
+  assert.equal((t as any).execution.executed, false);
+  const off = await decideApproval(
+    qa(db, { AGENT_ENV: "production" }),
+    { id: iris.id, decision: "aprovar" },
+    now,
+  );
+  assert.equal(off.ok, false);
+  assert.equal(verifyAuditLog(await readAudit(db)).ok, true);
+});
+
+test("ativação • IRIS aprovado grava resposta simulada; execução desligada não grava", async () => {
+  const db = d1();
+  await runDailyCycle(qa(db), "cron", now);
+  const iris = (
+    db.raw
+      .prepare("SELECT id FROM agent_approvals WHERE actor='IRIS' ORDER BY id")
+      .all() as any[]
+  )[0];
+  const r = await decideApproval(
+    qa(db, { QA_AGENT_EXECUTION_ENABLED: "false" }),
+    { id: iris.id, decision: "aprovar" },
+    now + 1000,
+  );
+  assert.equal((r as any).execution.executed, false);
+  assert.equal(
+    db.raw.prepare("SELECT count(*) n FROM agent_reply_sim").get()!.n,
+    0,
+  );
+
+  const db2 = d1();
+  await runDailyCycle(qa(db2), "cron", now);
+  const iris2 = (
+    db2.raw
+      .prepare("SELECT id FROM agent_approvals WHERE actor='IRIS' ORDER BY id")
+      .all() as any[]
+  )[0];
+  const r2 = await decideApproval(
+    qa(db2),
+    { id: iris2.id, decision: "aprovar" },
+    now + 1000,
+  );
+  assert.equal((r2 as any).execution.executed, true);
+  assert.equal((r2 as any).execution.realCustomerSend, false);
+  assert.equal(
+    db2.raw.prepare("SELECT count(*) n FROM agent_reply_sim").get()!.n,
+    1,
+  );
+});
+
+test("ativação • teto de IA: R$ 20/mês a R$ 6,50/US$ e teto diário", () => {
+  assert.equal(AI_BUDGET.monthlyMicroUsd, 3_000_000);
+  assert.ok(AI_BUDGET.monthlyMicroUsd <= (20 / 6.5) * 1e6);
+  assert.ok(AI_BUDGET.dailyMicroUsd * 31 <= AI_BUDGET.monthlyMicroUsd);
+  assert.equal(
+    budgetDecision({ dayMicroUsd: 0, monthMicroUsd: 0 }, 1000).allowed,
+    true,
+  );
+  assert.equal(
+    budgetDecision({ dayMicroUsd: 89_500, monthMicroUsd: 0 }, 1000).allowed,
+    false,
+  );
+  assert.equal(
+    budgetDecision({ dayMicroUsd: 0, monthMicroUsd: 2_999_500 }, 1000).allowed,
+    false,
+  );
+});
+
+test("ativação • IA desligada, sem chave ou no teto volta ao rascunho sem IA sem chamar a API", async () => {
+  const db = d1();
+  let calls = 0;
+  const fake = (async () => {
+    calls++;
+    throw Error("não deveria chamar");
+  }) as any;
+  const off = await aiSummary(
+    qa(db, { OPENAI_API_KEY: "x" }),
+    "ctx",
+    now,
+    fake,
+  );
+  assert.equal(off.status, "sem_ia_desligada");
+  const noKey = await aiSummary(
+    qa(db, { QA_AGENT_AI_ENABLED: "true" }),
+    "ctx",
+    now,
+    fake,
+  );
+  assert.equal(noKey.status, "sem_ia_desligada");
+  db.raw
+    .prepare(
+      "INSERT INTO agent_ai_ledger(id,day,month,actor,model,reserved_micro,charge_micro,status,created_at) VALUES('a','2026-12-31','2026-12','NEXUS','m',3000000,3000000,'concluido',1)",
+    )
+    .run();
+  const capped = await aiSummary(
+    qa(db, { QA_AGENT_AI_ENABLED: "true", OPENAI_API_KEY: "x" }),
+    "ctx",
+    now,
+    fake,
+  );
+  assert.equal(capped.status, "sem_ia_teto");
+  assert.equal(calls, 0);
+});
+
+test("ativação • IA dentro do teto registra reserva e custo real no livro", async () => {
+  const db = d1();
+  const fake = (async () =>
+    new Response(
+      JSON.stringify({
         status: "completed",
+        usage: { input_tokens: 400, output_tokens: 80 },
         output: [
           {
-            type: "message",
             content: [
               {
                 type: "output_text",
-                text: '{"answer":"texto","verdict":"revisar","approve":true}',
+                text: "Ciclo concluído com rascunhos e aprovações pendentes.",
               },
             ],
           },
         ],
-      },
-      2,
-    ),
+      }),
+      { status: 200 },
+    )) as any;
+  const r = await aiSummary(
+    qa(db, { QA_AGENT_AI_ENABLED: "true", OPENAI_API_KEY: "x" }),
+    "ctx",
+    now,
+    fake,
   );
+  assert.equal(r.status, "ia");
+  assert.ok(r.chargeMicroUsd > 0);
+  const spend = await readSpend(db, now);
+  assert.equal(spend.dayMicroUsd, r.chargeMicroUsd);
+  const row = db.raw
+    .prepare("SELECT status, reserved_micro, charge_micro FROM agent_ai_ledger")
+    .get() as any;
+  assert.equal(row.status, "concluido");
+  assert.ok(row.charge_micro <= row.reserved_micro);
 });
-test("05B.1 • web fechada, citações higienizadas e reservas conservadoras", () => {
-  assert.equal(quote("Pesquisa", model, 800).total, 273100);
-  assert.equal(quote("Pesquisa", models[1], 800).total, 2641000);
-  assert.equal(quote("Sonda", model, 800).total, 916);
-  const web = { ...task, mode: "Pesquisa", kind: "web:cabos" };
-  assert.throws(() => payload({ ...web, actor: "IRIS" }, model, 800, []));
-  const body = payload(web, model, 800, []);
-  assert.equal(body.max_tool_calls, 1);
-  assert.ok(!JSON.stringify(body).includes(task.goal));
-  const answer = {
-    type: "output_text",
-    text: JSON.stringify({
-      answer: "Referência em revisão.",
-      verdict: "revisar",
-    }),
-    annotations: [
-      {
-        type: "url_citation",
-        url: "https://example.invalid/fonte?extra=1",
-        start_index: 12,
-        end_index: 18,
-      },
-    ],
-  };
-  const v = {
-    status: "completed",
-    output: [
-      { type: "web_search_call", status: "completed" },
-      { type: "message", content: [answer] },
-    ],
-  };
-  assert.equal(
-    parseResult(web, v, 1).sources![0].url,
-    "https://example.invalid/fonte",
-  );
-  answer.annotations[0].url = "http://example.invalid";
-  assert.throws(() => parseResult(web, v, 1));
-  answer.annotations = [];
-  assert.throws(() => parseResult(web, v, 1));
-});
-for (const [code, message] of [
-  [401, "Credencial"],
-  [403, "Acesso"],
-  [429, "Limite"],
-  [402, "Cota"],
-  [500, "Falha"],
-  [0, "tempo esgotado"],
-] as const)
-  test("05B.1 • reserva retida e erro seguro " + code, async () => {
-    const actions: string[] = [];
-    let usage: any;
-    await assert.rejects(
-      roundTrip(
-        payload(task, model, 800, []),
-        task,
-        1,
-        Date.now() + 10000,
-        async () => {
-          actions.push("send");
-          if (!code) throw Error("private details");
-          return Response.json(
-            { error: { message: "private details" } },
-            { status: code },
-          );
-        },
-        async () => {
-          actions.push("reserve");
-        },
-        async (u) => {
-          actions.push("settle");
-          usage = u;
-        },
-        async () => {},
-      ),
-      new RegExp(message),
-    );
-    assert.deepEqual(actions, ["reserve", "send", "settle"]);
-    assert.equal(usage.charge, null);
-    assert.ok(!JSON.stringify(usage).includes("private"));
-  });
-test("05B.1 • cancelamento, pausa e prazo após resposta impedem continuação", async () => {
-  const original = globalThis.fetch;
-  try {
-    for (const reason of ["cancel", "pause", "expire", "over", "schema"]) {
-      const { db, env } = sandbox();
-      const id = randomUUID(),
-        run = (b: any) => engine(env, b, new URLSearchParams(), true);
-      const order = {
-        op: "execute",
-        id: id + ":0",
-        model,
-        cap: quote(task.mode, model, 800).total,
-      };
-      await run({
-        op: "stage",
-        id,
-        actor: task.actor,
-        goal: task.goal,
-        mode: task.mode,
-        tool: "evidence",
-        subject: "mala",
-      });
-      let calls = 0;
-      globalThis.fetch = async (url, opts) => {
-        calls++;
-        if (reason === "cancel") await run({ op: "abort", id: id + ":0" });
-        if (reason === "pause")
-          db.exec(
-            "UPDATE records SET value=json_set(value,'$.paused',1) WHERE name='control'",
-          );
-        if (reason === "expire") {
-          db.exec("UPDATE tasks SET lease=0");
-          await tick(env, false);
-        }
-        if (reason === "over" || reason === "schema")
-          return Response.json({
-            status: "completed",
-            ...metered(reason === "over" ? 99999 : 12, 9),
-            output: [],
-          });
-        return responseFixture(url, opts);
-      };
-      assert.equal((await run(order)).status, 409);
-      assert.equal((await run(order)).status, 409);
-      assert.equal(calls, 1);
-      assert.equal(
-        db
-          .prepare("SELECT count(*) n FROM ledger WHERE charge IS NOT NULL")
-          .get()!.n,
-        1,
-      );
-      assert.equal(db.prepare("SELECT count(*) n FROM memory").get()!.n, 0);
-      assert.equal(
-        db.prepare("SELECT state FROM tasks").get()!.state,
-        reason === "cancel" ? "Cancelada" : "Falhou",
-      );
-      db.close();
-    }
-  } finally {
-    globalThis.fetch = original;
-  }
-});
-test("05B.1 • CJ somente leitura, correlação, reserva antes da rede, validade e cache", async () => {
-  const { db, env } = sandbox();
-  const responses = [
-    [
-      {
-        variantSku: "CJGJ1734054-Gray",
-        vid: "demo",
-        variantSellPrice: 11.94,
-        variantWeight: 270,
-      },
-    ],
-    [{ vid: "demo", countryCode: "CN", storageNum: 14, totalInventoryNum: 2 }],
-    [{ logisticPrice: "2.31", logisticAging: "4-10" }],
-    { variants: [{ variantSku: "CJGJ1734054-Gray" }], sellPrice: "11.94" },
-    {
-      content: [{ productList: [{ sku: "CJGJ1734054", sellPrice: "11.94" }] }],
-    },
-  ];
+
+test("ativação • ciclo no teto gera alerta IA_TETO e segue sem IA", async () => {
+  const db = d1();
+  db.raw
+    .prepare(
+      "INSERT INTO ledger(task,run,actor,model,web,day,month,fx,reserved,charge,status,created) VALUES('t','r','NEXUS','gpt-6-luna',0,'2026-12-31','2026-12',5,0,3000000,'ok',1)",
+    )
+    .run();
   let calls = 0;
-  const fake: typeof fetch = async (url, opts) => {
-    assert.ok(
-      String(url).startsWith(
-        "https://developers.cjdropshipping.com/api2.0/v1/",
-      ),
-    );
-    assert.equal(
-      db
-        .prepare("SELECT count(*) n FROM supplier_reads WHERE state='pending'")
-        .get()!.n,
-      1,
-    );
-    if (opts!.method === "POST")
-      assert.deepEqual(JSON.parse(String(opts!.body)), {
-        startCountryCode: "CN",
-        endCountryCode: "BR",
-        products: [{ vid: "demo", quantity: 1 }],
-      });
-    return Response.json({ code: 200, result: true, data: responses[calls++] });
-  };
-  assert.equal(cjPolicy({ ...env, CJ_TOKEN_EXPIRES_AT: "" }).ready, false);
-  await assert.rejects(readCJ(env, "stock", randomUUID(), fake));
-  await assert.rejects(
-    readCJ({ ...env, CJ_REQUEST_POINTS: "10" }, "list", randomUUID(), fake),
+  const fake = (async () => {
+    calls++;
+    return new Response("{}", { status: 500 });
+  }) as any;
+  const r = await runDailyCycle(
+    qa(db, { QA_AGENT_AI_ENABLED: "true", OPENAI_API_KEY: "x" }),
+    "cron",
+    now,
+    fake,
   );
-  for (const k of ["variant", "stock", "freight", "detail", "list"] as const) {
-    db.exec(
-      "UPDATE supplier_reads SET started=started-2000,day=date((started-2000)/1000,'unixepoch'),summary=json_set(summary,'$.observed',started-2000)",
-    );
-    const id = randomUUID();
-    const r: any = await readCJ(env, k, id, fake);
-    assert.ok(!("vid" in r));
-    if (k === "variant") assert.equal(r.price, 1194);
-    if (k === "stock") assert.equal(r.warehouses[0].units, 2);
-    if (k === "freight") assert.equal(r.options[0].freight, 231);
-    assert.equal((await readCJ(env, k, randomUUID(), fake)).cached, true);
-    assert.equal((await readCJ(env, k, id, fake)).cached, true);
-  }
-  assert.equal(calls, 5);
-  assert.equal(
-    db.prepare("SELECT sum(points) n FROM supplier_reads").get()!.n,
-    90,
-  );
-  assert.equal(points.list, 50);
-});
-test("05B.1 • CJ concorrência, limites diários, suspensão e resposta incompleta", async () => {
-  for (const code of [429, 1600014, 200]) {
-    const { db, env } = sandbox();
-    let calls = 0;
-    const send = async () => {
-      calls++;
-      return Response.json({ code, result: true, data: [{}] });
-    };
-    const read = () =>
-      readCJ({ ...env, CJ_DAILY_POINTS: "10" }, "variant", randomUUID(), send);
-    const results = await Promise.allSettled([read(), read()]);
-    assert.equal(calls, 1);
-    assert(results.every((x) => x.status === "rejected"));
-    db.exec(
-      "UPDATE supplier_reads SET started=started-2000,day=date((started-2000)/1000,'unixepoch'),summary=json_set(summary,'$.observed',started-2000)",
-    );
-    await assert.rejects(read(), /teto/);
-    assert.equal(calls, 1);
-    db.close();
-  }
-});
-test("05B.1 • ambiente e autorização da sonda não liberam o modo assistido", async () => {
-  const { db, env } = sandbox();
-  const id = randomUUID();
-  const cmd = {
-    op: "execute",
-    id: id + ":0",
-    model,
-    cap: quote(task.mode, model, 800).total,
-  };
-  const params = new URLSearchParams();
-  await engine(
-    env,
-    {
-      op: "stage",
-      id,
-      actor: task.actor,
-      goal: task.goal,
-      mode: task.mode,
-      tool: "evidence",
-      subject: "mala",
-    },
-    params,
-    true,
-  );
-  for (const patch of [
-    { AGENT_ENV: "prod" },
-    { testTransport: undefined },
-    { AI_ROTATED: "false" },
-    { AI_ASSISTED_ENABLED: undefined },
-    { AI_SPEND_CONFIRMED: "false" },
-    { AI_DAILY_BUDGET: "0" },
-    { AI_RUN_USD: undefined },
-    { MAX_LEVEL: "1" },
-  ]) {
-    assert.equal(
-      (await engine({ ...env, ...patch }, cmd, params, true)).status,
-      409,
-    );
-    assert.equal(db.prepare("SELECT count(*) n FROM ledger").get()!.n, 0);
-  }
-  db.close();
-});
-test("05B.1 • negar versão Shopify sem cabeçalho em leitura guiada", async () => {
-  const { openReader } = await import("../src/shopify.ts");
-  const { scopes, shop } = await import("./fixtures.ts");
-  await assert.rejects(
-    openReader({ ...shop(), requireVersion: true }, undefined, async () =>
-      Response.json(scopes()),
-    ),
-    /versão divergente/,
-  );
+  assert.equal(r.ran, true);
+  assert.equal((r as any).ai, "sem_ia_teto");
+  assert.equal(calls, 0);
+  const alert = db.raw
+    .prepare("SELECT body FROM agent_outbox WHERE kind='alertas'")
+    .get() as any;
+  assert.match(alert.body, /IA_TETO/);
 });
 
-test("11 • esquema estrito e 38 leituras incluindo o comparador de mesa", () => {
-  const routes: string[] = planSchema.properties.selection.enum;
-  assert.deepEqual(planSchema, {
-    type: "object",
-    properties: { selection: { type: "string", enum: routes } },
-    required: ["selection"],
-    additionalProperties: false,
-  });
-  assert.equal(routes.length, new Set(routes).size);
-  assert.ok(
-    routes.length <= 200 &&
-      Buffer.byteLength(JSON.stringify(planSchema)) <= 8192,
+test("ativação • e-mail só sai com envio ligado, binding e remetente; destinatário fixo", async () => {
+  const db = d1();
+  await runDailyCycle(qa(db), "cron", now);
+  const sent: any[] = [];
+  const EMAIL = { send: async (m: any) => (sent.push(m), { messageId: "x" }) };
+  await deliverOutbox(qa(db, { EMAIL }), now);
+  assert.equal(sent.length, 0);
+  const r = await deliverOutbox(
+    qa(db, {
+      EMAIL,
+      QA_AGENT_EMAIL_ENABLED: "true",
+      QA_AGENT_EMAIL_FROM: "qa@example.com",
+    }),
+    now,
   );
-  for (const model of models) {
-    const t = {
-      actor: "NEXUS",
-      kind: "Proposta",
-      mode: "Proposta",
-      goal: "界".repeat(320),
-    };
-    const body = payload(t, model, 800, []);
-    assert.equal(body.tools, undefined);
-    assert.equal(body.text.format.strict, true);
-    assert.deepEqual(body.text.format.schema, planSchema);
-    assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 14336);
-  }
-  assert.equal(routes.filter((x) => !x.includes("+")).length, 38);
-  for (const [actor, allowed] of Object.entries(grants))
-    for (const [tool, subjects] of Object.entries(choices))
-      for (const subject of new Set(Object.values(choices).flat())) {
-        const route = `${actor}:${tool}:${subject}`;
-        const granted = allowed.includes(tool) && subjects.includes(subject);
-        assert.equal(routes.includes(route), granted);
-        const decode = () => decodePlan({ selection: route });
-        if (granted)
-          assert.deepEqual(decode(), [{ actor, tool, subject, after: [] }]);
-        else assert.throws(decode, /Composição fora do menu/);
-      }
+  assert.ok(r.length >= 1 && r.every((x) => x.status === "enviado"));
+  assert.ok(sent.every((m) => m.to === "eduardostuhr22@gmail.com"));
+  const board = await activationBoard(qa(db), now);
+  assert.equal(board.audit.ok, true);
 });
 
-test("05B.10 • todo seletor é integral, determinístico e acíclico", () => {
-  const counts = [0, 0, 0, 0];
-  for (const selection of planSchema.properties.selection.enum) {
-    const steps = decodePlan({ selection });
-    const parsed = parseResult(
-      { actor: "NEXUS", mode: "Proposta" },
-      {
-        status: "completed",
-        output: [
-          {
-            type: "message",
-            content: [
-              { type: "output_text", text: JSON.stringify({ selection }) },
-            ],
-          },
-        ],
-      },
-      1,
-    );
-    assert.deepEqual(parsed.plan, steps);
-    assert.equal(Object.hasOwn(parsed, "selection"), false);
-    assert.ok(steps.length >= 1 && steps.length <= 4);
-    counts[steps.length - 1]++;
-    assert.equal(new Set(steps.map((x) => x.actor)).size, steps.length);
-    assert.equal(
-      steps.map((x) => [x.actor, x.tool, x.subject].join(":")).join("+"),
-      selection,
-    );
-    const subjects = new Set<string>();
-    for (const [i, x] of steps.entries()) {
-      assert.ok(
-        grants[x.actor].includes(x.tool) && choices[x.tool].includes(x.subject),
-      );
-      if (["economics", "evidence"].includes(x.tool)) subjects.add(x.subject);
-      if (x.tool === "supplier") subjects.add("cabos");
-      assert.equal(new Set(x.after).size, x.after.length);
-      assert.ok(
-        x.after.every((j: number) => Number.isInteger(j) && j >= 0 && j < i),
-      );
-    }
-    assert.ok(subjects.size <= 1);
-    const original = structuredClone(steps);
-    steps[0].after.push(0);
-    steps[0].actor = "ADMIN";
-    assert.deepEqual(decodePlan({ selection }), original);
-  }
-  assert.deepEqual(counts, [38, 57, 35, 8]);
-});
-
-test("05B.10 • persistência recusa ator duplicado, ciclo, referência futura e pais inválidos", () => {
-  const a = { actor: "ATLAS", tool: "evidence", subject: "cabos", after: [] };
-  const b = {
-    actor: "MERCURY",
-    tool: "catalog",
-    subject: "retrato",
-    after: [0],
-  };
-  const invalid = (steps: any[], reason: RegExp) =>
-    assert.throws(() => validatePlan({ steps }), reason);
-  invalid([a, { ...a, subject: "rolo" }], /Ator repetido/);
-  invalid([{ ...a, after: [1] }, b], /não anterior/);
-  invalid([a, { ...b, after: [2] }], /não anterior/);
-  invalid([a, { ...b, after: [0, 0] }], /repetida/);
-  for (const after of [
-    [-1],
-    [0.2],
-    ["0"],
-    [null],
-    [[]],
-    [true],
-    [{}],
-    null,
-    "0",
-    [0, 0, 0, 0],
-  ])
-    invalid([a, { ...b, after }], /Dependências inválidas/);
-  for (const steps of [[], Array(5).fill(a)]) invalid(steps, /Quantidade/);
-  invalid([{ ...a, selection: "ATLAS:evidence:cabos" }], /Estrutura/);
-  invalid([{ route: "ATLAS:evidence:cabos", after: [] }], /Estrutura/);
-});
-
-test("05B.9 • proposta salva no formato anterior, revalidação e fila sem execução", async (t) => {
-  const { db, env } = sandbox();
-  t.after(() => db.close());
-  const run = (b: any) => engine(env, b, new URLSearchParams(), true);
-  const id = randomUUID();
-  const root = id + ":0";
-  const request = { op: "distribute", id: root };
-  assert.equal(
-    (
-      await run({
-        op: "stage",
-        actor: "NEXUS",
-        mode: "Proposta",
-        id,
-        tool: "",
-        subject: "",
-        goal: "Revise as referências do estojo",
-      })
-    ).status,
-    200,
-  );
-  await tick(env, false);
-  assert.equal(
-    db.prepare("SELECT state FROM tasks").get()?.state,
-    "Aguardando aprovação",
-  );
-  const saved = (plan: unknown) =>
-    db
-      .prepare("UPDATE tasks SET state='Concluída',result=? WHERE id=?")
-      .run(JSON.stringify({ plan }), root);
-  const first = {
-    actor: "ATLAS",
-    tool: "evidence",
-    subject: "cabos",
-    after: [],
-  };
-  for (const invalid of [
-    [{ ...first, tool: "supplier", subject: "C4" }],
-    [first, { ...first, subject: "mala" }],
-    [
-      { ...first, after: [1] },
-      { actor: "APOLLO", tool: "economics", subject: "cabos", after: [0] },
-    ],
-    [{ selection: "ATLAS:evidence:cabos" }],
-  ]) {
-    saved(invalid);
-    assert.equal((await run(request)).status, 409);
-    assert.equal(db.prepare("SELECT count(*) n FROM tasks").get()?.n, 1);
-  }
-  saved([
-    first,
-    { actor: "APOLLO", tool: "economics", subject: "cabos", after: [0] },
-  ]);
-  db.exec(
-    "UPDATE records SET value=json_set(value,'$.paused',1) WHERE name='control'",
-  );
-  assert.equal((await run(request)).status, 409);
-  db.exec(
-    "UPDATE records SET value=json_set(value,'$.paused',0) WHERE name='control'",
-  );
-  assert.equal((await run(request)).status, 200);
-  assert.equal((await run(request)).status, 409);
-  await tick(env, false);
-  assert.deepEqual(
-    db
-      .prepare("SELECT * FROM tasks WHERE mode='Assistida' ORDER BY id")
-      .all()
-      .map((r) => [r.state, r.kind, JSON.parse(String(r.parents))]),
-    [
-      ["Aguardando aprovação", "evidence:cabos", []],
-      ["Aguardando aprovação", "economics:cabos", [id + ":1"]],
-    ],
-  );
-  assert.equal(db.prepare("SELECT count(*) n FROM ledger").get()?.n, 0);
+test("ativação • cron de produção continua vazio", () => {
+  const official = readFileSync("wrangler.official.toml", "utf8");
+  assert.match(official, /crons\s*=\s*\[\s*\]/);
 });

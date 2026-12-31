@@ -1,6 +1,16 @@
-import {manualGubo,podStatus} from "./operations/official-pod.ts";
-import {officialShopStatus,readOfficialShop,type OfficialShop} from "./operations/official-shop.ts";
-import {store as officialStore} from "./operations/shop-snapshot.ts";
+import {
+  QA_DAILY_CRON,
+  routinesAllowed,
+  runDailyCycle,
+  type ActivationEnv,
+} from "./agents/activation.ts";
+import { manualGubo, podStatus } from "./operations/official-pod.ts";
+import {
+  officialShopStatus,
+  readOfficialShop,
+  type OfficialShop,
+} from "./operations/official-shop.ts";
+import { store as officialStore } from "./operations/shop-snapshot.ts";
 import { primaryStatus, verifyPrimary } from "./agents/primary.ts";
 import { officialReview } from "./agents/official-review.ts";
 import { batchStatus, runBatch } from "./agents/sourcing.ts";
@@ -195,9 +205,16 @@ async function route(r: Request, e: Env) {
   );
   if (post && Number(r.headers.get("Content-Length")) > 5000)
     return fail("Requisição extensa");
-  const b = !post ? {} : official && path === "/api/engine"
-    ? await r.arrayBuffer().then(raw => raw.byteLength <= 5000 ? uniqueObject(new Uint8Array(raw)) : null).catch(() => null)
-    : await r.json<Row>().catch(() => null);
+  const b = !post
+    ? {}
+    : official && path === "/api/engine"
+      ? await r
+          .arrayBuffer()
+          .then((raw) =>
+            raw.byteLength <= 5000 ? uniqueObject(new Uint8Array(raw)) : null,
+          )
+          .catch(() => null)
+      : await r.json<Row>().catch(() => null);
   if (!b || typeof b !== "object") return fail("Dados inválidos");
   if (path === "/api/login" && post) {
     const ip = r.headers.get("cf-connecting-ip") || "local";
@@ -257,24 +274,29 @@ async function route(r: Request, e: Env) {
     if (!post) {
       const sourcing = await batchStatus(e);
       const shop = await officialShopStatus(e);
-      const catalog = await podStatus({...e, PROD_SNAPSHOT_DOMAIN:officialStore},true);
+      const catalog = await podStatus(
+        { ...e, PROD_SNAPSHOT_DOMAIN: officialStore },
+        true,
+      );
       return json({
         official: true,
         control: await get("control"),
         pilot: await pilotStatus(e),
         sourcing,
         primary: await primaryStatus(e, sourcing),
-        shop, catalog,
-        review: officialReview(sourcing,catalog,shop),
+        shop,
+        catalog,
+        review: officialReview(sourcing, catalog, shop),
       });
     }
     if (!(await limit("edit/" + Math.floor(Date.now() / 60000), 90)))
       return fail("Limite atingido", 429);
-    if (b.op === "shopSnapshot") return readOfficialShop(e,b,access && titular);
+    if (b.op === "shopSnapshot")
+      return readOfficialShop(e, b, access && titular);
     if (b.op === "primaryRead") return verifyPrimary(e, b, access && titular);
     if (b.op === "tavilyBatch") return runBatch(e, b, access && titular);
-    if (["renewCatalog","quoteFreight","pollFreight"].includes(b.op))
-      return manualGubo(e,b,access && titular);
+    if (["renewCatalog", "quoteFreight", "pollFreight"].includes(b.op))
+      return manualGubo(e, b, access && titular);
     return fail("Ação indisponível nesta publicação", 403);
   }
   if (
@@ -586,6 +608,21 @@ export default {
         await runC7Checks(e);
       } catch {
         /* fail soft: parse/network errors stay local */
+      }
+    }
+    if (
+      e.AGENT_ENV === "qa" &&
+      _event.cron === QA_DAILY_CRON &&
+      routinesAllowed(e as unknown as ActivationEnv)
+    ) {
+      try {
+        const result = await runDailyCycle(
+          e as unknown as ActivationEnv,
+          "cron",
+        );
+        console.log("agent-daily-cycle", JSON.stringify(result));
+      } catch (err) {
+        console.log("agent-daily-cycle-error", String(err).slice(0, 200));
       }
     }
     if (e.AGENT_ENV === "qa" || e.AGENT_ENV === "production") return;

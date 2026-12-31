@@ -22,3 +22,43 @@ Execução real agendada, chamadas reais de IA pelos agentes, pesquisa automáti
 ## Dependências do titular
 
 Ligar rotinas/cron, liberar gasto de IA, autorizar escrita na Shopify, compra e pagamento no C7, mensagens a clientes, geração paga de mídia e publicação. Ver o resumo da fase 5.
+
+# Fase 5 · Ativação dos agentes no QA (decisão do titular, 31/12/2026 14:24)
+
+Somente QA (`dropai-qa`). Produção `dropai` continua sem cron e sem estas flags. Código: `src/agents/activation.ts`. Esquema: `tools/qa-agent-activation.sql`, criado só no QA na primeira execução (fora de `migrations/`, porque o plano de release oficial exige exatamente 0001–0018).
+
+## 1 · Rotina diária
+
+- Cron novo no QA: `0 10 * * *` (07:00 BRT), ao lado do `0 */6 * * *` da conferência C7, que continua.
+- O ciclo roda uma vez por dia BRT (`agent_runs`), executa as rotinas dos agentes sobre dados sanitizados e abre pedidos de aprovação. Ações externas nunca são executadas pelo ciclo.
+- A pausa do motor legado não bloqueia esta rotina; ela tem flag própria `QA_AGENT_ROUTINES_ENABLED`.
+- O titular pode rodar o ciclo manualmente no painel "Ativação dos agentes · QA".
+
+## 2 · Gasto de IA
+
+- Teto do titular: R$ 20 por mês.
+- Câmbio conservador: R$ 6,50 por US$ 1. R$ 20 / 6,50 = US$ 3,0769, arredondado para baixo para **US$ 3,00 por mês**.
+- Teto diário: US$ 3,00 / 31 = **US$ 0,09 por dia**.
+- O gasto soma o livro novo `agent_ai_ledger` e o livro existente `ledger`. A reserva é gravada antes da chamada; sem uso confirmado, a reserva conta como gasto.
+- No teto, ou se a IA falhar, o ciclo segue com rascunhos sem IA. No teto, entra o alerta `IA_TETO`.
+- No máximo uma chamada por ciclo, até 300 tokens de saída, modelo `gpt-6-luna`, sem busca na web.
+
+## 3 · Execução após aprovação
+
+- Só no QA, só depois de o titular aprovar aquele pedido no painel, e só uma vez.
+- MERCURY · `escrever_shopify`: grava em `agent_shop_sim` (Shopify simulada). O app atual só tem `read_products`, `read_inventory` e `read_locations`.
+- IRIS · `enviar_mensagem_cliente`: grava em `agent_reply_sim` (canal simulado). Não existe canal de resposta a clientes configurado.
+- Outras ações aprovadas (por exemplo compra C7 do TITAN) continuam sem execução automática.
+- Pedido pendente expira em 24 horas.
+
+Para ligar a escrita real depois: app Shopify dedicado e novo com `write_products` (e `read_products`), credenciais gravadas só no `dropai-qa`, e autorização do titular. Para resposta real ao cliente: canal definido pelo titular; se for e-mail, domínio de envio no Cloudflare Email Service.
+
+## 4 · E-mail
+
+- O ciclo grava o relatório diário e os alertas em `agent_outbox`, sempre para `eduardostuhr22@gmail.com`.
+- O envio só acontece com `QA_AGENT_EMAIL_ENABLED=true`, binding `EMAIL` e `QA_AGENT_EMAIL_FROM`.
+- Situação: a conta está em modo `verified_only`, não há endereço de destino verificado e nenhum domínio tem Email Sending ativado. Por isso o envio fica desligado e os e-mails ficam guardados como `bloqueado_configuracao`.
+
+## Flags do QA
+
+`QA_AGENT_ROUTINES_ENABLED`, `QA_AGENT_AI_ENABLED`, `QA_AGENT_EXECUTION_ENABLED`, `QA_AGENT_EMAIL_ENABLED`, `QA_AGENT_EMAIL_FROM`. Todas só têm efeito com `AGENT_ENV=qa` e `QA_ACCESS_AUTH_ENABLED=true`.
