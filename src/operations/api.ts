@@ -9,6 +9,12 @@ import { exercise } from "./exercise.ts";
 import { TITAN_C7_ACTOR, titanC7Board } from "./c7-order.ts";
 import { logisticsBoard } from "./logistics.ts";
 import { agentsBoard } from "../agents/governance.ts";
+import {
+  activationBoard,
+  decideApproval,
+  runDailyCycle,
+  type ActivationEnv,
+} from "../agents/activation.ts";
 import { C7_MAP_SQL, c7LaunchMaps, mapFromRow } from "./c7-catalog.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
@@ -34,13 +40,35 @@ export async function operations(
 ) {
   if (!owner || e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true")
     return reply({ error: "Checklist exclusivo do titular no QA." }, 403);
+  if (b?.op === "agentApproval") {
+    if (Object.keys(b).some((k) => !["op", "id", "decision"].includes(k)))
+      return reply({ error: "Decisão inválida." }, 400);
+    const result = await decideApproval(e as unknown as ActivationEnv, b);
+    return reply(result, result.ok ? 200 : 409);
+  }
+  if (b?.op === "agentCycle") {
+    if (Object.keys(b).some((k) => k !== "op"))
+      return reply({ error: "Pedido inválido." }, 400);
+    const result = await runDailyCycle(
+      e as unknown as ActivationEnv,
+      "manual-titular",
+    );
+    return reply(result);
+  }
   if (b?.op === "guboFlow") return guboFlow(e, b, owner, send);
   if (b?.op === "guboRead") return guboRead(e, b, owner, send);
   if (b?.op === "readOrders") return orderRead(e, b, owner, send);
   if (b?.op === "logisticsSimulateFulfillment") {
-    if (Object.keys(b).some((k) => !["op", "trackingCode", "carrier"].includes(k)))
+    if (
+      Object.keys(b).some((k) => !["op", "trackingCode", "carrier"].includes(k))
+    )
       return reply({ error: "Simulação inválida." }, 400);
-    if (!(await repo(e).limit("logistics-sim/" + Math.floor(Date.now() / 60000), 20)))
+    if (
+      !(await repo(e).limit(
+        "logistics-sim/" + Math.floor(Date.now() / 60000),
+        20,
+      ))
+    )
       return reply({ error: "Limite de simulações por minuto atingido." }, 429);
     const result = await simulateQaFulfillment(e, {
       ...("trackingCode" in b ? { trackingCode: b.trackingCode } : {}),
@@ -50,16 +78,30 @@ export async function operations(
   }
   if (b?.op === "logisticsTracking") {
     if (
-      Object.keys(b).some((k) => !["op", "actor", "orderId", "trackingCode", "carrier"].includes(k)) ||
+      Object.keys(b).some(
+        (k) =>
+          !["op", "actor", "orderId", "trackingCode", "carrier"].includes(k),
+      ) ||
       b.actor !== TITAN_C7_ACTOR
     )
       return reply({ error: "Rastreio deve ser registrado pelo TITAN." }, 400);
-    if (!(await repo(e).limit("logistics-live/" + Math.floor(Date.now() / 60000), 20)))
-      return reply({ error: "Limite de registros de rastreio por minuto atingido." }, 429);
+    if (
+      !(await repo(e).limit(
+        "logistics-live/" + Math.floor(Date.now() / 60000),
+        20,
+      ))
+    )
+      return reply(
+        { error: "Limite de registros de rastreio por minuto atingido." },
+        429,
+      );
     try {
       const control = await repo(e).get("control");
       if (!control || control.paused !== false)
-        return reply({ error: "Registro real de rastreio bloqueado: sistema pausado." }, 409);
+        return reply(
+          { error: "Registro real de rastreio bloqueado: sistema pausado." },
+          409,
+        );
     } catch {
       return reply({ error: "Controle do sistema indisponível." }, 409);
     }
@@ -124,6 +166,9 @@ export async function operations(
         titanC7,
         logistics,
         agents: agentsBoard(),
+        activation: await activationBoard(e as unknown as ActivationEnv).catch(
+          () => null,
+        ),
         steps: Object.entries(procedures).map(([stage, s]) => {
           const history = all.filter((r) => r.stage === stage).slice(0, 5);
           return {

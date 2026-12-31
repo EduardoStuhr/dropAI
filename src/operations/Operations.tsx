@@ -277,6 +277,117 @@ export function Operations({
             </ul>
           </section>
         )}
+        {state?.activation && (
+          <section aria-label="Ativação dos agentes QA">
+            <h2>Ativação dos agentes · QA</h2>
+            <p>
+              Rotina diária {state.activation.enabled ? "ligada" : "desligada"} no
+              QA (cron {state.activation.cron}, 07:00 BRT). IA:{" "}
+              {state.activation.flags.ai ? "ligada" : "desligada"} · teto R 
+              {state.activation.budget.monthlyBrl}/mês (US 
+              {(state.activation.budget.monthlyMicroUsd / 1e6).toFixed(2)} a R 
+              {state.activation.budget.brlPerUsd}/US$), teto diário US 
+              {(state.activation.budget.dailyMicroUsd / 1e6).toFixed(2)}. Gasto no
+              mês: US 
+              {(state.activation.budget.spentMonthMicroUsd / 1e6).toFixed(4)}.
+              Execução após aprovação:{" "}
+              {state.activation.flags.execution ? "ligada (simulada)" : "desligada"}
+              . E-mail: {state.activation.flags.email ? "ligado" : "desligado"}.
+              Produção continua desligada.
+            </p>
+            {!read && (
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  wait(true);
+                  try {
+                    await api("procedures", { op: "agentCycle" });
+                    await load();
+                  } catch {
+                    warn("Ciclo não executado.");
+                  } finally {
+                    wait(false);
+                  }
+                }}
+              >
+                Rodar ciclo diário agora (QA)
+              </button>
+            )}
+            <h3>Aprovações</h3>
+            {state.activation.approvals.length === 0 && <p>Nenhum pedido.</p>}
+            {state.activation.approvals.map((a: Row) => (
+              <div key={a.id}>
+                <b>
+                  {a.id} · {a.actor} · {a.action} · {a.status}
+                  {a.executed ? " · executado (simulado)" : ""}
+                </b>
+                <small>{a.summary}</small>
+                {!read && a.status === "pendente" && (
+                  <>
+                    <button
+                      disabled={busy}
+                      onClick={async () => {
+                        if (!confirm("Aprovar " + a.id + "? MERCURY e IRIS executam só no adaptador simulado do QA.")) return;
+                        wait(true);
+                        try {
+                          await api("procedures", { op: "agentApproval", id: a.id, decision: "aprovar" });
+                          await load();
+                        } catch {
+                          warn("Decisão não registrada.");
+                        } finally {
+                          wait(false);
+                        }
+                      }}
+                    >
+                      Aprovar
+                    </button>
+                    <button
+                      disabled={busy}
+                      onClick={async () => {
+                        wait(true);
+                        try {
+                          await api("procedures", { op: "agentApproval", id: a.id, decision: "recusar" });
+                          await load();
+                        } catch {
+                          warn("Decisão não registrada.");
+                        } finally {
+                          wait(false);
+                        }
+                      }}
+                    >
+                      Recusar
+                    </button>
+                  </>
+                )}
+              </div>
+            ))}
+            <h3>Caixa de saída de e-mail</h3>
+            {state.activation.outbox.length === 0 && <p>Nenhum e-mail.</p>}
+            {state.activation.outbox.map((m: Row) => (
+              <div key={m.id}>
+                <b>
+                  {m.id} · {m.status}
+                </b>
+                <small>
+                  {m.recipient} · {m.subject}
+                  {m.detail ? " · " + m.detail : ""}
+                </small>
+              </div>
+            ))}
+            <h3>Últimos ciclos</h3>
+            <ul>
+              {state.activation.runs.map((r: Row) => (
+                <li key={r.day}>
+                  {r.day} · {r.trigger} · {r.status} · IA: {r.ai_status}
+                </li>
+              ))}
+            </ul>
+            <p>
+              Auditoria:{" "}
+              {state.activation.audit?.ok ? "cadeia íntegra" : "cadeia com falha"}.
+            </p>
+          </section>
+        )}
         {blocked &&
           (state?.orderRead?.configured || state?.gubo?.configured) && (
             <p role="status">
