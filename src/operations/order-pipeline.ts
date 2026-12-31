@@ -54,6 +54,7 @@ export type OrderRecord = {
   dispatchEligible: false;
   paymentEligible: false;
   production: false;
+  owner: "TITAN" | null;
 };
 
 const observationKeys = [
@@ -161,9 +162,12 @@ export function resolveOrderSupplier(
     packCents: map.packCents,
     quantityHint: true,
     gubo: false as const,
+    actor: "TITAN" as const,
+    owner: "TITAN" as const,
     dispatchEligible: false as const,
     paymentEligible: false as const,
     production: false as const,
+    supplierWrite: false as const,
     reason: "COMPRA_MANUAL_C7",
   };
 }
@@ -205,6 +209,7 @@ export function createPipeline(catalog: readonly CatalogItem[]) {
         dispatchEligible: false,
         paymentEligible: false,
         production: false,
+        owner: resolveC7Map(parsed.sku) ? "TITAN" : null,
       };
       orders.set(parsed.key, row);
       return { ok: true as const, replayed: false, error: null, order: view(row) };
@@ -229,6 +234,7 @@ export function createPipeline(catalog: readonly CatalogItem[]) {
       dispatchEligible: false,
       paymentEligible: false,
       production: false,
+      owner: resolveC7Map(parsed.sku) ? "TITAN" : null,
     };
     orders.set(parsed.key, row);
     return { ok: true as const, replayed: false, error: null, order: view(row) };

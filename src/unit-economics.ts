@@ -154,9 +154,9 @@ export function apolloFromC7(
   extras: Partial<SkuInputs> & { includeNf?: boolean } = {},
 ) {
   const nf =
-    extras.includeNf === true
-      ? Math.round((map.costCents * map.nfBps) / 10000)
-      : 0;
+    extras.includeNf === false
+      ? 0
+      : Math.round((map.costCents * map.nfBps) / 10000);
   return unitEconomics({
     sku: map.sku,
     acquisitionCents: map.costCents + nf,

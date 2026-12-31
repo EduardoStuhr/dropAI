@@ -106,6 +106,9 @@ test("private checklist provides drill without new records or provider calls; no
     assert.equal(d.orders, null);
     assert.equal(d.integrated, false);
     assert.equal(d.transaction, false);
+    assert.equal(d.titanC7.length, 3);
+    assert.ok(d.titanC7.every((t: { actor: string; status: string }) => t.actor === "TITAN" && t.status === "Bloqueado"));
+    assert.ok(!JSON.stringify(d.titanC7).includes("https://"));
     assert.equal((await operations(e, null, false, send)).status, 403);
     for (const op of ["train", "supplierOrder", "dispatch", "approve", "retry"])
       assert.equal((await operations(e, { op }, true, send)).status, 409);
