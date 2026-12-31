@@ -407,9 +407,12 @@ export type LiveFulfillmentEnv = FulfillmentEnv & {
   SHOP_FULFILLMENT_CLIENT_SECRET?: string;
 };
 
+// Escrita real desligada até o teste de ponta a ponta deixado pelo titular para o final.
+// A simples presença das credenciais não libera escrita.
+export const REAL_FULFILLMENT_WRITES_ENABLED = false;
+
 // Credencial dedicada do Worker. Não reutiliza o aplicativo de leitura do catálogo.
-// Sem essa credencial, o QA permanece na Shopify simulada.
-export function liveFulfillmentConfigured(e: LiveFulfillmentEnv) {
+export function fulfillmentCredentialsPresent(e: LiveFulfillmentEnv) {
   return !!(
     fulfillmentPolicy(e).enabled &&
     e.DB &&
@@ -419,6 +422,10 @@ export function liveFulfillmentConfigured(e: LiveFulfillmentEnv) {
     typeof e.SHOP_FULFILLMENT_CLIENT_SECRET === "string" &&
     e.SHOP_FULFILLMENT_CLIENT_SECRET.length > 0
   );
+}
+
+export function liveFulfillmentConfigured(e: LiveFulfillmentEnv) {
+  return REAL_FULFILLMENT_WRITES_ENABLED && fulfillmentCredentialsPresent(e);
 }
 
 export async function receiveC7Tracking(
@@ -432,11 +439,17 @@ export async function receiveC7Tracking(
     return { ok: false as const, error: "PEDIDO_INVALIDO" };
   const info = trackingInfo(event.trackingCode, event.carrier);
   if ("error" in info) return { ok: false as const, error: info.error };
-  if (!liveFulfillmentConfigured(e))
+  if (!fulfillmentCredentialsPresent(e))
     return {
       ok: false as const,
       error: "CREDENCIAL_DE_FULFILLMENT_AUSENTE",
       requiredScopes: requiredFulfillmentScopes,
+    };
+  if (!liveFulfillmentConfigured(e))
+    return {
+      ok: false as const,
+      error: "ESCRITA_REAL_FULFILLMENT_DESLIGADA",
+      realStoreWrite: false as const,
     };
   let token: string;
   try {
@@ -485,6 +498,101 @@ export async function receiveC7Tracking(
       throw new Error("SHOPIFY_GRAPHQL");
     return body.data;
   };
-  const result = await syncTracking(e, event, graphql, d1Ledger(e.DB!));
+  const guarded: Graphql = async (query, variables) => {
+    if (query !== orderQuery && !liveFulfillmentConfigured(e))
+      throw new Error("ESCRITA_REAL_FULFILLMENT_DESLIGADA");
+    return graphql(query, variables);
+  };
+  const result = await syncTracking(e, event, guarded, d1Ledger(e.DB!));
   return { ...result, mode: "qa-shopify-real" as const };
+}
+
+export const fulfillmentReadQuery = "query DedicatedFulfillmentRead{currentAppInstallation{accessScopes{handle}} orders(first:10,sortKey:CREATED_AT,reverse:true){nodes{id name cancelledAt test displayFinancialStatus displayFulfillmentStatus fulfillments(first:10){id status trackingInfo(first:5){number company}} fulfillmentOrders(first:10){nodes{id status} pageInfo{hasNextPage}}}}}";
+
+export const fulfillmentReadOrderQuery = "query DedicatedFulfillmentReadOrder($id:ID!){currentAppInstallation{accessScopes{handle}} order(id:$id){id name cancelledAt test displayFinancialStatus displayFulfillmentStatus fulfillments(first:10){id status trackingInfo(first:5){number company}} fulfillmentOrders(first:10){nodes{id status} pageInfo{hasNextPage}}}}";
+
+// Leitura com a credencial dedicada. Só envia estas duas consultas; não pede dados do cliente.
+export async function readDedicatedFulfillment(
+  e: LiveFulfillmentEnv,
+  input: { orderId?: unknown } = {},
+  send: typeof fetch = fetch,
+) {
+  const fail = (error: string) => ({ ok: false as const, error, realStoreWrite: false as const });
+  if (!fulfillmentPolicy(e).enabled) return fail("FULFILLMENT_DESLIGADO");
+  const single = input.orderId !== undefined;
+  if (single && !gid(input.orderId, "Order")) return fail("PEDIDO_INVALIDO");
+  if (!fulfillmentCredentialsPresent(e)) return fail("CREDENCIAL_DE_FULFILLMENT_AUSENTE");
+  try {
+    const grant = await send("https://" + e.SHOP_DOMAIN + "/admin/oauth/access_token", {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "client_credentials",
+        client_id: e.SHOP_FULFILLMENT_CLIENT_ID!,
+        client_secret: e.SHOP_FULFILLMENT_CLIENT_SECRET!,
+      }).toString(),
+    });
+    if (!grant.ok) return fail("AUTENTICACAO_SHOPIFY_FALHOU");
+    const auth: any = await grant.json();
+    if (typeof auth?.access_token !== "string" || !auth.access_token)
+      return fail("AUTENTICACAO_SHOPIFY_FALHOU");
+    const req = shopifyRequest(
+      e.SHOP_DOMAIN!,
+      single ? fulfillmentReadOrderQuery : fulfillmentReadQuery,
+      single ? { id: input.orderId } : {},
+    );
+    const response = await send(req.url, {
+      method: req.method,
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": auth.access_token },
+      body: req.body,
+    });
+    if (!response.ok) return fail("LEITURA_SHOPIFY_FALHOU");
+    const body: any = await response.json();
+    if (!body || (body.errors && (!Array.isArray(body.errors) || body.errors.length)) || !body.data)
+      return fail("LEITURA_SHOPIFY_FALHOU");
+    const raw = body.data.currentAppInstallation?.accessScopes;
+    if (!Array.isArray(raw)) return fail("LEITURA_SHOPIFY_FALHOU");
+    const scopes: string[] = raw.map((x: any) => String(x?.handle ?? ""));
+    const missing = missingFulfillmentScopes(scopes);
+    const list = single
+      ? (body.data.order ? [body.data.order] : null)
+      : body.data.orders?.nodes;
+    if (single && body.data.order === null) return fail("PEDIDO_AUSENTE");
+    if (!Array.isArray(list)) return fail("LEITURA_SHOPIFY_FALHOU");
+    const orders = list.map((o: any) => ({
+      id: o?.id ?? null,
+      name: o?.name ?? null,
+      cancelledAt: o?.cancelledAt ?? null,
+      test: o?.test ?? null,
+      displayFinancialStatus: o?.displayFinancialStatus ?? null,
+      displayFulfillmentStatus: o?.displayFulfillmentStatus ?? null,
+      fulfillments: Array.isArray(o?.fulfillments)
+        ? o.fulfillments.map((f: any) => ({
+            id: f?.id ?? null,
+            status: f?.status ?? null,
+            trackingInfo: Array.isArray(f?.trackingInfo)
+              ? f.trackingInfo.map((t: any) => ({ number: t?.number ?? null, company: t?.company ?? null }))
+              : [],
+          }))
+        : [],
+      fulfillmentOrders: Array.isArray(o?.fulfillmentOrders?.nodes)
+        ? o.fulfillmentOrders.nodes.map((f: any) => ({ id: f?.id ?? null, status: f?.status ?? null }))
+        : [],
+      fulfillmentOrdersTruncated: o?.fulfillmentOrders?.pageInfo?.hasNextPage !== false,
+    }));
+    return {
+      ok: true as const,
+      mode: "qa-shopify-somente-leitura" as const,
+      realStoreWrite: false as const,
+      scopes,
+      missing,
+      orders,
+    };
+  } catch {
+    return fail("LEITURA_SHOPIFY_FALHOU");
+  }
 }

@@ -178,7 +178,7 @@ function fakeD1() {
   return d1 as unknown as D1Database;
 }
 
-test("decisão 4 · transporte HTTP usa credencial dedicada e registro persistente", async () => {
+test("decisão 4 · credencial dedicada não libera escrita real e registro persistente continua", async () => {
   const DB = fakeD1();
   let never = 0;
   const absent: any = await receiveC7Tracking({ ...qa, DB }, event, (async () => { never++; throw new Error("x"); }) as typeof fetch);
@@ -201,12 +201,16 @@ test("decisão 4 · transporte HTTP usa credencial dedicada e registro persisten
     SHOP_FULFILLMENT_CLIENT_SECRET: "secret",
   };
   const first: any = await receiveC7Tracking(env, event, send);
-  assert.equal(first.ok, true);
+  assert.equal(first.ok, false);
+  assert.equal(first.error, "ESCRITA_REAL_FULFILLMENT_DESLIGADA");
   const second: any = await receiveC7Tracking(env, event, send);
-  assert.equal(second.replayed, true);
-  assert.equal(shop.mutations.length, 1);
-  assert.ok(urls.every((u) => u.startsWith("https://ap0ph9-tw.myshopify.com/")));
+  assert.equal(second.error, "ESCRITA_REAL_FULFILLMENT_DESLIGADA");
+  assert.equal(urls.length, 0);
+  assert.equal(shop.mutations.length, 0);
   const ledger = d1Ledger(DB);
+  assert.equal(await ledger.get("logistics-qa/fulfillment/" + event.orderId), null);
+  const simulated = await syncTracking(env, event, shop.graphql, ledger);
+  assert.equal(simulated.ok, true);
   const saved = await ledger.get("logistics-qa/fulfillment/" + event.orderId);
   assert.equal(JSON.parse(saved!).state, "created");
 });

@@ -48,7 +48,7 @@ export function LogisticsDecisionPanel({
         desligada.{" "}
         {policy.liveConfigured
           ? "Rastreio real registrado pelo titular irá à Shopify real e poderá enviar e-mail ao cliente."
-          : "Sem credencial dedicada de fulfillment: nenhum rastreio real pode ser enviado à loja."}
+          : "Escrita real de fulfillment desligada até o teste de ponta a ponta. O QA continua com a Shopify simulada."}
       </p>
       {shown && (
         <p role="status">

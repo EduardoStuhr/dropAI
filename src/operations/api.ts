@@ -1,7 +1,9 @@
 import { c7PaymentApi, c7PaymentList, type C7PaymentEnv as PaymentEnv } from "./c7-payment-request.ts";
 import {
   fulfillmentPolicy,
+  fulfillmentCredentialsPresent,
   liveFulfillmentConfigured,
+  readDedicatedFulfillment,
   receiveC7Tracking,
   simulateQaFulfillment,
 } from "./shopify-fulfillment.ts";
@@ -76,6 +78,18 @@ export async function operations(
       ...("trackingCode" in b ? { trackingCode: b.trackingCode } : {}),
       ...("carrier" in b ? { carrier: b.carrier } : {}),
     });
+    return reply(result, result.ok ? 200 : 422);
+  }
+  if (b?.op === "logisticsReadShopify") {
+    if (Object.keys(b).some((k) => !["op", "orderId"].includes(k)))
+      return reply({ error: "Leitura inválida." }, 400);
+    if (!(await repo(e).limit("logistics-read/" + Math.floor(Date.now() / 60000), 20)))
+      return reply({ error: "Limite de leituras por minuto atingido." }, 429);
+    const result = await readDedicatedFulfillment(
+      e,
+      "orderId" in b ? { orderId: b.orderId } : {},
+      send,
+    );
     return reply(result, result.ok ? 200 : 422);
   }
   if (b?.op === "logisticsTracking") {
@@ -156,6 +170,7 @@ export async function operations(
       const fulfillment = {
         ...fulfillmentPolicy(e),
         liveConfigured: liveFulfillmentConfigured(e),
+        credentialsPresent: fulfillmentCredentialsPresent(e),
       };
       const logistics = {
         ...baseLogistics,
