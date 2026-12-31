@@ -20,6 +20,8 @@ import {
 import { price, models } from "../provider.ts";
 import { buildAgentPrompt } from "./skill-packs.ts";
 import { readLatestC7Alerts } from "../operations/c7-check.ts";
+import { autonomyBoard, autonomyDecision, autonomyLevel, type AutonomyEnv } from "./autonomy.ts";
+import { handoffs } from "./governance.ts";
 import { c7LaunchMaps } from "../operations/c7-catalog.ts";
 
 export const QA_DAILY_CRON = "0 10 * * *"; // 07:00 BRT
@@ -49,6 +51,7 @@ export type ActivationEnv = {
   QA_AGENT_EXECUTION_ENABLED?: string;
   QA_AGENT_EMAIL_ENABLED?: string;
   QA_AGENT_EMAIL_FROM?: string;
+  QA_AGENT_AUTONOMY_LEVEL?: string;
   OPENAI_API_KEY?: string;
   EMAIL?: { send(msg: Record<string, unknown>): Promise<unknown> };
 };
@@ -516,11 +519,35 @@ export async function queueEmail(
   return id;
 }
 
+// Amostras nunca são enviadas. Garante o prefixo [AMOSTRA] no assunto para não confundir com pedido real.
+export async function markSampleEmails(db: D1Database) {
+  const rows =
+    (
+      await db
+        .prepare(
+          "SELECT id,subject FROM agent_outbox WHERE (status='amostra_sem_envio' OR subject LIKE '%AMOSTRA%') AND subject NOT LIKE '[AMOSTRA]%'",
+        )
+        .all<{ id: string; subject: string }>()
+    ).results ?? [];
+  for (const row of rows)
+    await db
+      .prepare("UPDATE agent_outbox SET subject=? WHERE id=?")
+      .bind(("[AMOSTRA] " + row.subject).slice(0, 200), row.id)
+      .run();
+  await db
+    .prepare(
+      "UPDATE agent_outbox SET status='amostra_sem_envio', detail='Amostra do QA; não enviada.' WHERE status IN ('pendente','bloqueado_configuracao','falhou') AND (subject LIKE '[AMOSTRA]%' OR kind LIKE '%amostra%')",
+    )
+    .run();
+  return rows.length;
+}
+
 export async function deliverOutbox(e: ActivationEnv, now: number) {
+  await markSampleEmails(e.DB);
   const rows =
     (
       await e.DB.prepare(
-        "SELECT id,recipient,subject,body FROM agent_outbox WHERE status IN ('pendente','bloqueado_configuracao','falhou') ORDER BY created_at LIMIT 10",
+        "SELECT id,recipient,subject,body FROM agent_outbox WHERE status IN ('pendente','bloqueado_configuracao','falhou') AND status <> 'amostra_sem_envio' AND subject NOT LIKE '[AMOSTRA]%' ORDER BY created_at LIMIT 10",
       ).all<{ id: string; recipient: string; subject: string; body: string }>()
     ).results ?? [];
   const results: { id: string; status: string; detail: string }[] = [];
@@ -602,6 +629,19 @@ export async function runDailyCycle(
       },
     ]);
   const sim = simulateDay({ now, paused: false });
+
+  // Nível 2: distribuição interna de tarefas entre agentes acontece sem aprovação.
+  // Não cria efeito externo; só registra a passagem no log de auditoria.
+  if (autonomyLevel(e as AutonomyEnv) >= 2)
+    for (const [from, to, note] of handoffs) {
+      const d = autonomyDecision(e as AutonomyEnv, from, "coordenar");
+      await appendAudit(e.DB, day, now, {
+        actor: from,
+        action: "distribuir_tarefa_interna",
+        outcome: d.mode,
+        reason: "Nível 2 · " + from + " → " + to + " · " + note,
+      });
+    }
 
   // Rascunhos e pedidos de aprovação do dia.
   for (const s of sim.steps)
@@ -885,6 +925,7 @@ export async function activationBoard(e: ActivationEnv, now = Date.now()) {
       email: e.QA_AGENT_EMAIL_ENABLED === "true",
     },
     cron: QA_DAILY_CRON,
+    autonomy: autonomyBoard(e as AutonomyEnv),
     budget: {
       ...AI_BUDGET,
       spentTodayMicroUsd: spend ? spend.dayMicroUsd : null,
