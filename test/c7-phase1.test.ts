@@ -121,6 +121,22 @@ test("1.9 • migração 0017 cadastra C7 e o vínculo Shopify ↔ URL/custo/emb
     db.prepare("SELECT kind FROM suppliers WHERE id='c7-drop'").get()!.kind,
     "manual",
   );
+  db.prepare(
+    "INSERT INTO sku_journal(id,sku,version,at,op,body,reviewer) VALUES(?,?,?,?,?,?,?)",
+  ).run(
+    "11111111-1111-4111-8111-111111111111",
+    "SKU1A",
+    1,
+    1,
+    "save",
+    '{"rows":[]}',
+    "owner-access",
+  );
+  db.exec(readFileSync("migrations/0017.sql", "utf8"));
+  assert.equal(db.prepare("SELECT count(*) n FROM sku_journal").get()!.n, 1);
+  assert.equal(db.prepare("SELECT count(*) n FROM suppliers").get()!.n, 1);
+  assert.equal(db.prepare("SELECT count(*) n FROM supplier_skus").get()!.n, 3);
+  assert.equal(db.prepare("SELECT count(*) n FROM operators").get()!.n, 10);
   db.close();
 });
 
@@ -171,6 +187,21 @@ test("1.9 • APOLLO usa custo C7, embalagem R$1,50 e NF opcional de 4%", () => 
   const withNf = apolloFromC7(map, { ...extras, includeNf: true }).result!;
   assert.equal(withNf.acquisitionCents, 3500 + 140);
   assert.equal(withNf.commercial, false);
+});
+
+test("1.10 • parser JSON falha macio com lixo, campos hostis e objeto incompleto", () => {
+  for (const raw of [null, undefined, 1, "x", [], { price: "nope" }, { variants: {} }]) {
+    const offer = parseC7Json(raw);
+    assert.equal(offer.parseOk, false);
+    assert.equal(offer.inStock, null);
+  }
+  const hostile = {
+    get price() {
+      throw Error("boom");
+    },
+  };
+  assert.equal(parseC7Json(hostile).parseOk, false);
+  assert.equal(parseC7Html(null).parseOk, false);
 });
 
 test("1.10 • HTML salvo das três páginas C7 é casca e o JSON público informa estoque e preço drop", () => {
@@ -229,13 +260,14 @@ test("1.10 • checker grava leitura, alerta estoque/custo/parse e não roda em 
     source: "json",
     slug: "x",
     sku: c7LaunchMaps[1].sku,
-    priceCents: 3600,
-    dropshipPriceCents: 3600,
+    priceCents: 4000,
+    dropshipPriceCents: 4000,
     inStock: false,
     stockUnits: 0,
     reason: "OK",
   });
   assert.ok(oos.some((a) => a.code === "C7_SEM_ESTOQUE"));
+  assert.ok(oos.some((a) => a.code === "C7_CUSTO_SUBIU"));
 
   const broken = await observeC7(c7LaunchMaps[2], async () => {
     throw Error("offline");

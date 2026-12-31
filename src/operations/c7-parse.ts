@@ -82,98 +82,107 @@ function dropshipFromVariants(
 }
 
 export function parseC7Json(raw: unknown, slug: string | null = null): C7Offer {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw))
-    return empty("JSON_INVALIDO", slug);
-  const x = raw as Record<string, unknown>;
-  const priceCents = reaisToCents(x.price);
-  const dropshipPriceCents = dropshipFromVariants(x.variants, priceCents);
-  const stock = stockFromFlags(x.active, x.manageStock, x.stock);
-  if (dropshipPriceCents === null || stock.inStock === null)
+  try {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      return empty("JSON_INVALIDO", slug);
+    const x = raw as Record<string, unknown>;
+    const priceCents = reaisToCents(x.price);
+    const dropshipPriceCents = dropshipFromVariants(x.variants, priceCents);
+    const stock = stockFromFlags(x.active, x.manageStock, x.stock);
+    if (dropshipPriceCents === null || stock.inStock === null)
+      return {
+        ...empty("JSON_INCOMPLETO", typeof x.slug === "string" ? x.slug : slug),
+        sku: typeof x.sku === "string" ? x.sku : null,
+        priceCents,
+        dropshipPriceCents,
+        inStock: stock.inStock,
+        stockUnits: stock.stockUnits,
+      };
     return {
-      ...empty("JSON_INCOMPLETO", typeof x.slug === "string" ? x.slug : slug),
+      parseOk: true,
+      source: "json",
+      slug: typeof x.slug === "string" ? x.slug : slug,
       sku: typeof x.sku === "string" ? x.sku : null,
       priceCents,
       dropshipPriceCents,
       inStock: stock.inStock,
       stockUnits: stock.stockUnits,
+      reason: "OK",
     };
-  return {
-    parseOk: true,
-    source: "json",
-    slug: typeof x.slug === "string" ? x.slug : slug,
-    sku: typeof x.sku === "string" ? x.sku : null,
-    priceCents,
-    dropshipPriceCents,
-    inStock: stock.inStock,
-    stockUnits: stock.stockUnits,
-    reason: "OK",
-  };
+  } catch {
+    return empty("JSON_INVALIDO", slug);
+  }
 }
 
 export function parseC7Html(html: unknown, url?: string): C7Offer {
   const slug = url ? c7Slug(url) : null;
-  if (typeof html !== "string" || html.length < 32 || html.length > 512_000)
-    return empty("HTML_INVALIDO", slug);
-  if (url && !C7_PRODUCT_URL.test(url)) return empty("URL_RECUSADA", slug);
+  try {
+    if (typeof html !== "string" || html.length < 32 || html.length > 512_000)
+      return empty("HTML_INVALIDO", slug);
+    if (url && !C7_PRODUCT_URL.test(url)) return empty("URL_RECUSADA", slug);
 
-  const ld = html.match(
-    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
-  );
-  if (ld) {
-    try {
-      const data = JSON.parse(ld[1]);
-      const node = Array.isArray(data) ? data[0] : data;
-      const offer = node?.offers ?? node;
-      const priceCents =
-        reaisToCents(offer?.price) ??
-        moneyFromText(String(offer?.price ?? ""));
-      const availability = String(offer?.availability ?? "");
-      const inStock = /InStock/i.test(availability)
-        ? true
-        : /OutOfStock|SoldOut/i.test(availability)
-          ? false
-          : null;
-      if (priceCents !== null && inStock !== null)
-        return {
-          parseOk: true,
-          source: "html",
-          slug,
-          sku: typeof node?.sku === "string" ? node.sku : null,
-          priceCents,
-          dropshipPriceCents: priceCents,
-          inStock,
-          stockUnits: null,
-          reason: "OK",
-        };
-    } catch {
-      /* fall through to visible markers */
+    const ld = html.match(
+      /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
+    );
+    if (ld) {
+      try {
+        const data = JSON.parse(ld[1]);
+        const node = Array.isArray(data) ? data[0] : data;
+        const offer = node?.offers ?? node;
+        const priceCents =
+          reaisToCents(offer?.price) ??
+          moneyFromText(String(offer?.price ?? ""));
+        const availability = String(offer?.availability ?? "");
+        const inStock = /InStock/i.test(availability)
+          ? true
+          : /OutOfStock|SoldOut/i.test(availability)
+            ? false
+            : null;
+        if (priceCents !== null && inStock !== null)
+          return {
+            parseOk: true,
+            source: "html",
+            slug,
+            sku: typeof node?.sku === "string" ? node.sku : null,
+            priceCents,
+            dropshipPriceCents: priceCents,
+            inStock,
+            stockUnits: null,
+            reason: "OK",
+          };
+      } catch {
+        /* fall through to visible markers */
+      }
     }
+
+    const visible = html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ");
+    const inStock = /\bEm estoque\b/i.test(visible)
+      ? true
+      : /\bEsgotado\b|\bProduto esgotado\b|\bfora[- ]de[- ]estoque\b/i.test(
+            visible,
+          )
+        ? false
+        : null;
+    const priceCents = moneyFromText(visible);
+    if (priceCents !== null && inStock !== null)
+      return {
+        parseOk: true,
+        source: "html",
+        slug,
+        sku: null,
+        priceCents,
+        dropshipPriceCents: priceCents,
+        inStock,
+        stockUnits: null,
+        reason: "OK",
+      };
+
+    if (/Carregando produto/i.test(html)) return empty("HTML_SHELL", slug);
+    return empty("HTML_SEM_PRECO_OU_ESTOQUE", slug);
+  } catch {
+    return empty("HTML_INVALIDO", slug);
   }
-
-  const visible = html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<[^>]+>/g, " ");
-  const inStock = /\bEm estoque\b/i.test(visible)
-    ? true
-    : /\bEsgotado\b|\bProduto esgotado\b|\bfora[- ]de[- ]estoque\b/i.test(visible)
-      ? false
-      : null;
-  const priceCents = moneyFromText(visible);
-  if (priceCents !== null && inStock !== null)
-    return {
-      parseOk: true,
-      source: "html",
-      slug,
-      sku: null,
-      priceCents,
-      dropshipPriceCents: priceCents,
-      inStock,
-      stockUnits: null,
-      reason: "OK",
-    };
-
-  if (/Carregando produto/i.test(html))
-    return empty("HTML_SHELL", slug);
-  return empty("HTML_SEM_PRECO_OU_ESTOQUE", slug);
 }

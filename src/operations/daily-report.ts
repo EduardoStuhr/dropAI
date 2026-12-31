@@ -205,13 +205,13 @@ function readC7AlertsFromSql(db: SqlDb): Alert[] {
           actor: "SENTINEL",
           text: "Falha ao ler a página C7 de " + r.sku + ".",
         });
-      else if (Number(r.in_stock) === 0)
+      else if (r.in_stock === 0 || r.in_stock === false)
         alerts.push({
           code: "C7_SEM_ESTOQUE",
           actor: "SENTINEL",
           text: "C7 sem estoque para " + r.sku + ".",
         });
-      if (r.alert === "C7_CUSTO_SUBIU")
+      if (String(r.alert ?? "").split(",").includes("C7_CUSTO_SUBIU"))
         alerts.push({
           code: "C7_CUSTO_SUBIU",
           actor: "APOLLO",

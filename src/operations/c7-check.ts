@@ -104,7 +104,11 @@ export async function observeC7(
     const api = c7ApiUrl(map.supplierUrl);
     if (!api) return fromHtml;
     const raw = await fetchC7(api, send, JSON_CAP);
-    return parseC7Json(JSON.parse(raw), fromHtml.slug);
+    try {
+      return parseC7Json(JSON.parse(raw), fromHtml.slug);
+    } catch {
+      return parseC7Json(null, fromHtml.slug);
+    }
   } catch {
     return {
       parseOk: false,
@@ -141,7 +145,7 @@ export function checkValues(
     offer.inStock === null ? null : offer.inStock ? 1 : 0,
     offer.dropshipPriceCents ?? offer.priceCents,
     offer.stockUnits,
-    alerts[0]?.code ?? null,
+    alerts.map((a) => a.code).join(",") || null,
     offer.reason,
   ] as const;
 }
@@ -155,13 +159,13 @@ export function alertsFromRows(rows: Record<string, unknown>[]): Alert[] {
         actor: "SENTINEL",
         text: "Falha ao ler a página C7 de " + r.sku + ".",
       });
-    else if (Number(r.in_stock) === 0)
+    else if (r.in_stock === 0 || r.in_stock === false)
       alerts.push({
         code: "C7_SEM_ESTOQUE",
         actor: "SENTINEL",
         text: "C7 sem estoque para " + r.sku + ".",
       });
-    if (r.alert === "C7_CUSTO_SUBIU")
+    if (String(r.alert ?? "").split(",").includes("C7_CUSTO_SUBIU"))
       alerts.push({
         code: "C7_CUSTO_SUBIU",
         actor: "APOLLO",
@@ -187,12 +191,25 @@ export async function runC7Checks(
   const maps = (listed.results ?? []).map(mapFromRow);
   const checks: CheckRow[] = [];
   for (const map of maps.filter((m) => m.active)) {
-    const offer = await observeC7(map, send);
-    const alerts = alertsForOffer(map, offer);
-    await e.DB.prepare(CHECK_SQL)
-      .bind(...checkValues(map, offer, alerts, now))
-      .run();
-    checks.push({ mapId: map.id, sku: map.sku, offer, alerts });
+    try {
+      const offer = await observeC7(map, send);
+      const alerts = alertsForOffer(map, offer);
+      await e.DB.prepare(CHECK_SQL)
+        .bind(...checkValues(map, offer, alerts, now))
+        .run();
+      checks.push({ mapId: map.id, sku: map.sku, offer, alerts });
+    } catch {
+      const offer = parseC7Json(null, null);
+      const alerts = alertsForOffer(map, offer);
+      try {
+        await e.DB.prepare(CHECK_SQL)
+          .bind(...checkValues(map, offer, alerts, now))
+          .run();
+      } catch {
+        /* keep going: one SKU must not abort the rest */
+      }
+      checks.push({ mapId: map.id, sku: map.sku, offer, alerts });
+    }
   }
   return {
     ran: true as const,
