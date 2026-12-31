@@ -63,7 +63,7 @@ export const c7LaunchMaps: readonly C7Map[] = Object.freeze([
     shopVariantId: null,
     sku: "LUM-2229-0787",
     title: "Luminária de Mesa LED com Grampo, Regulável 360°, para Leitura",
-    salePriceCents: 4699,
+    salePriceCents: 4990,
     supplierUrl:
       "https://www.c7drop.com.br/produto/luminaria-de-mesa-led-grampo-regulavel-360-p-leitura",
     costCents: 3000,

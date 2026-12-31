@@ -64,7 +64,7 @@ def compile_plan():
     # SQLite itself applies 0010 to a disposable canonical schema. Embed the
     # resulting tasks definition in 0002 to avoid a second ALTER on replay.
     files = sorted(Path("migrations").glob("*.sql"))
-    require([f.stem for f in files] == [f"{i:04}" for i in range(1,18)])
+    require([f.stem for f in files] == [f"{i:04}" for i in range(1,19)])
     chunks = [f.read_text() for f in files]
     canonical = sqlite3.connect(":memory:")
     canonical.executescript(chunks[0])

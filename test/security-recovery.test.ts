@@ -50,7 +50,7 @@ const tables = [
 
 function migrated() {
   const db = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 17; i++)
+  for (let i = 1; i <= 18; i++)
     db.exec(readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"));
   return db;
 }
@@ -121,7 +121,7 @@ test("8.8 • backup e restauração locais preservam as 40 tabelas e o controle
     "INSERT INTO sessions VALUES('canary-session', 9, 'Admin'); INSERT INTO quota VALUES('canary-quota', 2); INSERT INTO locks VALUES('canary-lock','owner', 11);",
   );
   const dest = new DatabaseSync(":memory:");
-  for (let i = 1; i <= 17; i++)
+  for (let i = 1; i <= 18; i++)
     dest.exec(readFileSync("migrations/" + String(i).padStart(4, "0") + ".sql", "utf8"));
   dest.exec("DELETE FROM sessions; DELETE FROM quota; DELETE FROM locks; DELETE FROM records; DELETE FROM operators; DELETE FROM engine_config;");
   for (const table of [...tables].reverse()) dest.prepare("DELETE FROM " + table).run();

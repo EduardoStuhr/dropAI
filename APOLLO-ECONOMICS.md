@@ -1,4 +1,4 @@
-# 2.5 e 2.10 · Custo e margem por SKU
+# 2.5 e 2.10 · Custo, margem e controle financeiro APOLLO
 
 Avanço técnico offline da calculadora APOLLO. Não define preço comercial, regime fiscal nem tarifa contratada.
 
@@ -10,6 +10,9 @@ Avanço técnico offline da calculadora APOLLO. Não define preço comercial, re
 - Sem preço informado, a calculadora propõe o menor preço em centavos que atinge a margem alvo após arredondamento.
 - Campo ausente permanece N/D. Zero só entra quando digitado.
 - O painel mostra o resultado em somente leitura: nada é gravado, enviado aos agentes ou tratado como cotação.
+- A fase 2 calcula lucro por SKU × Pix/cartão × zona de frete, com NF 4%, embalagem R$ 1,50, reserva 5%, Shopify Advanced 0,6% ou Basic 2%, e taxas sobre preço + frete cobrado.
+- Orçamento mensal R$ 100: R$ 80 giro, R$ 20 devoluções, R$ 0 anúncios. Compra C7 só após pagamento aprovado.
+- Produção continua com a calculadora vazia e o bloco APOLLO em N/D. A tabela da fase 2 aparece só fora do painel oficial.
 
 ## O que NÃO está provado comercialmente
 
