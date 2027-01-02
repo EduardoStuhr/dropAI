@@ -23,9 +23,14 @@ import { readLatestC7Alerts } from "../operations/c7-check.ts";
 import { autonomyBoard, autonomyDecision, autonomyLevel, type AutonomyEnv } from "./autonomy.ts";
 import { handoffs } from "./governance.ts";
 import { c7LaunchMaps } from "../operations/c7-catalog.ts";
+import { runProductionDailyCycle } from "./production-cycle.ts";
 
 export const QA_DAILY_CRON = "0 10 * * *"; // 07:00 BRT
+export const PROD_DAILY_CRON = QA_DAILY_CRON;
+export const PROD_POLL_CRON = "*/15 * * * *";
+export const PROD_C7_CRON = "0 */6 * * *";
 export const OWNER_EMAIL = "eduardostuhr22@gmail.com";
+export const OWNER_EMAIL_FROM = "avisos@storeutilities.com.br";
 
 // ---------- Orçamento de IA ----------
 // Teto do titular: R$ 20 por mês. Câmbio conservador: R$ 6,50 por US$ 1
@@ -52,6 +57,16 @@ export type ActivationEnv = {
   QA_AGENT_EMAIL_ENABLED?: string;
   QA_AGENT_EMAIL_FROM?: string;
   QA_AGENT_AUTONOMY_LEVEL?: string;
+  PROD_ACCESS_AUTH_ENABLED?: string;
+  PROD_AGENT_ROUTINES_ENABLED?: string;
+  PROD_AGENT_AI_ENABLED?: string;
+  PROD_AGENT_EMAIL_ENABLED?: string;
+  PROD_AGENT_EMAIL_FROM?: string;
+  PROD_AGENT_AUTONOMY_LEVEL?: string;
+  PROD_FULFILLMENT_READ_ENABLED?: string;
+  PROD_C7_CHECK_ENABLED?: string;
+  PROD_C7_PAYMENT_POLL_ENABLED?: string;
+  PROD_FULFILLMENT_WRITES_ENABLED?: string;
   OPENAI_API_KEY?: string;
   EMAIL?: { send(msg: Record<string, unknown>): Promise<unknown> };
 };
@@ -77,8 +92,33 @@ export async function ensureActivationSchema(db: D1Database) {
 export function qaOnly(e: ActivationEnv) {
   return e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true";
 }
+export function prodOnly(e: ActivationEnv) {
+  return e.AGENT_ENV === "production" && e.PROD_ACCESS_AUTH_ENABLED === "true";
+}
+export function agentsRuntime(e: ActivationEnv) {
+  return qaOnly(e) || prodOnly(e);
+}
 export function routinesAllowed(e: ActivationEnv) {
-  return qaOnly(e) && e.QA_AGENT_ROUTINES_ENABLED === "true";
+  if (qaOnly(e)) return e.QA_AGENT_ROUTINES_ENABLED === "true";
+  return (
+    prodOnly(e) &&
+    e.PROD_AGENT_ROUTINES_ENABLED === "true" &&
+    e.PROD_AGENT_AUTONOMY_LEVEL === "2"
+  );
+}
+export function emailSendAllowed(e: ActivationEnv) {
+  if (qaOnly(e)) return e.QA_AGENT_EMAIL_ENABLED === "true";
+  return prodOnly(e) && e.PROD_AGENT_EMAIL_ENABLED === "true";
+}
+export function emailFrom(e: ActivationEnv) {
+  if (qaOnly(e)) return e.QA_AGENT_EMAIL_FROM;
+  if (prodOnly(e) && e.PROD_AGENT_EMAIL_FROM === OWNER_EMAIL_FROM)
+    return OWNER_EMAIL_FROM;
+  return undefined;
+}
+export function aiAllowed(e: ActivationEnv) {
+  if (qaOnly(e)) return e.QA_AGENT_AI_ENABLED === "true";
+  return prodOnly(e) && e.PROD_AGENT_AI_ENABLED === "true";
 }
 
 const brtDay = (now: number) => clock(now).slice(0, 10);
@@ -153,8 +193,8 @@ export async function aiSummary(
   now: number,
   send: typeof fetch = fetch,
 ): Promise<AiOutcome> {
-  if (qaOnly(e)) await ensureActivationSchema(e.DB);
-  if (!qaOnly(e) || e.QA_AGENT_AI_ENABLED !== "true" || !e.OPENAI_API_KEY)
+  if (agentsRuntime(e)) await ensureActivationSchema(e.DB);
+  if (!agentsRuntime(e) || !aiAllowed(e) || !e.OPENAI_API_KEY)
     return {
       status: "sem_ia_desligada",
       text: null,
@@ -554,9 +594,10 @@ export async function deliverOutbox(e: ActivationEnv, now: number) {
   for (const row of rows) {
     let status = "bloqueado_configuracao";
     let detail = "";
-    if (!qaOnly(e) || e.QA_AGENT_EMAIL_ENABLED !== "true")
-      detail = "Envio de e-mail desligado ou fora do QA.";
-    else if (!e.EMAIL || !e.QA_AGENT_EMAIL_FROM)
+    const from = emailFrom(e);
+    if (!emailSendAllowed(e))
+      detail = "Envio de e-mail desligado ou fora do ambiente autorizado.";
+    else if (!e.EMAIL || !from)
       detail = "Sem binding de envio ou remetente configurado.";
     else if (row.recipient !== OWNER_EMAIL)
       detail = "Destinatário fora da lista permitida.";
@@ -570,7 +611,7 @@ export async function deliverOutbox(e: ActivationEnv, now: number) {
       try {
         await e.EMAIL.send({
           to: OWNER_EMAIL,
-          from: { email: e.QA_AGENT_EMAIL_FROM, name: "DROP-AI QA" },
+          from: { email: from, name: prodOnly(e) ? "DROP-AI" : "DROP-AI QA" },
           subject: row.subject,
           text: row.body,
         });
@@ -607,8 +648,9 @@ export async function runDailyCycle(
   if (!routinesAllowed(e))
     return {
       ran: false as const,
-      reason: "Rotinas dos agentes desligadas ou fora do QA.",
+      reason: "Rotinas dos agentes desligadas ou fora do ambiente autorizado.",
     };
+  if (prodOnly(e)) return runProductionDailyCycle(e, trigger, now, send);
   await ensureActivationSchema(e.DB);
   const day = brtDay(now);
   const claim = await e.DB.prepare(
@@ -704,13 +746,6 @@ export async function runDailyCycle(
             ")",
         payload: { messageId: m.id, draft: m.draft },
       });
-    proposals.push({
-      actor: "TITAN",
-      action: "comprar_fornecedor",
-        summary:
-          "Simulação QA · Compra C7 do pedido sanitizado PED-SAN-001 com NF 4%",
-      payload: {},
-    });
   }
   let n = 0;
   for (const p of proposals) {
@@ -745,7 +780,19 @@ export async function runDailyCycle(
     });
   }
 
-  // Resumo por IA, com teto.
+  await e.DB.prepare(
+    "UPDATE agent_approvals SET status='expirado' WHERE status='pendente' AND expires_at<?",
+  )
+    .bind(now)
+    .run();
+  const pending =
+    (
+      await e.DB.prepare(
+        "SELECT id,actor,action,summary FROM agent_approvals WHERE status='pendente' ORDER BY id",
+      ).all<{ id: string; actor: string; action: string; summary: string }>()
+    ).results ?? [];
+
+  // Resumo por IA, com teto. A contagem é a mesma da lista do relatório.
   const context = JSON.stringify({
     dia: day,
     rotinas: sim.steps.map(
@@ -755,7 +802,7 @@ export async function runDailyCycle(
       ...sim.report.alerts.map((a) => a.code + ": " + a.text),
       ...c7.map((a) => a.code + ": " + a.text),
     ],
-    aprovacoesPendentes: proposals.length,
+    aprovacoesPendentes: pending.length,
   });
   const ai = await aiSummary(e, context, now, send);
   await appendAudit(e.DB, day, now, {
@@ -764,13 +811,6 @@ export async function runDailyCycle(
     outcome: ai.status,
     reason: ai.reason,
   });
-
-  const pending =
-    (
-      await e.DB.prepare(
-        "SELECT id,actor,action,summary FROM agent_approvals WHERE status='pendente' ORDER BY id",
-      ).all<{ id: string; actor: string; action: string; summary: string }>()
-    ).results ?? [];
     const spend = await readSpend(e.DB, now).catch(() => null);
   const alerts = [
       ...(!spend
@@ -874,7 +914,7 @@ export async function runDailyCycle(
 // ---------- Painel e decisões do titular ----------
 
 export async function activationBoard(e: ActivationEnv, now = Date.now()) {
-  if (qaOnly(e)) await ensureActivationSchema(e.DB).catch(() => {});
+  if (agentsRuntime(e)) await ensureActivationSchema(e.DB).catch(() => {});
   const unavailable: string[] = [];
   const q = async <T>(label: string, sql: string, ...args: unknown[]) => {
     try {
@@ -915,14 +955,16 @@ export async function activationBoard(e: ActivationEnv, now = Date.now()) {
     "SELECT id,day,kind,recipient,subject,status,detail FROM agent_outbox ORDER BY created_at DESC LIMIT 14",
   );
   return {
-    mode: "qa" as const,
+    mode: prodOnly(e) ? ("producao" as const) : ("qa" as const),
     unavailable,
     enabled: routinesAllowed(e),
     flags: {
-      routines: e.QA_AGENT_ROUTINES_ENABLED === "true",
-      ai: e.QA_AGENT_AI_ENABLED === "true",
-      execution: e.QA_AGENT_EXECUTION_ENABLED === "true",
-      email: e.QA_AGENT_EMAIL_ENABLED === "true",
+      routines: qaOnly(e)
+        ? e.QA_AGENT_ROUTINES_ENABLED === "true"
+        : e.PROD_AGENT_ROUTINES_ENABLED === "true",
+      ai: aiAllowed(e),
+      execution: qaOnly(e) && e.QA_AGENT_EXECUTION_ENABLED === "true",
+      email: emailSendAllowed(e),
     },
     cron: QA_DAILY_CRON,
     autonomy: autonomyBoard(e as AutonomyEnv),
@@ -944,7 +986,7 @@ export async function decideApproval(
   b: { id?: unknown; decision?: unknown },
   now = Date.now(),
 ) {
-  if (!qaOnly(e)) return { ok: false as const, error: "Somente no QA." };
+  if (!agentsRuntime(e)) return { ok: false as const, error: "Ambiente não autorizado." };
   await ensureActivationSchema(e.DB);
   if (
     typeof b.id !== "string" ||

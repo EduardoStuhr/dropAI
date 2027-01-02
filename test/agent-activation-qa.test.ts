@@ -121,6 +121,11 @@ test("ativação • aprovação do titular executa MERCURY e IRIS só no adapta
   const mercury = rows.find((r) => r.actor === "MERCURY");
   const iris = rows.find((r) => r.actor === "IRIS");
   const titan = rows.find((r) => r.actor === "TITAN");
+  assert.equal(titan, undefined);
+  assert.equal(
+    rows.some((r) => r.action === "comprar_fornecedor"),
+    false,
+  );
   const m = await decideApproval(
     qa(db),
     { id: mercury.id, decision: "aprovar" },
@@ -149,12 +154,6 @@ test("ativação • aprovação do titular executa MERCURY e IRIS só no adapta
     db.raw.prepare("SELECT count(*) n FROM agent_reply_sim").get()!.n,
     0,
   );
-  const t = await decideApproval(
-    qa(db),
-    { id: titan.id, decision: "aprovar" },
-    now + 4000,
-  );
-  assert.equal((t as any).execution.executed, false);
   const off = await decideApproval(
     qa(db, { AGENT_ENV: "production" }),
     { id: iris.id, decision: "aprovar" },

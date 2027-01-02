@@ -22,9 +22,11 @@ import { agentsBoard } from "../agents/governance.ts";
 import {
   activationBoard,
   decideApproval,
+  prodOnly,
   runDailyCycle,
   type ActivationEnv,
 } from "../agents/activation.ts";
+import { productionOrdersSummary } from "./shopify-fulfillment.ts";
 import { C7_MAP_SQL, mapFromRow } from "./c7-catalog.ts";
 import type { Row } from "../core.ts";
 import { repo } from "../db.ts";
@@ -48,6 +50,8 @@ export async function operations(
   owner: boolean,
   send: typeof fetch = fetch,
 ) {
+  if (owner && prodOnly(e as unknown as ActivationEnv))
+    return productionOperations(e, b, send);
   if (!owner || e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true")
     return reply({ error: "Checklist exclusivo do titular no QA." }, 403);
   if (b?.op === "agentApproval") {
@@ -305,4 +309,97 @@ export async function operations(
       409,
     );
   }
+}
+
+async function productionOperations(
+  e: Env,
+  b: Row | null,
+  send: typeof fetch,
+) {
+  const env = e as unknown as ActivationEnv & PaymentEnv & {
+    PROD_FULFILLMENT_READ_ENABLED?: string;
+    PROD_FULFILLMENT_WRITES_ENABLED?: string;
+    PROD_C7_CHECK_ENABLED?: string;
+    PROD_C7_PAYMENT_POLL_ENABLED?: string;
+    PROD_AGENT_EMAIL_ENABLED?: string;
+    PROD_AGENT_ROUTINES_ENABLED?: string;
+  };
+  const flags = {
+    read: env.PROD_FULFILLMENT_READ_ENABLED === "true",
+    writes: env.PROD_FULFILLMENT_WRITES_ENABLED === "true",
+    c7: env.PROD_C7_CHECK_ENABLED === "true",
+    poll: env.PROD_C7_PAYMENT_POLL_ENABLED === "true",
+    email: env.PROD_AGENT_EMAIL_ENABLED === "true",
+    routines: env.PROD_AGENT_ROUTINES_ENABLED === "true",
+  };
+  if (!b) {
+    return reply({
+      official: true,
+      flags,
+      commercial: await productionOrdersSummary(env, send),
+      payments: await c7PaymentList(env),
+      activation: await activationBoard(env).catch(() => null),
+      gubo: { enabled: false },
+      cj: { enabled: false },
+      paymentBySystem: false,
+    });
+  }
+  const op = String(b.op ?? "");
+  if (["guboFlow", "guboRead", "c7PaymentEmail", "c7PaymentPreview", "logisticsSimulateFulfillment", "readOrders"].includes(op))
+    return reply({ error: "Caminho legado bloqueado em produção." }, 403);
+  if (op === "c7PaymentList") return reply(await c7PaymentList(env));
+  if (op === "c7PaymentPaid") {
+    if (!(await repo(e).limit("c7-payment/" + Math.floor(Date.now() / 60000), 30)))
+      return reply({ error: "Limite de operações por minuto atingido." }, 429);
+    const r = await c7PaymentApi(env, b, send);
+    return reply(r.body, r.status);
+  }
+  if (op === "logisticsReadShopify") {
+    if (Object.keys(b).some((k) => !["op", "orderId"].includes(k)))
+      return reply({ error: "Leitura inválida." }, 400);
+    const result = await readDedicatedFulfillment(
+      env,
+      "orderId" in b ? { orderId: b.orderId } : {},
+      send,
+    );
+    return reply(result, result.ok ? 200 : 422);
+  }
+  if (op === "logisticsTracking") {
+    if (
+      Object.keys(b).some(
+        (k) => !["op", "actor", "orderId", "trackingCode", "carrier"].includes(k),
+      ) ||
+      b.actor !== TITAN_C7_ACTOR
+    )
+      return reply({ error: "Rastreio deve ser registrado pelo TITAN." }, 400);
+    try {
+      const control = await repo(e).get("control");
+      if (!control || control.paused !== false)
+        return reply(
+          { error: "Registro real de rastreio bloqueado: sistema pausado." },
+          409,
+        );
+    } catch {
+      return reply({ error: "Controle do sistema indisponível." }, 409);
+    }
+    const result = await receiveC7Tracking(
+      env,
+      { orderId: b.orderId, trackingCode: b.trackingCode, carrier: b.carrier },
+      send,
+    );
+    return reply(result, result.ok ? 200 : 422);
+  }
+  if (op === "agentApproval") {
+    const result = await decideApproval(env, b);
+    return reply(result, result.ok ? 200 : 409);
+  }
+  if (op === "agentCycle") {
+    const result = await runDailyCycle(env, "manual-titular");
+    return reply(result);
+  }
+  if (op === "agentOutboxFlush") {
+    const delivery = await deliverOutbox(env, Date.now());
+    return reply({ ok: true, delivery });
+  }
+  return reply({ error: "Ação indisponível em produção." }, 403);
 }

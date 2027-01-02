@@ -336,6 +336,14 @@ test("1.10 • checker grava leitura, alerta estoque/custo/parse e não roda em 
   assert.ok(alertsForOffer(c7LaunchMaps[2], broken).some((a) => a.code === "C7_PARSE"));
 
   assert.equal(c7CheckAllowed({ AGENT_ENV: "production", C7_CHECK_ENABLED: "true" }), false);
+  assert.equal(
+    c7CheckAllowed({
+      AGENT_ENV: "production",
+      PROD_ACCESS_AUTH_ENABLED: "true",
+      PROD_C7_CHECK_ENABLED: "true",
+    }),
+    true,
+  );
   assert.equal(c7CheckAllowed({ AGENT_ENV: "qa", C7_CHECK_ENABLED: "false" }), false);
   const blocked = await runC7Checks(
     { DB: env.DB, AGENT_ENV: "production", C7_CHECK_ENABLED: "true" },
@@ -349,7 +357,7 @@ test("1.10 • checker grava leitura, alerta estoque/custo/parse e não roda em 
   const snap = readSnapshot(db, Date.now());
   const report = dailyReport(snap);
   assert.equal(report.cron, false);
-  assert.doesNotMatch(readFileSync("src/official.ts", "utf8"), /async scheduled/);
+  assert.match(readFileSync("src/official.ts", "utf8"), /async scheduled/);
   assert.match(readFileSync("wrangler.official.toml", "utf8"), /crons = \[\]/);
   assert.match(readFileSync("wrangler.qa.toml", "utf8"), /C7_CHECK_ENABLED = "false"/);
   await worker.scheduled({ cron: "*/5 * * * *" } as ScheduledController, {

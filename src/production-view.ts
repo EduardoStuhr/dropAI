@@ -1,6 +1,6 @@
 // Production path: only real observations or explicit empty states.
 // No demo catalog, ranking, synthetic revenue or inferred commercial totals.
-export const officialPages = [0, 1, 10, 14, 15] as const;
+export const officialPages = [0, 1, 10, 14, 15, 20] as const;
 
 export function officialPage(page: number) {
   return (officialPages as readonly number[]).includes(page) ? page : 0;

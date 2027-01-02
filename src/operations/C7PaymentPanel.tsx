@@ -10,9 +10,11 @@ const labels: Record<string, string> = {
 export function C7PaymentPanel({
   api,
   read,
+  production,
 }: {
   api: (path: string, body?: Row) => Promise<Row>;
   read?: boolean;
+  production?: boolean;
 }) {
   const [data, setData] = useState<Row>();
   const [preview, setPreview] = useState<Row>();
@@ -56,16 +58,27 @@ export function C7PaymentPanel({
         O TITAN nunca paga o C7. Cada pedido que precisa ser comprado gera um
         e-mail para eduardostuhr22@gmail.com na caixa de saída dos agentes.
       </p>
-      <button type="button" disabled={busy} onClick={() => run({ op: "c7PaymentPreview" })}>
-        Ver exemplo de e-mail
-      </button>{" "}
-      <button
-        type="button"
-        disabled={busy || !!read}
-        onClick={() => run({ op: "c7PaymentEmail", sample: true })}
-      >
-        Guardar exemplo na caixa de saída (sem enviar)
-      </button>
+      {!production && (
+        <>
+          <button type="button" disabled={busy} onClick={() => run({ op: "c7PaymentPreview" })}>
+            Ver exemplo de e-mail
+          </button>{" "}
+          <button
+            type="button"
+            disabled={busy || !!read}
+            onClick={() => run({ op: "c7PaymentEmail", sample: true })}
+          >
+            Guardar exemplo na caixa de saída (sem enviar)
+          </button>
+        </>
+      )}
+      {production && (
+        <p>
+          Pedidos pagos reais entram sozinhos pelo polling. Marque o pagamento e
+          o rastreio aqui. A escrita na Shopify só ocorre com a flag de
+          fulfillment e o sistema despausado.
+        </p>
+      )}
       {preview?.body && (
         <div>
           <b>{preview.subject}</b>

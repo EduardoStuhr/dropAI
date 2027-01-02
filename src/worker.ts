@@ -1,9 +1,14 @@
 import {
+  PROD_C7_CRON,
+  PROD_DAILY_CRON,
+  PROD_POLL_CRON,
   QA_DAILY_CRON,
+  deliverOutbox,
   routinesAllowed,
   runDailyCycle,
   type ActivationEnv,
 } from "./agents/activation.ts";
+import { pollPaidOrders, paymentPollAllowed } from "./operations/c7-poll.ts";
 import { manualGubo, podStatus } from "./operations/official-pod.ts";
 import {
   officialShopStatus,
@@ -59,10 +64,20 @@ interface Env
   MAX_LEVEL?: string | number;
   FEED_URL?: string;
   C7_CHECK_ENABLED?: string;
+  PROD_C7_CHECK_ENABLED?: string;
   PROD_FULFILLMENT_READ_ENABLED?: string;
+  PROD_FULFILLMENT_WRITES_ENABLED?: string;
+  PROD_C7_PAYMENT_POLL_ENABLED?: string;
+  PROD_AGENT_EMAIL_ENABLED?: string;
+  PROD_AGENT_EMAIL_FROM?: string;
+  PROD_AGENT_ROUTINES_ENABLED?: string;
+  PROD_AGENT_AUTONOMY_LEVEL?: string;
+  PROD_AGENT_AI_ENABLED?: string;
   SHOP_FULFILLMENT_CLIENT_ID?: string;
   SHOP_FULFILLMENT_CLIENT_SECRET?: string;
   SHOP_FULFILLMENT_WRITES_ENABLED?: string;
+  OPENAI_API_KEY?: string;
+  EMAIL?: { send(msg: Record<string, unknown>): Promise<unknown> };
 }
 const json = (v: unknown, status = 200, headers = {}) =>
   Response.json(v, {
@@ -107,9 +122,9 @@ async function route(r: Request, e: Env) {
       path.startsWith("/api/") &&
       (!(
         r.method === "GET"
-          ? ["/api/state", "/api/engine"]
+          ? ["/api/state", "/api/engine", "/api/procedures"]
           : r.method === "POST"
-            ? ["/api/login", "/api/logout", "/api/control", "/api/engine"]
+            ? ["/api/login", "/api/logout", "/api/control", "/api/engine", "/api/procedures"]
             : []
       ).includes(path) ||
         (u.search &&
@@ -609,15 +624,37 @@ export default {
   },
   async scheduled(_event: ScheduledController, e: Env) {
     if (c7CheckAllowed(e) && e.DB) {
-      try {
-        await runC7Checks(e);
-      } catch {
-        /* fail soft: parse/network errors stay local */
+      const c7Cron =
+        e.AGENT_ENV === "production" ? _event.cron === PROD_C7_CRON || _event.cron === "*/5 * * * *" : true;
+      if (c7Cron) {
+        try {
+          await runC7Checks(e);
+        } catch {
+          /* fail soft: parse/network errors stay local */
+        }
       }
     }
     if (
-      e.AGENT_ENV === "qa" &&
-      _event.cron === QA_DAILY_CRON &&
+      e.AGENT_ENV === "production" &&
+      paymentPollAllowed(e as any) &&
+      (_event.cron === PROD_POLL_CRON || _event.cron === "*/5 * * * *")
+    ) {
+      try {
+        const polled = await pollPaidOrders(e as any);
+        console.log(
+          "c7-payment-poll",
+          JSON.stringify({
+            ran: polled.ran,
+            queued: polled.ran ? polled.queued.length : 0,
+          }),
+        );
+      } catch (err) {
+        console.log("c7-payment-poll-error", String(err).slice(0, 200));
+      }
+    }
+    if (
+      ((e.AGENT_ENV === "qa" && _event.cron === QA_DAILY_CRON) ||
+        (e.AGENT_ENV === "production" && _event.cron === PROD_DAILY_CRON)) &&
       routinesAllowed(e as unknown as ActivationEnv)
     ) {
       try {
@@ -628,6 +665,17 @@ export default {
         console.log("agent-daily-cycle", JSON.stringify(result));
       } catch (err) {
         console.log("agent-daily-cycle-error", String(err).slice(0, 200));
+      }
+    }
+    if (
+      e.AGENT_ENV === "production" &&
+      e.PROD_AGENT_EMAIL_ENABLED === "true" &&
+      e.DB
+    ) {
+      try {
+        await deliverOutbox(e as unknown as ActivationEnv, Date.now());
+      } catch {
+        /* envio incerto permanece na caixa */
       }
     }
     if (e.AGENT_ENV === "qa" || e.AGENT_ENV === "production") return;

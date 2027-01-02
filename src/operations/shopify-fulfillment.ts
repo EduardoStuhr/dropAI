@@ -9,6 +9,7 @@ export type FulfillmentEnv = {
   QA_ACCESS_AUTH_ENABLED?: string;
   PROD_ACCESS_AUTH_ENABLED?: string;
   PROD_FULFILLMENT_READ_ENABLED?: string;
+  PROD_FULFILLMENT_WRITES_ENABLED?: string;
 };
 
 export const configuredFulfillment = Object.freeze({
@@ -21,14 +22,28 @@ export const requiredFulfillmentScopes = Object.freeze({
   write: "write_merchant_managed_fulfillment_orders",
 });
 
+export function productionFulfillmentWritesAllowed(e: FulfillmentEnv) {
+  return (
+    e.AGENT_ENV === "production" &&
+    e.PROD_ACCESS_AUTH_ENABLED === "true" &&
+    e.PROD_FULFILLMENT_WRITES_ENABLED === "true"
+  );
+}
+
 export function fulfillmentPolicy(e: FulfillmentEnv) {
-  const enabled = e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true";
+  const qa = e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true";
+  const production = productionFulfillmentWritesAllowed(e);
+  const enabled = qa || production;
   return {
     ...configuredFulfillment,
     enabled,
-    mode: enabled ? ("qa-shopify-simulada" as const) : ("desligado" as const),
-    productionEnabled: false as const,
-    realStoreWrite: false as const,
+    mode: production
+      ? ("producao-shopify-real" as const)
+      : qa
+        ? ("qa-shopify-simulada" as const)
+        : ("desligado" as const),
+    productionEnabled: production,
+    realStoreWrite: production,
     requiredScopes: requiredFulfillmentScopes,
   };
 }
@@ -368,7 +383,7 @@ export async function simulateQaFulfillment(
   e: FulfillmentEnv,
   input: { trackingCode?: unknown; carrier?: unknown } = {},
 ) {
-  if (!fulfillmentPolicy(e).enabled)
+  if (!(e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true"))
     return { ok: false as const, error: "FULFILLMENT_DESLIGADO" };
   const shop = simulatedShopify();
   const ledger = memoryLedger();
@@ -414,6 +429,7 @@ export type LiveFulfillmentEnv = FulfillmentEnv & {
   SHOP_FULFILLMENT_WRITES_ENABLED?: string;
   PROD_ACCESS_AUTH_ENABLED?: string;
   PROD_FULFILLMENT_READ_ENABLED?: string;
+  PROD_FULFILLMENT_WRITES_ENABLED?: string;
 };
 
 // Escrita real liberada pelo titular em 31/12/2026 (item 4.2), somente por flag explícita.
@@ -435,8 +451,10 @@ export function fulfillmentCredentialsPresent(e: LiveFulfillmentEnv) {
 }
 
 export function fulfillmentWritesEnabled(e: LiveFulfillmentEnv) {
+  if (productionFulfillmentWritesAllowed(e)) return true;
   return (
-    fulfillmentPolicy(e).enabled &&
+    e.AGENT_ENV === "qa" &&
+    e.QA_ACCESS_AUTH_ENABLED === "true" &&
     e.SHOP_FULFILLMENT_WRITES_ENABLED === "true"
   );
 }
@@ -523,12 +541,17 @@ export async function receiveC7Tracking(
   const result = await syncTracking(e, event, guarded, d1Ledger(e.DB!), {
     realStore: true,
   });
-  return { ...result, mode: "qa-shopify-real" as const };
+  return {
+    ...result,
+    mode: productionFulfillmentWritesAllowed(e)
+      ? ("producao-shopify-real" as const)
+      : ("qa-shopify-real" as const),
+  };
 }
 
-export const fulfillmentReadQuery = "query DedicatedFulfillmentRead{currentAppInstallation{accessScopes{handle}} orders(first:10,sortKey:CREATED_AT,reverse:true){nodes{id name cancelledAt test displayFinancialStatus displayFulfillmentStatus fulfillments(first:10){id status trackingInfo(first:5){number company}} fulfillmentOrders(first:10){nodes{id status} pageInfo{hasNextPage}}}}}";
+export const fulfillmentReadQuery = "query DedicatedFulfillmentRead{currentAppInstallation{accessScopes{handle}} orders(first:20,sortKey:CREATED_AT,reverse:true){nodes{id name createdAt cancelledAt test displayFinancialStatus displayFulfillmentStatus currentTotalPriceSet{shopMoney{amount currencyCode}} lineItems(first:20){nodes{sku quantity} pageInfo{hasNextPage}} fulfillments(first:10){id status trackingInfo(first:5){number company}} fulfillmentOrders(first:10){nodes{id status} pageInfo{hasNextPage}}}}}";
 
-export const fulfillmentReadOrderQuery = "query DedicatedFulfillmentReadOrder($id:ID!){currentAppInstallation{accessScopes{handle}} order(id:$id){id name cancelledAt test displayFinancialStatus displayFulfillmentStatus fulfillments(first:10){id status trackingInfo(first:5){number company}} fulfillmentOrders(first:10){nodes{id status} pageInfo{hasNextPage}}}}";
+export const fulfillmentReadOrderQuery = "query DedicatedFulfillmentReadOrder($id:ID!){currentAppInstallation{accessScopes{handle}} order(id:$id){id name createdAt cancelledAt test displayFinancialStatus displayFulfillmentStatus currentTotalPriceSet{shopMoney{amount currencyCode}} lineItems(first:20){nodes{sku quantity} pageInfo{hasNextPage}} fulfillments(first:10){id status trackingInfo(first:5){number company}} fulfillmentOrders(first:10){nodes{id status} pageInfo{hasNextPage}}}}";
 
 // Leitura com a credencial dedicada. Só envia estas duas consultas; não pede dados do cliente.
 export async function readDedicatedFulfillment(
@@ -585,10 +608,18 @@ export async function readDedicatedFulfillment(
     const orders = list.map((o: any) => ({
       id: o?.id ?? null,
       name: o?.name ?? null,
+      createdAt: o?.createdAt ?? null,
       cancelledAt: o?.cancelledAt ?? null,
       test: o?.test ?? null,
       displayFinancialStatus: o?.displayFinancialStatus ?? null,
       displayFulfillmentStatus: o?.displayFulfillmentStatus ?? null,
+      totalCents: moneyToCents(o?.currentTotalPriceSet?.shopMoney?.amount),
+      lineItems: Array.isArray(o?.lineItems?.nodes)
+        ? o.lineItems.nodes.map((l: any) => ({
+            sku: l?.sku ?? null,
+            quantity: Number.isSafeInteger(l?.quantity) ? l.quantity : null,
+          }))
+        : [],
       fulfillments: Array.isArray(o?.fulfillments)
         ? o.fulfillments.map((f: any) => ({
             id: f?.id ?? null,
@@ -616,8 +647,15 @@ export async function readDedicatedFulfillment(
   }
 }
 
-// Leitura de pedidos em produção, preparada para o lançamento e desligada por padrão.
-// Só leitura com a credencial dedicada. Não habilita escrita: liveFulfillmentConfigured continua exigindo QA.
+function moneyToCents(amount: unknown) {
+  if (typeof amount !== "string" && typeof amount !== "number") return null;
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100);
+}
+
+// Leitura de pedidos em produção, desligada por padrão.
+// Só leitura com a credencial dedicada. A escrita exige flag própria.
 export function productionFulfillmentReadAllowed(e: LiveFulfillmentEnv) {
   return (
     e.AGENT_ENV === "production" &&
@@ -666,16 +704,40 @@ export async function productionOrdersSummary(
       empty: true as const,
       reason: "Leitura de pedidos indisponível (" + read.error + ") · N/D.",
     };
-  const real = read.orders.filter((o) => o.test !== true);
+  const real = read.orders.filter((o) => o.test !== true && !isIgnoredLaunchOrder(o));
+  const counted = real.filter(
+    (o) =>
+      !o.cancelledAt &&
+      o.displayFinancialStatus !== "REFUNDED" &&
+      o.displayFinancialStatus !== "VOIDED",
+  );
+  let revenueCents = 0;
+  let costCents = 0;
+  for (const o of counted) {
+    if (typeof o.totalCents === "number") revenueCents += o.totalCents;
+    const items = (o.lineItems ?? [])
+      .filter((l: { sku: string | null; quantity: number | null }) => l.sku && l.quantity)
+      .map((l: { sku: string | null; quantity: number | null }) => ({
+        sku: String(l.sku),
+        quantity: Number(l.quantity),
+      }));
+    costCents += estimateOrderCost(items);
+  }
+  const marginCents = revenueCents - costCents;
   return {
-    orders: real.length,
-    revenueCents: null,
-    marginCents: null,
-    profitCents: null,
-    empty: real.length === 0,
-    reason: real.length
-      ? real.length + " pedido(s) recente(s) lido(s) na Shopify. Receita e margem N/D até a conciliação."
-      : "Nenhum pedido real recente na Shopify · receita e margem N/D.",
+    orders: counted.length,
+    revenueCents,
+    marginCents,
+    profitCents: marginCents,
+    empty: counted.length === 0,
+    reason: counted.length
+      ? counted.length +
+        " pedido(s) real(is) · receita " +
+        brl(revenueCents) +
+        " · margem estimada " +
+        brl(marginCents) +
+        "."
+      : "0 pedidos reais · receita R$ 0,00 · margem estimada R$ 0,00.",
     recent: real.map((o) => ({
       name: o.name,
       financial: o.displayFinancialStatus,
@@ -684,4 +746,29 @@ export async function productionOrdersSummary(
     })),
     realStoreWrite: false as const,
   };
+}
+
+function brl(cents: number) {
+  return "R$ " + (cents / 100).toFixed(2).replace(".", ",");
+}
+
+function isIgnoredLaunchOrder(o: { name?: string | null; createdAt?: string | null }) {
+  const name = String(o.name ?? "");
+  const n = name.match(/^#?(\d{1,10})$/);
+  if (n && Number(n[1]) <= 1001) return true;
+  if (typeof o.createdAt === "string" && o.createdAt.slice(0, 10) < "2027-01-02") return true;
+  return false;
+}
+
+function estimateOrderCost(items: { sku: string; quantity: number }[]) {
+  // Custo C7: produto + NF 4% + embalagem R$ 1,50. Frete entra quando houver cotação no pedido.
+  const costs: Record<string, number> = {
+    "KIT-0924-3000": 3500,
+    "LINHA-MULTIFILAMENTO-DYNEEMA": 3600,
+    "LUM-2229-0787": 3000,
+  };
+  let products = 0;
+  for (const it of items) products += (costs[it.sku] ?? 0) * it.quantity;
+  const nf = Math.round(products * 0.04);
+  return items.length ? products + nf + 150 : 0;
 }
