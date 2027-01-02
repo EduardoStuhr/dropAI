@@ -1,6 +1,7 @@
 import { Desk } from "./desk/Desk";
 import { Readiness } from "./readiness/Readiness";
 import { Operations } from "./operations/Operations";
+import { ProductionOps } from "./operations/ProductionOps";
 import { Editor } from "./editorial/Editor";
 import { Atelier } from "./atelier/Atelier";
 import { Validation } from "./validation/Validation";
@@ -1139,15 +1140,23 @@ function App() {
           {shown === 21 && (
             <Readiness api={api} paused={control.paused} read={read} />
           )}
-          {shown === 20 && (
-            <Operations
-              api={api}
-              paused={control.paused}
-              scheduled={control.scheduled}
-              invalidControl={control.invalidControl}
-              read={read}
-            />
-          )}
+          {shown === 20 &&
+            (state.official ? (
+              <ProductionOps
+                api={api}
+                commercial={state.commercial}
+                paused={control.paused}
+                read={read}
+              />
+            ) : (
+              <Operations
+                api={api}
+                paused={control.paused}
+                scheduled={control.scheduled}
+                invalidControl={control.invalidControl}
+                read={read}
+              />
+            ))}
           {shown === 19 && (
             <Editor api={api} paused={control.paused} read={read} nav={nav} />
           )}

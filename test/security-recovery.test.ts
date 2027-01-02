@@ -60,15 +60,17 @@ test("8.7 • allowlist oficial, Access e gates comerciais permanecem fechados",
   const officialSrc = readFileSync("src/official.ts", "utf8");
   const access = readFileSync("src/access.ts", "utf8");
   const wrangler = readFileSync("wrangler.official.toml", "utf8");
-  assert.match(workerSrc, /\["\/api\/state", "\/api\/engine"\]/);
+  assert.match(workerSrc, /\["\/api\/state", "\/api\/engine", "\/api\/procedures"\]/);
   assert.match(
     workerSrc,
-    /\["\/api\/login", "\/api\/logout", "\/api\/control", "\/api\/engine"\]/,
+    /\["\/api\/login", "\/api\/logout", "\/api\/control", "\/api\/engine", "\/api\/procedures"\]/,
   );
   assert.match(workerSrc, /Origem inválida/);
   assert.match(workerSrc, /SameSite=Strict/);
   assert.match(workerSrc, /if \(e\.AGENT_ENV === "qa" \|\| e\.AGENT_ENV === "production"\) return;/);
-  assert.doesNotMatch(officialSrc, /async scheduled/);
+  assert.match(officialSrc, /async scheduled/);
+  assert.match(officialSrc, /GUBO_FLOW_PAY_ENABLED: "false"/);
+  assert.match(officialSrc, /CJ_AUTH_ENABLED: "false"/);
   assert.match(officialSrc, /PROD_ACCESS_AUTH_ENABLED !== "true"/);
   assert.match(access, /productionHost = "dropai.transjap-controle.workers.dev"/);
   assert.match(wrangler, /crons = \[\]/);

@@ -36,6 +36,15 @@ test("escrita de fulfillment só liga com a flag explícita no QA", () => {
       }),
       false,
     );
+    assert.equal(
+      liveFulfillmentConfigured({
+        ...base,
+        AGENT_ENV: "production",
+        PROD_ACCESS_AUTH_ENABLED: "true",
+        PROD_FULFILLMENT_WRITES_ENABLED: "true",
+      }),
+      true,
+    );
   } finally {
     db.close();
   }

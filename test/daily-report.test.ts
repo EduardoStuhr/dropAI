@@ -78,7 +78,7 @@ test("5.16 • leitura D1 local monta o retrato sem ligar cron de produção", (
   assert.ok(report.alerts.some((a) => a.code === "CATALOGO_ND"));
   const official = readFileSync("src/official.ts", "utf8");
   const wrangler = readFileSync("wrangler.official.toml", "utf8");
-  assert.doesNotMatch(official, /async scheduled/);
+  assert.match(official, /async scheduled/);
   assert.match(wrangler, /crons = \[\]/);
   db.close();
 });

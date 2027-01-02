@@ -17,9 +17,9 @@ const containsFiction = (value: unknown) =>
   );
 
 test("8.10 • páginas oficiais ficam no conjunto permitido e o restante volta à visão geral", () => {
-  assert.deepEqual([...officialPages], [0, 1, 10, 14, 15]);
+  assert.deepEqual([...officialPages], [0, 1, 10, 14, 15, 20]);
   for (const page of officialPages) assert.equal(officialPage(page), page);
-  for (const page of [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 16, 17, 18, 19, 20, 21, 22])
+  for (const page of [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 16, 17, 18, 19, 21, 22])
     assert.equal(officialPage(page), 0);
 });
 
@@ -79,13 +79,13 @@ test("8.10 • painel oficial restringe navegação e o Worker declara estado co
   assert.match(worker, /commercial: official \? await productionOrdersSummary\(e\) : undefined/);
   assert.match(
     worker,
-    /\["\/api\/state", "\/api\/engine"\]/,
+    /\["\/api\/state", "\/api\/engine", "\/api\/procedures"\]/,
   );
   assert.match(
     worker,
-    /\["\/api\/login", "\/api\/logout", "\/api\/control", "\/api\/engine"\]/,
+    /\["\/api\/login", "\/api\/logout", "\/api\/control", "\/api\/engine", "\/api\/procedures"\]/,
   );
-  assert.doesNotMatch(official, /async scheduled/);
+  assert.match(official, /async scheduled/);
   assert.equal(containsFiction(ui), false);
 });
 

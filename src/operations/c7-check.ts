@@ -20,6 +20,8 @@ export type CheckEnv = {
   DB: D1Database;
   AGENT_ENV?: string;
   C7_CHECK_ENABLED?: string;
+  PROD_ACCESS_AUTH_ENABLED?: string;
+  PROD_C7_CHECK_ENABLED?: string;
 };
 
 export type CheckRow = {
@@ -32,7 +34,13 @@ export type CheckRow = {
 export function c7CheckAllowed(e: {
   AGENT_ENV?: string;
   C7_CHECK_ENABLED?: string;
+  PROD_ACCESS_AUTH_ENABLED?: string;
+  PROD_C7_CHECK_ENABLED?: string;
 }) {
+  if (e.AGENT_ENV === "production")
+    return (
+      e.PROD_ACCESS_AUTH_ENABLED === "true" && e.PROD_C7_CHECK_ENABLED === "true"
+    );
   return e.AGENT_ENV !== "production" && e.C7_CHECK_ENABLED === "true";
 }
 
@@ -304,7 +312,7 @@ export async function runC7Checks(
   return {
     ran: true as const,
     cron: false,
-    production: false,
+    production: e.AGENT_ENV === "production",
     checks,
     alerts: checks.flatMap((c) => c.alerts),
   };

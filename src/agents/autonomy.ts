@@ -12,6 +12,9 @@ export type AutonomyEnv = {
   AGENT_ENV?: string;
   QA_ACCESS_AUTH_ENABLED?: string;
   QA_AGENT_AUTONOMY_LEVEL?: string;
+  PROD_ACCESS_AUTH_ENABLED?: string;
+  PROD_AGENT_AUTONOMY_LEVEL?: string;
+  PROD_AGENT_ROUTINES_ENABLED?: string;
 };
 
 export const AUTONOMY_LEVELS = Object.freeze({
@@ -41,8 +44,16 @@ export const LEVEL2_INTERNAL: readonly Action[] = Object.freeze(
 );
 
 export function autonomyLevel(e: AutonomyEnv): 1 | 2 {
-  if (e.AGENT_ENV !== "qa" || e.QA_ACCESS_AUTH_ENABLED !== "true") return 1;
-  return e.QA_AGENT_AUTONOMY_LEVEL === "2" ? 2 : 1;
+  if (e.AGENT_ENV === "qa" && e.QA_ACCESS_AUTH_ENABLED === "true")
+    return e.QA_AGENT_AUTONOMY_LEVEL === "2" ? 2 : 1;
+  if (
+    e.AGENT_ENV === "production" &&
+    e.PROD_ACCESS_AUTH_ENABLED === "true" &&
+    e.PROD_AGENT_ROUTINES_ENABLED === "true" &&
+    e.PROD_AGENT_AUTONOMY_LEVEL === "2"
+  )
+    return 2;
+  return 1;
 }
 
 export type AutonomyDecision = {
@@ -115,6 +126,10 @@ export function autonomyBoard(e: AutonomyEnv) {
       "Contato com fornecedor: aprovação do titular.",
       "Tetos de IA mantidos: US$ 3,00 por mês, US$ 0,09 por dia, R$ 20 por mês.",
     ],
-    productionEnabled: false as const,
+    productionEnabled:
+      e.AGENT_ENV === "production" &&
+      e.PROD_ACCESS_AUTH_ENABLED === "true" &&
+      e.PROD_AGENT_ROUTINES_ENABLED === "true" &&
+      e.PROD_AGENT_AUTONOMY_LEVEL === "2",
   };
 }

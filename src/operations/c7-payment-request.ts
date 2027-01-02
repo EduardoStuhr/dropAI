@@ -6,6 +6,7 @@ import {
   OWNER_EMAIL,
   deliverOutbox,
   ensureActivationSchema,
+  prodOnly,
   qaOnly,
   type ActivationEnv,
 } from "../agents/activation.ts";
@@ -204,6 +205,7 @@ export function inspectPaymentRequest(
 export function buildC7PaymentEmail(
   req: C7PaymentRequest,
   maps?: readonly C7Map[],
+  options: { allowUnquotedFreight?: boolean; production?: boolean } = {},
 ): C7PaymentEmail | { error: string } {
   const decision = chooseCarrier({
     uf: req.uf,
@@ -211,7 +213,7 @@ export function buildC7PaymentEmail(
     quoteKey: req.quoteKey ?? null,
     ...(req.currentQuotes ? { currentQuotes: req.currentQuotes } : {}),
   });
-  if (!decision.chosen)
+  if (!decision.chosen && !options.allowUnquotedFreight)
     return {
       error:
         decision.status === "SEM_TRANSPORTADORA"
@@ -234,8 +236,10 @@ export function buildC7PaymentEmail(
   }
   const productCents = lines.reduce((s, l) => s + l.productCents, 0);
   const nf = lines.reduce((s, l) => s + l.nfCents, 0);
-  const freightCents = decision.chosen.cents;
+  const freightCents = decision.chosen?.cents ?? 0;
+  const freightQuoted = !!decision.chosen;
   const totalCents = productCents + nf + C7_PACK_CENTS + freightCents;
+  const linha = lines.some((l) => l.sku === "LINHA-MULTIFILAMENTO-DYNEEMA");
   const deadline = addBusinessDays(req.paidOn, C7_DISPATCH_BUSINESS_DAYS);
   const c = req.customer;
   const address = [
@@ -265,7 +269,9 @@ export function buildC7PaymentEmail(
         "  - " + l.quantity + "x " + l.title + " (SKU " + l.sku + ") · " + brl(l.unitCostCents) + " cada\n    Link C7: " + l.url,
     ),
     "",
-    "Transportadora escolhida: " + decision.chosen.carrier + " · frete cotado " + brl(freightCents),
+    freightQuoted
+      ? "Transportadora escolhida: " + decision.chosen!.carrier + " · frete cotado " + brl(freightCents)
+      : "Frete: cotar no C7. Sem cotação observada para este destino, o total abaixo ainda não inclui o frete.",
     "Regra: " + CARRIER_RULE,
     ...(decision.status === "PRAZO_ACIMA_DO_PROMETIDO"
       ? ["Atenção: o prazo cotado passa do prazo prometido ao cliente."]
@@ -278,14 +284,21 @@ export function buildC7PaymentEmail(
     "  Produtos: " + brl(productCents),
     "  NF 4%: " + brl(nf),
     "  Embalagem: " + brl(C7_PACK_CENTS),
-    "  Frete: " + brl(freightCents),
-    "  Total: " + brl(totalCents),
+    "  Frete: " + (freightQuoted ? brl(freightCents) : "cotar no C7"),
+    "  Total: " + brl(totalCents) + (freightQuoted ? "" : " + frete a cotar no C7"),
     "",
     "Lembrete: solicite a nota fiscal de 4% no pedido C7.",
+    ...(linha
+      ? [
+          "Atenção: o C7 não controla o estoque da linha multifilamento. Confirme a disponibilidade antes de pagar.",
+        ]
+      : []),
     "",
-    "Depois de pagar, registre o pagamento no painel de Operações do QA (ou peça ao TITAN para registrar quando você informar o pedido C7 ou o rastreio). Com o rastreio, o fluxo segue para o fulfillment na Shopify.",
+    options.production
+      ? "Depois de pagar, registre o pagamento no painel de Operações. Com o rastreio, o fluxo segue para o fulfillment na Shopify."
+      : "Depois de pagar, registre o pagamento no painel de Operações do QA (ou peça ao TITAN para registrar quando você informar o pedido C7 ou o rastreio). Com o rastreio, o fluxo segue para o fulfillment na Shopify.",
     "",
-    "DROP-AI · QA",
+    options.production ? "DROP-AI" : "DROP-AI · QA",
   ].join("\n");
   return {
     id: C7_PAYMENT_KIND + "-" + req.shopOrder.replace("#", ""),
@@ -294,7 +307,7 @@ export function buildC7PaymentEmail(
     subject: (req.sample ? "[AMOSTRA] " : "") + "Pagar pedido C7 · Shopify " + req.shopOrder,
     body,
     deadline,
-    carrier: decision.chosen.carrier,
+    carrier: decision.chosen?.carrier ?? "COTAR_NO_C7",
     freightCents,
     totalCents,
     lines,
@@ -316,7 +329,12 @@ type PaymentRecord = {
   fulfillment?: { mode: string; fulfillmentId: string | null; trackingCode: string; at: number };
 };
 
-type PaymentEnv = ActivationEnv & LiveFulfillmentEnv;
+type PaymentEnv = ActivationEnv &
+  LiveFulfillmentEnv & { PROD_C7_PAYMENT_POLL_ENABLED?: string };
+
+export function paymentFlowAllowed(e: ActivationEnv & { PROD_C7_PAYMENT_POLL_ENABLED?: string }) {
+  return qaOnly(e) || (prodOnly(e) && e.PROD_C7_PAYMENT_POLL_ENABLED === "true");
+}
 
 const recordKey = (shopOrder: string) =>
   "logistics-qa/c7-payment/" + shopOrder.replace("#", "");
@@ -351,15 +369,19 @@ async function readRecord(db: D1Database, shopOrder: string) {
 }
 
 export async function queueC7PaymentEmail(
-  e: ActivationEnv,
+  e: ActivationEnv & { PROD_C7_PAYMENT_POLL_ENABLED?: string },
   raw: unknown,
   now = Date.now(),
   maps?: readonly C7Map[],
+  options: { allowUnquotedFreight?: boolean; production?: boolean } = {},
 ) {
-  if (!qaOnly(e)) return { ok: false as const, error: "SOMENTE_QA" };
+  if (!paymentFlowAllowed(e)) return { ok: false as const, error: "FLUXO_C7_DESLIGADO" };
   const req = inspectPaymentRequest(raw, maps);
   if ("error" in req) return { ok: false as const, error: req.error };
-  const mail = buildC7PaymentEmail(req, maps);
+  const mail = buildC7PaymentEmail(req, maps, {
+    ...options,
+    production: options.production ?? prodOnly(e),
+  });
   if ("error" in mail) return { ok: false as const, error: mail.error };
   await ensureActivationSchema(e.DB);
   const prior = await readRecord(e.DB, req.shopOrder);
@@ -454,7 +476,7 @@ export async function recordC7Payment(
   now = Date.now(),
   send: typeof fetch = fetch,
 ) {
-  if (!qaOnly(e)) return { ok: false as const, error: "SOMENTE_QA" };
+  if (!paymentFlowAllowed(e)) return { ok: false as const, error: "FLUXO_C7_DESLIGADO" };
   const shopOrder = normalizeShopOrder(raw.shopOrder);
   if (!shopOrder) return { ok: false as const, error: "PEDIDO_SHOPIFY_INVALIDO" };
   if (raw.by !== "TITULAR" && raw.by !== "TITAN")
@@ -524,7 +546,7 @@ export async function recordC7Payment(
     };
 
   let fulfillment: any;
-  if (record.sample || !liveFulfillmentConfigured(e)) {
+  if (record.sample || (qaOnly(e) && !liveFulfillmentConfigured(e))) {
     fulfillment = await simulateQaFulfillment(e, { trackingCode: tracking, carrier });
     if (!fulfillment.ok)
       return { ok: false as const, error: "FULFILLMENT_NAO_REGISTRADO", record, fulfillment };
@@ -533,6 +555,15 @@ export async function recordC7Payment(
       fulfillmentId: fulfillment.first?.ok ? fulfillment.first.fulfillmentId : null,
       trackingCode: tracking,
       at: now,
+    };
+  } else if (!liveFulfillmentConfigured(e)) {
+    record.paid = { ...record.paid!, trackingCode: tracking };
+    await saveRecord(e.DB, prior, record);
+    return {
+      ok: true as const,
+      replayed: false,
+      record,
+      next: "Rastreio registrado. A escrita de fulfillment na Shopify continua desligada até a flag própria.",
     };
   } else {
     const controlRaw = await e.DB.prepare("SELECT value FROM records WHERE name='control'").first<string>("value");
@@ -562,7 +593,7 @@ export async function recordC7Payment(
     if (!fulfillment.ok)
       return { ok: false as const, error: "PAGAMENTO_REGISTRADO_FULFILLMENT_PENDENTE", record, fulfillment };
     record.fulfillment = {
-      mode: "qa-shopify-real",
+      mode: prodOnly(e) ? "producao-shopify-real" : "qa-shopify-real",
       fulfillmentId: "fulfillmentId" in fulfillment ? (fulfillment.fulfillmentId as string) : null,
       trackingCode: tracking,
       at: now,
@@ -578,14 +609,16 @@ export async function recordC7Payment(
   };
 }
 
-export async function c7PaymentBoard(e: ActivationEnv) {
+export async function c7PaymentBoard(
+  e: ActivationEnv & { PROD_C7_PAYMENT_POLL_ENABLED?: string },
+) {
   const base = {
     payer: C7_PAYER,
     paymentBySystem: C7_PAYMENT_BY_SYSTEM,
     recipient: OWNER_EMAIL,
     rule: "O TITAN nunca paga o C7. Cada pedido a comprar gera um e-mail para o titular pela caixa de saída dos agentes.",
   };
-  if (!qaOnly(e)) return { ...base, enabled: false, requests: [], sampleEmail: null };
+  if (!paymentFlowAllowed(e)) return { ...base, enabled: false, requests: [], sampleEmail: null };
   let requests: (PaymentRecord & { outboxStatus: string | null })[] = [];
   try {
     const rows = (
@@ -623,7 +656,7 @@ export async function c7PaymentApi(
   b: Record<string, any>,
   send: typeof fetch = fetch,
 ): Promise<{ status: number; body: Record<string, any> }> {
-  if (!qaOnly(e)) return { status: 403, body: { error: "SOMENTE_QA" } };
+  if (!paymentFlowAllowed(e)) return { status: 403, body: { error: "FLUXO_C7_DESLIGADO" } };
   const allowed =
     b.op === "c7PaymentEmail"
       ? ["op", "request", "sample"]
@@ -636,6 +669,8 @@ export async function c7PaymentApi(
     return { status: 400, body: { error: "Solicitação inválida." } };
   try {
     if (b.op === "c7PaymentPreview") {
+      if (prodOnly(e))
+        return { status: 403, body: { error: "Prévia de amostra só no QA." } };
       const mail = buildC7PaymentEmail(samplePaymentRequest);
       return {
         status: 200,
@@ -643,6 +678,8 @@ export async function c7PaymentApi(
       };
     }
     if (b.op === "c7PaymentEmail") {
+      if (prodOnly(e))
+        return { status: 403, body: { error: "Em produção o e-mail sai só pelo polling automático." } };
       if ((b.sample === true) === (b.request !== undefined))
         return { status: 400, body: { error: "Solicitação inválida." } };
       let maps: readonly C7Map[] = c7LaunchMaps;
